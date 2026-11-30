@@ -19,7 +19,23 @@ export const Route = createFileRoute("/api/public/agent/sync")({
             .limit(100);
           cmds = data ?? [];
         }
-        await (db as any).from("settings").update({ agent_last_seen: new Date().toISOString(), agent_version: request.headers.get("x-agent-version") }).eq("id", 1);
+        // Heartbeat must depend only on agent_last_seen, which exists in the base schema.
+        // agent_version was added by a later migration and must not prevent the online signal
+        // from updating when that optional column is absent or its schema cache is stale.
+        const { data: heartbeat, error: heartbeatError } = await (db as any)
+          .from("settings")
+          .update({ agent_last_seen: new Date().toISOString() })
+          .eq("id", 1)
+          .select("id")
+          .maybeSingle();
+        if (heartbeatError) {
+          console.error("[agent/sync] heartbeat update failed:", heartbeatError.message);
+          return Response.json({ error: "heartbeat_update_failed" }, { status: 500 });
+        }
+        if (!heartbeat) {
+          console.error("[agent/sync] settings row id=1 was not found for heartbeat");
+          return Response.json({ error: "settings_not_found" }, { status: 500 });
+        }
         if (onlyCommands) return Response.json({ commands: cmds });
 
         const [{ data: settings }, { data: students }, { data: qrSecrets }] = await Promise.all([
