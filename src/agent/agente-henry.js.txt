@@ -193,9 +193,15 @@ function send(text) {
 function clean(msg) {
   return String(msg).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\]\[+]/g, " ").slice(0, 32);
 }
-function release(message, index) {
+function release(message, index, direction) {
   var secs = Number(cfg("release_seconds", 5));
-  return send((index || "01") + "+REON+00+" + CONFIG.codigo_liberar + "]" + secs + "]" + clean(message) + "]2");
+  // Henry usa codigos distintos para liberar entrada (5) e saida (6).
+  // O codigo legado codigo_liberar=6 fica reservado a saida para compatibilidade.
+  var isExit = String(direction || "1") === "2";
+  var releaseCode = isExit
+    ? cfg("codigo_liberar_saida", cfg("codigo_liberar", "6"))
+    : cfg("codigo_liberar_entrada", "5");
+  return send((index || "01") + "+REON+00+" + String(releaseCode) + "]" + secs + "]" + clean(message) + "]");
 }
 function deny(message, index) {
   return send((index || "01") + "+REON+00+" + CONFIG.codigo_bloquear + "]" + CONFIG.segundos_aviso + "]" + clean(message) + "]1");
@@ -222,7 +228,8 @@ function handleMessage(text) {
     result = checkAccess(accessStudent);
     ev = { student_id: found.s.id, credential: credential, source: found.source };
   }
-  if (result.allowed) release(result.message + " " + (found ? found.s.name.split(" ")[0] : ""), index);
+  var direction = String(fields[3] || "1");
+  if (result.allowed) release(result.message + " " + (found ? found.s.name.split(" ")[0] : ""), index, direction);
   else deny(result.message, index);
   ev.allowed = result.allowed;
   ev.reason = result.allowed ? null : result.message;
