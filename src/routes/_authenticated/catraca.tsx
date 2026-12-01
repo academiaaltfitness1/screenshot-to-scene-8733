@@ -60,7 +60,7 @@ function CatracaPage() {
         toast.error(result.message || (result.error === "aluno_nao_encontrado" ? "Código não encontrado." : "Não foi possível comunicar com a catraca."));
         return;
       }
-      toast.success(result.allowed ? "Acesso liberado: " + result.name : "Acesso bloqueado: " + result.message);
+      toast.success(result.allowed ? "Autorização validada e comando enviado para a catraca: " + result.name + ". Aguarde a confirmação do giro." : "Acesso bloqueado: " + result.message);
     } catch {
       toast.error("Agente local indisponível. Confira se está instalado e aberto no computador da recepção.");
     }
