@@ -285,8 +285,11 @@ function CatracaPage() {
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ action: "scrolllock" }),
                   });
-                  const result = await response.json();
-                  if (!response.ok || !result.ok) throw new Error(result.message || "O Windows não conseguiu enviar o comando ScrollLock.");
+                  const result = await response.json().catch(() => ({}));
+                  if (!response.ok || !result.ok) {
+                    const detail = result.message || result.error || "resposta sem diagnóstico";
+                    throw new Error(`Agente local recusou o Scroll Lock (HTTP ${response.status}): ${detail}. Confira se o agente atualizado está aberto na recepção.`);
+                  }
                   keyboardInputRef.current?.focus();
                   toast.info("Comando ScrollLock enviado ao Windows. Confirme se o LED verde do SKO-12 acendeu.");
                 } catch (error) {
