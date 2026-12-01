@@ -290,9 +290,8 @@ http.createServer(function (req, res) {
     try {
       if (process.platform !== "win32") throw new Error("Ativacao ScrollLock disponivel somente no Windows.");
       var ps = [
-        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AltKeyboard { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); }'",
-        "[AltKeyboard]::keybd_event(0x91, 0, 0, [UIntPtr]::Zero)",
-        "[AltKeyboard]::keybd_event(0x91, 0, 2, [UIntPtr]::Zero)"
+        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AltKeyboard { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); [DllImport(\"user32.dll\")] public static extern short GetKeyState(int nVirtKey); }'",
+        "if (([AltKeyboard]::GetKeyState(0x91) -band 1) -eq 0) { [AltKeyboard]::keybd_event(0x91, 0, 0, [UIntPtr]::Zero); [AltKeyboard]::keybd_event(0x91, 0, 2, [UIntPtr]::Zero) }"
       ].join("; ");
       childProcess.execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps], { timeout: 5000, windowsHide: true, stdio: "ignore" });
       log("Comando ScrollLock enviado ao Windows para ativar o LED do SKO-12.");
