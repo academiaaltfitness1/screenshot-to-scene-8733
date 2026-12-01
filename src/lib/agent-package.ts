@@ -5,6 +5,16 @@ export interface AgentConfig {
   system_url: string;
   token: string;
   porta_local: number;
+  allowed_origins: string[];
+}
+
+// External callers must use the stable published URL. The editor preview rejects
+// agent requests before they reach the public API, even with a valid credential.
+export const AGENT_SYSTEM_URL = "https://project--6058a297-1ce8-4b91-915f-3c03d4798d03.lovable.app";
+const AGENT_APP_URL = "https://screenshot-to-scene-8733.lovable.app";
+
+export function agentAllowedOrigins(currentOrigin: string): string[] {
+  return [...new Set([currentOrigin, AGENT_APP_URL, AGENT_SYSTEM_URL])];
 }
 
 const crlf = (s: string) => s.replace(/\r?\n/g, "\r\n");
@@ -20,6 +30,7 @@ export async function buildAgentZip(c: AgentConfig): Promise<Blob> {
         system_url: c.system_url,
         token: c.token,
         porta_local: c.porta_local,
+        allowed_origins: c.allowed_origins,
         // Deixe em branco para usar o que esta configurado na tela Catraca do sistema:
         turnstile_ip: "",
         turnstile_port: "",
@@ -82,11 +93,21 @@ pause
 
 PASSO A PASSO (computador da recepcao, Windows)
 
+SE O AGENTE JA ESTAVA INSTALADO
+1. Feche somente a janela "Agente Catraca - ALT FITNESS".
+2. Extraia este pacote na mesma pasta e substitua os arquivos do programa.
+3. Nao apague alunos-cache.json nem eventos-pendentes.json.
+4. Execute iniciar-agente.bat para abrir a versao atualizada.
+
+INSTALACAO NOVA
 1. Instale o Node.js (gratuito): https://nodejs.org  -> botao "LTS".
 2. Copie esta pasta inteira para  C:\\agente-henry-altfitness
 3. De dois cliques em  instalar-inicio-automatico.bat
    (o agente abre agora e passa a abrir sozinho ao ligar o computador).
 4. No sistema, abra a tela Catraca: o indicador "Agente" deve ficar verde.
+
+A sincronizacao usa o endereco publico estavel do sistema. O endereco da previa
+nao e usado pelo agente, pois bloqueia chamadas externas antes da API.
 
 O computador precisa estar na mesma rede da catraca (${"192.168.0.229"} porta 3000).
 

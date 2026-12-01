@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { FacialAccess } from "@/components/app/FacialAccess";
 import { DynamicQrControl } from "@/components/app/DynamicQrControl";
 import { settingsQuery, useStaff } from "@/hooks/use-staff";
-import { buildAgentZip } from "@/lib/agent-package";
+import { AGENT_SYSTEM_URL, agentAllowedOrigins, buildAgentZip } from "@/lib/agent-package";
 import { fmtDateTime, errMsg } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/catraca")({
@@ -200,9 +200,10 @@ function CatracaPage() {
         .select("token").eq("id", 1).single();
       if (error || !credential?.token) throw new Error("Não foi possível obter o código do Agente. Verifique sua permissão de administrador.");
       const blob = await buildAgentZip({
-        system_url: window.location.origin,
+        system_url: AGENT_SYSTEM_URL,
         token: credential.token,
         porta_local: 3001,
+        allowed_origins: agentAllowedOrigins(window.location.origin),
       });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -327,9 +328,10 @@ function CatracaPage() {
           <h3 className="mb-2 font-bold">Instalação no computador da recepção</h3>
           <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
             <li>Salve as configurações da catraca.</li>
-            <li>Baixe o Agente Local e extraia o ZIP no computador conectado à mesma rede da Henry.</li>
+            <li>Se o agente antigo estiver aberto, feche somente a janela “Agente Catraca - ALT FITNESS”.</li>
+            <li>Baixe o Agente Local e extraia o ZIP na mesma pasta, substituindo os arquivos do programa. Não apague os arquivos de cache e de eventos pendentes.</li>
             <li>Instale o Node.js LTS, se ainda não estiver instalado.</li>
-            <li>Execute <strong>instalar-inicio-automatico.bat</strong> dentro da pasta extraída.</li>
+            <li>Execute <strong>iniciar-agente.bat</strong> para atualizar; em uma instalação nova, use <strong>instalar-inicio-automatico.bat</strong>.</li>
             <li>Volte a esta tela. O indicador deve mudar para “Agente conectado”.</li>
           </ol>
           <p className="mt-3 text-xs text-muted-foreground">O agente mantém cópia local dos alunos e fila de frequência para continuar validando acessos quando a internet cair.</p>

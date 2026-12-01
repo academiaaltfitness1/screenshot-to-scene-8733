@@ -259,11 +259,17 @@ function connect() {
 }
 
 /* ---------------- Servidor local (botao Liberar catraca) ---------------- */
-var allowedOrigin = "";
-try { allowedOrigin = new URL(CONFIG.system_url).origin; } catch (e) {}
+var allowedOrigins = Array.isArray(CONFIG.allowed_origins) ? CONFIG.allowed_origins.slice() : [];
+try {
+  var systemOrigin = new URL(CONFIG.system_url).origin;
+  if (allowedOrigins.indexOf(systemOrigin) < 0) allowedOrigins.push(systemOrigin);
+} catch (e) {}
+function originAllowed(origin) {
+  return !!origin && allowedOrigins.indexOf(origin) >= 0;
+}
 http.createServer(function (req, res) {
   var origin = req.headers.origin || "";
-  if (origin && origin === allowedOrigin) {
+  if (originAllowed(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -272,7 +278,7 @@ http.createServer(function (req, res) {
   }
   res.setHeader("content-type", "application/json");
   if (req.method === "OPTIONS") {
-    if (origin !== allowedOrigin) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
+    if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
     res.writeHead(204); return res.end();
   }
   var url = (req.url || "").split("?")[0];
@@ -280,7 +286,7 @@ http.createServer(function (req, res) {
     return res.end(JSON.stringify({ ok: true, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length }));
   }
   if (url === "/identificar" && req.method === "POST") {
-    if (origin !== allowedOrigin) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
+    if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
     var body = "";
     req.on("data", function (chunk) { body += chunk; if (body.length > 2048) req.destroy(); });
     req.on("end", function () {
@@ -329,7 +335,7 @@ http.createServer(function (req, res) {
     return;
   }
   if (url === "/liberar") {
-    if (origin !== allowedOrigin) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
+    if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
     var ok = release("Liberado pela recepcao");
     pushEvent({ student_id: null, credential: null, source: "remoto", allowed: true, reason: null, direction: "entrada", occurred_at: new Date().toISOString() });
     return res.end(JSON.stringify({ ok: ok }));
