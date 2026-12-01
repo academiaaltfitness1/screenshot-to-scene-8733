@@ -36,6 +36,7 @@ function CatracaPage() {
   const [f, setF] = useState<Partial<Settings>>({});
   const [cameraActive, setCameraActive] = useState(false);
   const [keyboardCode, setKeyboardCode] = useState("");
+  const keyboardInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const keyboardBuffer = useRef("");
   const lastKeyAt = useRef(0);
@@ -256,6 +257,7 @@ function CatracaPage() {
           </div>
           <div className="flex gap-2">
             <Input
+              ref={keyboardInputRef}
               autoFocus
               disabled={f.allow_sko12 === false}
               value={keyboardCode}
@@ -271,13 +273,24 @@ function CatracaPage() {
               inputMode="numeric"
               aria-label="Entrada pelo teclado SKO 12"
             />
-            <Button disabled={f.allow_sko12 === false} onClick={() => { if (keyboardCode.trim()) { void identifyAtComputer(keyboardCode, "teclado"); setKeyboardCode(""); } }}>Confirmar</Button>
+            <Button disabled={f.allow_sko12 === false} onClick={() => { if (keyboardCode.trim()) { void identifyAtComputer(keyboardCode, "teclado"); setKeyboardCode(""); keyboardInputRef.current?.focus(); } }}>Confirmar</Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={f.allow_sko12 === false}
+              onClick={() => {
+                keyboardInputRef.current?.focus();
+                toast.success("Campo do SKO 12 ativado. Digite diretamente no teclado e pressione Enter.");
+              }}
+            >
+              Ativar teclado SKO 12
+            </Button>
           </div>
           <Button variant="outline" disabled={f.allow_qrcode === false} onClick={() => setCameraActive((v) => !v)}>
             {cameraActive ? "Parar leitura da webcam" : "Abrir câmera para ler QR Code"}
           </Button>
           {cameraActive && <video ref={videoRef} className="max-h-72 w-full rounded-lg bg-black object-contain" muted playsInline />}
-          <p className="text-xs text-muted-foreground">Mantenha esta tela aberta no computador. O teclado SKO 12 funciona quando a janela do sistema está em foco; a leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
+          <p className="text-xs text-muted-foreground">Mantenha esta tela aberta no computador. Se o SKO 12 não responder, clique em “Ativar teclado SKO 12” para devolver o foco ao campo de leitura e então digite o código e pressione Enter. O teclado USB funciona como dispositivo de entrada do Windows; o sistema não consegue ligar fisicamente o LED se faltar alimentação ou se o dispositivo não for reconhecido pela USB. A leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
         </section>
 
         <section className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-3">
