@@ -213,7 +213,19 @@ function handleMessage(text) {
   var index = parts[0];
   var fields = parts.slice(3).join("+").split("]");
   var eventCode = fields[0];
-  if (eventCode !== "0") return; /* so interessa o pedido de acesso */
+  if (eventCode === "80") {
+    log("CATRACA ACEITOU A LIBERACAO; aguardando giro fisico.");
+    return;
+  }
+  if (eventCode === "81") {
+    log("GIRO FISICO CONFIRMADO pela catraca.", fields[3] || "");
+    return;
+  }
+  if (eventCode === "82") {
+    log("GIRO NAO REALIZADO: tempo de passagem expirou.");
+    return;
+  }
+  if (eventCode !== "0") return; /* outros eventos nao sao pedidos de acesso */
   var credential = (fields[1] || "").trim();
   var found = findStudent(credential);
   var result, ev;
