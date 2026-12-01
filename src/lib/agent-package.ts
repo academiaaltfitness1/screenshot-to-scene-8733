@@ -34,8 +34,10 @@ export async function buildAgentZip(c: AgentConfig): Promise<Blob> {
         // Deixe em branco para usar o que esta configurado na tela Catraca do sistema:
         turnstile_ip: "",
         turnstile_port: "",
-        // Codigos do protocolo Henry (ajuste somente se o suporte tecnico orientar):
-        codigo_liberar: "6",
+        // Henry: 5 libera entrada, 6 libera saida; 30 bloqueia.
+        codigo_liberar_entrada: "5",
+        codigo_liberar_saida: "6",
+        codigo_liberar: "6", // compatibilidade com agentes/configuracoes antigas
         codigo_bloquear: "30",
         segundos_aviso: 3,
       },
