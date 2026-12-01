@@ -278,9 +278,20 @@ function CatracaPage() {
               type="button"
               variant="outline"
               disabled={f.allow_sko12 === false}
-              onClick={() => {
-                keyboardInputRef.current?.focus();
-                toast.success("Campo do SKO 12 ativado. Digite diretamente no teclado e pressione Enter.");
+              onClick={async () => {
+                try {
+                  const response = await fetch("http://127.0.0.1:3001/sko12/ativar", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "scrolllock" }),
+                  });
+                  const result = await response.json();
+                  if (!response.ok || !result.ok) throw new Error(result.message || "O Windows não conseguiu enviar o comando ScrollLock.");
+                  keyboardInputRef.current?.focus();
+                  toast.info("Comando ScrollLock enviado ao Windows. Confirme se o LED verde do SKO-12 acendeu.");
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Não foi possível ativar o SKO-12. Confira se o Agente Local atualizado está aberto.");
+                }
               }}
             >
               Ativar teclado SKO 12
@@ -290,7 +301,7 @@ function CatracaPage() {
             {cameraActive ? "Parar leitura da webcam" : "Abrir câmera para ler QR Code"}
           </Button>
           {cameraActive && <video ref={videoRef} className="max-h-72 w-full rounded-lg bg-black object-contain" muted playsInline />}
-          <p className="text-xs text-muted-foreground">Mantenha esta tela aberta no computador. Se o SKO 12 não responder, clique em “Ativar teclado SKO 12” para devolver o foco ao campo de leitura e então digite o código e pressione Enter. O teclado USB funciona como dispositivo de entrada do Windows; o sistema não consegue ligar fisicamente o LED se faltar alimentação ou se o dispositivo não for reconhecido pela USB. A leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
+          <p className="text-xs text-muted-foreground">Mantenha esta tela aberta no computador. Clique em “Ativar teclado SKO 12” para enviar o comando ScrollLock ao Windows (necessário para acender o LED verde do modelo HID). Confirme visualmente o LED verde; se não acender, o Windows/USB não confirmou a ativação física e será necessário verificar o dispositivo. A leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
         </section>
 
         <section className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-3">
