@@ -1,10 +1,4 @@
-/*
-const AlunoRoute = AlunoRouteImport.update({
-  id: '/aluno',
-  path: '/aluno',
-  getParentRoute: () => rootRouteImport,
-} as any)
- eslint-disable */
+/* eslint-disable */
 
 // @ts-nocheck
 
@@ -17,14 +11,16 @@ const AlunoRoute = AlunoRouteImport.update({
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
+import { Route as AlunoRouteImport } from './routes/aluno'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
-import { Route as AlunoRouteImport } from './routes/aluno'
+import { Route as AuthenticatedAdminMobileRouteImport } from './routes/_authenticated/admin-mobile'
 import { Route as AuthenticatedAlunosRouteImport } from './routes/_authenticated/alunos'
 import { Route as AuthenticatedAvaliacaoRouteImport } from './routes/_authenticated/avaliacao'
 import { Route as AuthenticatedBackupRouteImport } from './routes/_authenticated/backup'
 import { Route as AuthenticatedCaixaRouteImport } from './routes/_authenticated/caixa'
 import { Route as AuthenticatedCatracaRouteImport } from './routes/_authenticated/catraca'
+import { Route as AuthenticatedComunicadosRouteImport } from './routes/_authenticated/comunicados'
 import { Route as AuthenticatedFrequenciaRouteImport } from './routes/_authenticated/frequencia'
 import { Route as AuthenticatedFuncionariosRouteImport } from './routes/_authenticated/funcionarios'
 import { Route as AuthenticatedMatriculasRouteImport } from './routes/_authenticated/matriculas'
@@ -50,6 +46,11 @@ const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
   id: '/_authenticated',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AlunoRoute = AlunoRouteImport.update({
+  id: '/aluno',
+  path: '/aluno',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
@@ -60,11 +61,12 @@ const ResetPasswordRoute = ResetPasswordRouteImport.update({
   path: '/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AlunoRoute = AlunoRouteImport.update({
-  id: '/aluno',
-  path: '/aluno',
-  getParentRoute: () => rootRouteImport,
-} as any)
+const AuthenticatedAdminMobileRoute =
+  AuthenticatedAdminMobileRouteImport.update({
+    id: '/admin-mobile',
+    path: '/admin-mobile',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedAlunosRoute = AuthenticatedAlunosRouteImport.update({
   id: '/alunos',
   path: '/alunos',
@@ -90,6 +92,12 @@ const AuthenticatedCatracaRoute = AuthenticatedCatracaRouteImport.update({
   path: '/catraca',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedComunicadosRoute =
+  AuthenticatedComunicadosRouteImport.update({
+    id: '/comunicados',
+    path: '/comunicados',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedFrequenciaRoute = AuthenticatedFrequenciaRouteImport.update({
   id: '/frequencia',
   path: '/frequencia',
@@ -169,13 +177,16 @@ const ApiPublicAgentSyncRoute = ApiPublicAgentSyncRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/aluno': typeof AlunoRoute
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/admin-mobile': typeof AuthenticatedAdminMobileRoute
   '/alunos': typeof AuthenticatedAlunosRoute
   '/avaliacao': typeof AuthenticatedAvaliacaoRoute
   '/backup': typeof AuthenticatedBackupRoute
   '/caixa': typeof AuthenticatedCaixaRoute
   '/catraca': typeof AuthenticatedCatracaRoute
+  '/comunicados': typeof AuthenticatedComunicadosRoute
   '/frequencia': typeof AuthenticatedFrequenciaRoute
   '/funcionarios': typeof AuthenticatedFuncionariosRoute
   '/matriculas': typeof AuthenticatedMatriculasRoute
@@ -194,13 +205,16 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/aluno': typeof AlunoRoute
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/admin-mobile': typeof AuthenticatedAdminMobileRoute
   '/alunos': typeof AuthenticatedAlunosRoute
   '/avaliacao': typeof AuthenticatedAvaliacaoRoute
   '/backup': typeof AuthenticatedBackupRoute
   '/caixa': typeof AuthenticatedCaixaRoute
   '/catraca': typeof AuthenticatedCatracaRoute
+  '/comunicados': typeof AuthenticatedComunicadosRoute
   '/frequencia': typeof AuthenticatedFrequenciaRoute
   '/funcionarios': typeof AuthenticatedFuncionariosRoute
   '/matriculas': typeof AuthenticatedMatriculasRoute
@@ -221,13 +235,16 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
+  '/aluno': typeof AlunoRoute
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/_authenticated/admin-mobile': typeof AuthenticatedAdminMobileRoute
   '/_authenticated/alunos': typeof AuthenticatedAlunosRoute
   '/_authenticated/avaliacao': typeof AuthenticatedAvaliacaoRoute
   '/_authenticated/backup': typeof AuthenticatedBackupRoute
   '/_authenticated/caixa': typeof AuthenticatedCaixaRoute
   '/_authenticated/catraca': typeof AuthenticatedCatracaRoute
+  '/_authenticated/comunicados': typeof AuthenticatedComunicadosRoute
   '/_authenticated/frequencia': typeof AuthenticatedFrequenciaRoute
   '/_authenticated/funcionarios': typeof AuthenticatedFuncionariosRoute
   '/_authenticated/matriculas': typeof AuthenticatedMatriculasRoute
@@ -248,13 +265,16 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/aluno'
     | '/auth'
     | '/reset-password'
+    | '/admin-mobile'
     | '/alunos'
     | '/avaliacao'
     | '/backup'
     | '/caixa'
     | '/catraca'
+    | '/comunicados'
     | '/frequencia'
     | '/funcionarios'
     | '/matriculas'
@@ -273,13 +293,16 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/aluno'
     | '/auth'
     | '/reset-password'
+    | '/admin-mobile'
     | '/alunos'
     | '/avaliacao'
     | '/backup'
     | '/caixa'
     | '/catraca'
+    | '/comunicados'
     | '/frequencia'
     | '/funcionarios'
     | '/matriculas'
@@ -299,13 +322,16 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/_authenticated'
+    | '/aluno'
     | '/auth'
     | '/reset-password'
+    | '/_authenticated/admin-mobile'
     | '/_authenticated/alunos'
     | '/_authenticated/avaliacao'
     | '/_authenticated/backup'
     | '/_authenticated/caixa'
     | '/_authenticated/catraca'
+    | '/_authenticated/comunicados'
     | '/_authenticated/frequencia'
     | '/_authenticated/funcionarios'
     | '/_authenticated/matriculas'
@@ -326,9 +352,9 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
+  AlunoRoute: typeof AlunoRoute
   AuthRoute: typeof AuthRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
-  AlunoRoute: typeof AlunoRoute
   ApiPublicAgentCommandsRoute: typeof ApiPublicAgentCommandsRoute
   ApiPublicAgentEventsRoute: typeof ApiPublicAgentEventsRoute
   ApiPublicAgentSyncRoute: typeof ApiPublicAgentSyncRoute
@@ -350,6 +376,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/aluno': {
+      id: '/aluno'
+      path: '/aluno'
+      fullPath: '/aluno'
+      preLoaderRoute: typeof AlunoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/auth': {
       id: '/auth'
       path: '/auth'
@@ -363,6 +396,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_authenticated/admin-mobile': {
+      id: '/_authenticated/admin-mobile'
+      path: '/admin-mobile'
+      fullPath: '/admin-mobile'
+      preLoaderRoute: typeof AuthenticatedAdminMobileRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/alunos': {
       id: '/_authenticated/alunos'
@@ -397,6 +437,13 @@ declare module '@tanstack/react-router' {
       path: '/catraca'
       fullPath: '/catraca'
       preLoaderRoute: typeof AuthenticatedCatracaRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/comunicados': {
+      id: '/_authenticated/comunicados'
+      path: '/comunicados'
+      fullPath: '/comunicados'
+      preLoaderRoute: typeof AuthenticatedComunicadosRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/frequencia': {
@@ -508,11 +555,13 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthenticatedRouteRouteChildren {
+  AuthenticatedAdminMobileRoute: typeof AuthenticatedAdminMobileRoute
   AuthenticatedAlunosRoute: typeof AuthenticatedAlunosRoute
   AuthenticatedAvaliacaoRoute: typeof AuthenticatedAvaliacaoRoute
   AuthenticatedBackupRoute: typeof AuthenticatedBackupRoute
   AuthenticatedCaixaRoute: typeof AuthenticatedCaixaRoute
   AuthenticatedCatracaRoute: typeof AuthenticatedCatracaRoute
+  AuthenticatedComunicadosRoute: typeof AuthenticatedComunicadosRoute
   AuthenticatedFrequenciaRoute: typeof AuthenticatedFrequenciaRoute
   AuthenticatedFuncionariosRoute: typeof AuthenticatedFuncionariosRoute
   AuthenticatedMatriculasRoute: typeof AuthenticatedMatriculasRoute
@@ -528,11 +577,13 @@ interface AuthenticatedRouteRouteChildren {
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
+  AuthenticatedAdminMobileRoute: AuthenticatedAdminMobileRoute,
   AuthenticatedAlunosRoute: AuthenticatedAlunosRoute,
   AuthenticatedAvaliacaoRoute: AuthenticatedAvaliacaoRoute,
   AuthenticatedBackupRoute: AuthenticatedBackupRoute,
   AuthenticatedCaixaRoute: AuthenticatedCaixaRoute,
   AuthenticatedCatracaRoute: AuthenticatedCatracaRoute,
+  AuthenticatedComunicadosRoute: AuthenticatedComunicadosRoute,
   AuthenticatedFrequenciaRoute: AuthenticatedFrequenciaRoute,
   AuthenticatedFuncionariosRoute: AuthenticatedFuncionariosRoute,
   AuthenticatedMatriculasRoute: AuthenticatedMatriculasRoute,
@@ -553,9 +604,9 @@ const AuthenticatedRouteRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
+  AlunoRoute: AlunoRoute,
   AuthRoute: AuthRoute,
   ResetPasswordRoute: ResetPasswordRoute,
-  AlunoRoute: AlunoRoute,
   ApiPublicAgentCommandsRoute: ApiPublicAgentCommandsRoute,
   ApiPublicAgentEventsRoute: ApiPublicAgentEventsRoute,
   ApiPublicAgentSyncRoute: ApiPublicAgentSyncRoute,
