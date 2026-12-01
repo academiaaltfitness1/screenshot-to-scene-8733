@@ -19,6 +19,7 @@ var http = require("http");
 var fs = require("fs");
 var path = require("path");
 var crypto = require("crypto");
+var childProcess = require("child_process");
 
 var DIR = __dirname;
 var CONFIG = JSON.parse(fs.readFileSync(path.join(DIR, "config.json"), "utf8"));
@@ -193,15 +194,10 @@ function send(text) {
 function clean(msg) {
   return String(msg).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\]\[+]/g, " ").slice(0, 32);
 }
-function release(message, index, direction) {
+function release(message, index) {
   var secs = Number(cfg("release_seconds", 5));
-  // Henry usa codigos distintos para liberar entrada (5) e saida (6).
-  // O codigo legado codigo_liberar=6 fica reservado a saida para compatibilidade.
-  var isExit = String(direction || "1") === "2";
-  var releaseCode = isExit
-    ? cfg("codigo_liberar_saida", cfg("codigo_liberar", "6"))
-    : cfg("codigo_liberar_entrada", "5");
-  return send((index || "01") + "+REON+00+" + String(releaseCode) + "]" + secs + "]" + clean(message) + "]");
+  // Preserva o quadro de comando original do agente; nao presumir codigos de sentido.
+  return send((index || "01") + "+REON+00+" + CONFIG.codigo_liberar + "]" + secs + "]" + clean(message) + "]2");
 }
 function deny(message, index) {
   return send((index || "01") + "+REON+00+" + CONFIG.codigo_bloquear + "]" + CONFIG.segundos_aviso + "]" + clean(message) + "]1");
@@ -213,18 +209,6 @@ function handleMessage(text) {
   var index = parts[0];
   var fields = parts.slice(3).join("+").split("]");
   var eventCode = fields[0];
-  if (eventCode === "80") {
-    log("CATRACA ACEITOU A LIBERACAO; aguardando giro fisico.");
-    return;
-  }
-  if (eventCode === "81") {
-    log("GIRO FISICO CONFIRMADO pela catraca.", fields[3] || "");
-    return;
-  }
-  if (eventCode === "82") {
-    log("GIRO NAO REALIZADO: tempo de passagem expirou.");
-    return;
-  }
   if (eventCode !== "0") return; /* outros eventos nao sao pedidos de acesso */
   var credential = (fields[1] || "").trim();
   var found = findStudent(credential);
@@ -301,6 +285,24 @@ http.createServer(function (req, res) {
     res.writeHead(204); return res.end();
   }
   var url = (req.url || "").split("?")[0];
+  if (url === "/sko12/ativar" && req.method === "POST") {
+    if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false, error: "origem_nao_autorizada" })); }
+    try {
+      if (process.platform !== "win32") throw new Error("Ativacao ScrollLock disponivel somente no Windows.");
+      var ps = [
+        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AltKeyboard { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); }'",
+        "[AltKeyboard]::keybd_event(0x91, 0, 0, [UIntPtr]::Zero)",
+        "[AltKeyboard]::keybd_event(0x91, 0, 2, [UIntPtr]::Zero)"
+      ].join("; ");
+      childProcess.execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps], { timeout: 5000, windowsHide: true, stdio: "ignore" });
+      log("Comando ScrollLock enviado ao Windows para ativar o LED do SKO-12.");
+      return res.end(JSON.stringify({ ok: true, action: "scrolllock_enviado" }));
+    } catch (e) {
+      log("Falha ao ativar ScrollLock/SKO-12:", e.message);
+      res.writeHead(500);
+      return res.end(JSON.stringify({ ok: false, error: "scrolllock_falhou", message: e.message }));
+    }
+  }
   if (url === "/status") {
     return res.end(JSON.stringify({ ok: true, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length }));
   }
