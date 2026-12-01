@@ -9,7 +9,7 @@ export const createStudentQrToken = createServerFn({ method: "POST" })
     const { makeTemporaryQrCode } = await import("@/lib/qr-hmac");
     const { checkAccess, todayISO } = await import("@/lib/access");
     const { data: auth, error: authError } = await supabaseAdmin.auth.getUser(data.accessToken);
-    if (authError || !auth.user || auth.user.app_metadata?.kind !== "student") {
+    if (authError || !auth.user || auth.user.app_metadata?.["kind"] !== "student") {
       throw new Error("Entre novamente no ALT ALUNO para gerar sua carteirinha.");
     }
     const { data: account, error: accountError } = await supabaseAdmin.from("student_accounts")

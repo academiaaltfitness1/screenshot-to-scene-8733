@@ -31,7 +31,7 @@ function loadFaceApi(): Promise<FaceApi> {
       const script = document.createElement("script");
       script.src = FACE_API_URL;
       script.async = true;
-      script.dataset.altFaceApi = "true";
+      script.dataset["altFaceApi"] = "true";
       script.onload = () => window.faceapi ? resolve(window.faceapi) : reject(new Error("Biblioteca facial não inicializou."));
       script.onerror = () => reject(new Error("Falha ao baixar o módulo facial. Verifique a internet."));
       document.head.appendChild(script);
@@ -112,9 +112,10 @@ export function FacialAccess({ enabled, onIdentify }: { enabled: boolean; onIden
               const matcher = new api.FaceMatcher(labeled, 0.48);
               const match = matcher.findBestMatch(result.descriptor);
               if (match.label !== "unknown") {
-                if (candidateRef.current?.label === match.label) candidateRef.current.count += 1;
-                else candidateRef.current = { label: match.label, count: 1 };
-                if (candidateRef.current.count < 2) {
+                const previousCandidate = candidateRef.current;
+                const candidateCount = previousCandidate && previousCandidate.label === match.label ? previousCandidate.count + 1 : 1;
+                candidateRef.current = { label: match.label, count: candidateCount };
+                if (candidateCount < 2) {
                   setStatus("Rosto localizado. Mantenha o rosto de frente por um instante…");
                   return;
                 }

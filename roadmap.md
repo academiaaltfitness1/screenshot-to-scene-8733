@@ -15,3 +15,4 @@
 - [ ] Conferir `dashboard_mascot_url` / local `dashboard-assets` no banco
 - [ ] Correção: ALT ALUNO só matrícula + senha (primeiro acesso com código fixo 02226770, sem CPF/RG/nascimento)
 - [ ] Correção: Desktop exige senha da equipe a cada nova abertura, inclusive rotas diretas
+- [x] Corrigir todos os erros de typecheck da pré-visualização sem alterar regras funcionais

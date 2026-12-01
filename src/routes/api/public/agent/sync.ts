@@ -47,7 +47,7 @@ export const Route = createFileRoute("/api/public/agent/sync")({
         const secretByStudent = new Map((qrSecrets ?? []).map((row) => [row.student_id, row.secret]));
         const agentStudents = (students ?? []).map((student) => ({
           ...student,
-          qr_secret: secretByStudent.get(student.id) ?? null,
+          qr_secret: student.id ? secretByStudent.get(student.id) ?? null : null,
         }));
         return Response.json({ settings, students: agentStudents, commands: [] });
       },

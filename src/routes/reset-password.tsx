@@ -26,7 +26,7 @@ function ResetPassword() {
     e.preventDefault();
     setBusy(true);
     const { data: authData } = await supabase.auth.getUser();
-    const isStudent = authData.user?.app_metadata?.kind === "student";
+    const isStudent = authData.user?.app_metadata?.["kind"] === "student";
     const { error } = await supabase.auth.updateUser({ password });
     setBusy(false);
     if (error) { toast.error(error.message); return; }

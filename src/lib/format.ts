@@ -20,7 +20,7 @@ export function addMonthsISO(iso: string, months: number): string {
 }
 
 export function addMonthsSameDayISO(iso: string, months: number): string {
-  const [year, month, day] = iso.split("-").map(Number);
+  const [year = Number.NaN, month = Number.NaN, day = Number.NaN] = iso.split("-").map(Number);
   const target = new Date(year, month - 1 + months, 1);
   const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
   const result = new Date(target.getFullYear(), target.getMonth(), Math.min(day, lastDay));

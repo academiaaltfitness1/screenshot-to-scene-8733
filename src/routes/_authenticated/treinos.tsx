@@ -386,7 +386,7 @@ function TreinosPage() {
                           </div>
                           {e.exercise.trim() ? <div className="min-w-0">
                             <p className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Prévia ilustrativa</p>
-                            <ExerciseIllustration exercise={e.exercise} videoUrl={e.video_url} />
+                            <ExerciseIllustration exercise={e.exercise} videoUrl={e.video_url ?? null} />
                           </div> : <div className="flex min-h-24 items-center justify-center rounded-md border border-dashed border-border px-3 text-center text-xs text-muted-foreground">Digite ou escolha um exercício para carregar a ilustração.</div>}
                         </div>
                       </td>

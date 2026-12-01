@@ -41,9 +41,10 @@ function VencimentosReport() {
   const [showMessageSettings, setShowMessageSettings] = useState(false);
   const [templates, setTemplates] = useState<MessageTemplates>(defaultTemplates);
   const [savingTemplates, setSavingTemplates] = useState(false);
+  const savedTemplates = (settings as unknown as { receivables_message_templates?: Partial<MessageTemplates> | null } | undefined)?.receivables_message_templates;
   useEffect(() => {
-    if (settings?.receivables_message_templates) setTemplates({ ...defaultTemplates, ...(settings.receivables_message_templates as Partial<MessageTemplates>) });
-  }, [settings?.receivables_message_templates]);
+    if (savedTemplates) setTemplates({ ...defaultTemplates, ...savedTemplates });
+  }, [savedTemplates]);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [status, setStatus] = useState<StatusFilter>("a_vencer");
@@ -71,7 +72,6 @@ function VencimentosReport() {
     if (status !== "recebidos" && status !== "todos" && row.paid_at) return false;
     if (status === "hoje" && row.due_date !== today) return false;
     if (status === "a_vencer" && (row.due_date <= today || row.due_date > soonLimit)) return false;
-    if (status === "pendentes" && row.due_date <= soonLimit) return false;
     if (status === "vencidos" && row.due_date >= today) return false;
     return true;
   }), [rows, startDate, endDate, status, today, soonLimit]);
@@ -90,7 +90,7 @@ function VencimentosReport() {
     const name = row.students?.name ?? "aluno";
     const templateKey: keyof MessageTemplates = row.paid_at ? "recebidos" : row.due_date < today ? "vencidos" : row.due_date === today ? "hoje" : "a_vencer";
     const message = templates[templateKey]
-      .replaceAll("{nome}", name.split(" ")[0])
+      .replaceAll("{nome}", name.split(" ")[0] ?? name)
       .replaceAll("{academia}", settings?.gym_name ?? "Academia ALT FITNESS")
       .replaceAll("{valor}", brl(Number(row.amount)))
       .replaceAll("{vencimento}", fmtDate(row.due_date))
@@ -101,7 +101,7 @@ function VencimentosReport() {
   };
   const saveTemplates = async () => {
     setSavingTemplates(true);
-    const { error } = await supabase.from("settings").update({ receivables_message_templates: templates }).eq("id", 1);
+    const { error } = await supabase.from("settings").update({ receivables_message_templates: templates } as never).eq("id", 1);
     setSavingTemplates(false);
     if (error) { toast.error("Não foi possível salvar os modelos de mensagem."); return; }
     await queryClient.invalidateQueries({ queryKey: ["settings"] });
@@ -109,8 +109,9 @@ function VencimentosReport() {
   };
   const openNextSelectedMessage = () => {
     if (!selectedRows.length) { toast.error("Selecione pelo menos um aluno com WhatsApp."); return; }
-    if (messageIndex >= selectedRows.length) { toast.success("Todas as conversas selecionadas já foram abertas."); return; }
-    const opened = window.open(messageFor(selectedRows[messageIndex]), "_blank");
+    const selectedRow = selectedRows[messageIndex];
+    if (!selectedRow) { toast.success("Todas as conversas selecionadas já foram abertas."); return; }
+    const opened = window.open(messageFor(selectedRow), "_blank");
     if (!opened) { toast.error("O navegador bloqueou a nova aba. Permita pop-ups para este sistema e tente novamente."); return; }
     opened.opener = null;
     setMessageIndex((index) => index + 1);

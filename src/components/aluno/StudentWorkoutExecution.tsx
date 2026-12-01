@@ -223,7 +223,7 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
         load: status === "pulado" || !Number.isFinite(load) ? null : load,
         reps: status === "pulado" || !Number.isFinite(repCount) ? null : repCount,
         duration_seconds: status === "pulado" || !Number.isFinite(duration) ? null : duration,
-        status, skip_reason: status === "pulado" ? skipReason : null,
+        status, skip_reason: status === "pulado" ? skipReason ?? null : null,
       };
     });
     setBusy(true);
@@ -258,10 +258,10 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
       <p className="font-bold text-[#facc15]">Em andamento · Treino {activeWorkout.letter} — {activeWorkout.name}</p>
       <div className="mt-3 space-y-3">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map(ex=><div key={ex.id} className="rounded-lg border border-white/10 p-3">
         <p className="break-words text-base font-bold leading-snug">{ex.exercise}</p>
-        <ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url} />
+        <ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} />
         <p className="mt-2 text-xs text-zinc-400">{ex.sets} séries · {ex.reps} repetições · descanso {ex.rest}</p>
         <button type="button" onClick={()=>startRest(ex)} className="mt-2 rounded border border-[#facc15]/40 px-3 py-1.5 text-xs font-bold text-[#facc15]">
-          {restTimers[ex.id] && restTimers[ex.id] > clock ? "Descansando " + Math.ceil((restTimers[ex.id] - clock) / 1000) + "s" : "Iniciar descanso (" + restSeconds(ex.rest) + "s)"}
+          {(restTimers[ex.id] ?? 0) > clock ? "Descansando " + Math.ceil(((restTimers[ex.id] ?? clock) - clock) / 1000) + "s" : "Iniciar descanso (" + restSeconds(ex.rest) + "s)"}
         </button>{lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load != null && <p className="mt-1 text-xs text-emerald-400">Última carga registrada: {Number(lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load).toLocaleString("pt-BR")} kg</p>}
         <div className="mt-3 space-y-2">
           {Array.from({length: Math.max(1, Math.min(20, Number.parseInt(ex.sets, 10) || 1))}, (_, index) => {

@@ -37,8 +37,8 @@ function AdminMobile() {
         can("treinos") ? (supabase as any).from("student_workout_review_requests").select("id,student_id,note,created_at,students(name,matricula)").eq("status", "pendente").order("created_at", { ascending: false }).limit(10) : Promise.resolve({ data: [] }),
       ]);
       const pendingProofs = proofRows.data ?? [];
-      const studentIds = [...new Set(pendingProofs.map((proof: any) => proof.student_id))];
-      const receivableIds = [...new Set(pendingProofs.map((proof: any) => proof.receivable_id))];
+      const studentIds = [...new Set<string>(pendingProofs.map((proof: any) => proof.student_id as string))];
+      const receivableIds = [...new Set<string>(pendingProofs.map((proof: any) => proof.receivable_id as string))];
       const [proofStudents, proofReceivables] = await Promise.all([
         studentIds.length ? supabase.from("students").select("id,name,matricula").in("id", studentIds) : Promise.resolve({ data: [] }),
         receivableIds.length ? supabase.from("receivables").select("id,description,amount,due_date").in("id", receivableIds) : Promise.resolve({ data: [] }),

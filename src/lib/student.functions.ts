@@ -135,7 +135,7 @@ export const beginStudentActivation = createServerFn({ method: "POST" })
     if (!hasCurrentEnrollment) return { ok: false as const, error: "Não encontramos uma matrícula vigente para este aluno. Confira a mensalidade na recepção." }
 
     const { data: existing, error: existingError } = await supabaseAdmin.from("student_accounts")
-      .select("user_id").eq("student_id", student.id).maybeSingle();
+      .select("user_id").eq("student_id", student.id!).maybeSingle();
     if (existingError) return { ok: false as const, error: "Não foi possível verificar o acesso. Tente novamente." };
     if (existing?.user_id) {
       return { ok: false as const, error: "Esta matrícula já possui acesso. Procure a recepção para redefinir a senha." };

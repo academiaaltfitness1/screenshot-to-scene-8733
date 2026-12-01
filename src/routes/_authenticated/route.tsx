@@ -18,7 +18,7 @@ export const Route = createFileRoute("/_authenticated")({
       lockDesktopSession();
       throw redirect({ to: "/auth" });
     }
-    if (data.user.app_metadata?.kind === "student") throw redirect({ to: "/aluno" });
+    if (data.user.app_metadata?.["kind"] === "student") throw redirect({ to: "/aluno" });
     const [{ data: roles }, { data: profile }] = await Promise.all([
       supabase.from("user_roles").select("role").eq("user_id", data.user.id),
       supabase.from("profiles").select("active").eq("id", data.user.id).maybeSingle(),
