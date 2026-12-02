@@ -1,7 +1,7 @@
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { LogOut } from "lucide-react";
+import { LogOut, Unlock } from "lucide-react";
 import { toast } from "sonner";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;
@@ -44,6 +44,27 @@ export function AppShell() {
   const signOut = useSignOut();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: settings } = useQuery(settingsQuery);
+  const [releasingTurnstile, setReleasingTurnstile] = useState(false);
+
+  const releaseTurnstile = async () => {
+    if (releasingTurnstile) return;
+    setReleasingTurnstile(true);
+    try {
+      const response = await fetch("http://127.0.0.1:3001/liberar", {
+        method: "POST",
+        cache: "no-store",
+      });
+      const result = (await response.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+      if (!response.ok || !result.ok) {
+        throw new Error(result.message || "O agente local não conseguiu enviar o comando à catraca.");
+      }
+      toast.success("Comando de liberação enviado.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível comunicar com o agente local.");
+    } finally {
+      setReleasingTurnstile(false);
+    }
+  };
 
   // Ao abrir o ALT FITNESS, pede ao agente local para ativar o Scroll Lock do SKO-12.
   // A chamada falhar silenciosamente se o agente ainda nao estiver iniciado.
@@ -103,8 +124,20 @@ export function AppShell() {
             </h1>
             <p className="text-[11px] uppercase tracking-[0.2em] opacity-70">Sistema de Gestão</p>
           </div>
-          <div className="ml-auto hidden text-xs opacity-80 md:block">
-            <Clock />
+          <div className="ml-auto flex items-center gap-3">
+            <div className="hidden text-xs opacity-80 md:block">
+              <Clock />
+            </div>
+            <button
+              type="button"
+              onClick={releaseTurnstile}
+              disabled={!can("catraca") || !agentOnline || releasingTurnstile}
+              title={!can("catraca") ? "Sem permissão para liberar a catraca" : !agentOnline ? "Agente local sem sinal" : "Liberar a catraca remotamente"}
+              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-yellow-300/40 bg-yellow-400 px-3 py-2 text-sm font-extrabold text-black shadow-md transition hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Unlock className="h-4 w-4" />
+              {releasingTurnstile ? "ENVIANDO..." : "LIBERAR CATRACA"}
+            </button>
           </div>
         </div>
         <div className="h-1 bg-accent" />
