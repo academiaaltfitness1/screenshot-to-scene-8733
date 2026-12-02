@@ -384,6 +384,61 @@ http.createServer(function (req, res) {
   log("Servidor local em http://localhost:" + (CONFIG.porta_local || 3001));
 });
 
+/* ---------------- Leitura serial SMAK SKO-12 USB-VCP ---------------- */
+var sko12SerialProcess = null;
+var sko12SerialDigits = '';
+var sko12SerialFlushTimer = null;
+var sko12SerialRestartTimer = null;
+function flushSko12Serial() {
+  if (sko12SerialFlushTimer) clearTimeout(sko12SerialFlushTimer);
+  sko12SerialFlushTimer = null;
+  var credential = sko12SerialDigits.replace(/[^0-9]/g, '').slice(0, 80);
+  sko12SerialDigits = '';
+  if (!credential) return;
+  log('SKO-12 COM11 recebeu identificacao:', credential);
+  var found = findStudent(credential);
+  if (!found) { log('SKO-12: codigo nao encontrado na copia local.'); return; }
+  var student = found.s;
+  if (student.status === 'inativo' && cfg('block_inactive', true) === false) student = Object.assign({}, student, { status: 'ativo' });
+  var result = checkAccess(student);
+  var sent = result.allowed ? releaseByComputer(result.message + ' ' + String(student.name || '').split(' ')[0]) : deny(result.message);
+  if (sent) {
+    pushEvent({ student_id: student.id, credential: credential, source: 'teclado', allowed: result.allowed, reason: result.allowed ? null : result.message, direction: 'entrada', occurred_at: new Date().toISOString() });
+    log(result.allowed ? 'SKO-12 LIBERADO' : 'SKO-12 BLOQUEADO', credential, student.name, result.message);
+  }
+}
+function startSko12Serial() {
+  if (process.platform !== 'win32' || CONFIG.sko12_serial_enabled === false) return;
+  if (sko12SerialProcess && !sko12SerialProcess.killed) return;
+  var portName = String(CONFIG.sko12_port || 'COM11');
+  var baud = Number(CONFIG.sko12_baud_rate || 9600);
+  var dataBits = Number(CONFIG.sko12_data_bits || 8);
+  var parity = String(CONFIG.sko12_parity || 'Odd');
+  var stopBits = Number(CONFIG.sko12_stop_bits || 1);
+  var stopName = stopBits === 1 ? 'One' : 'Two';
+  var ps = "$ErrorActionPreference='Stop'; $p=New-Object System.IO.Ports.SerialPort('" + portName + "'," + baud + ",[System.IO.Ports.Parity]::" + parity + "," + dataBits + ",[System.IO.Ports.StopBits]::" + stopName + "); $p.Handshake=[System.IO.Ports.Handshake]::None; $p.ReadTimeout=100; $p.Open(); [Console]::WriteLine('SKO12_READY'); [Console]::Out.Flush(); while($true){ try { if($p.BytesToRead -gt 0){ $n=$p.BytesToRead; $b=New-Object byte[] $n; $r=$p.Read($b,0,$n); if($r -gt 0){ [Console]::WriteLine('SKO12_DATA:'+[Convert]::ToBase64String($b,0,$r)); [Console]::Out.Flush() } } else { Start-Sleep -Milliseconds 15 } } catch [System.TimeoutException] { } }";
+  log('Abrindo SKO-12 na ' + portName + ' (' + baud + ', ' + dataBits + ', ' + parity + ', ' + stopBits + ', sem fluxo)...');
+  sko12SerialProcess = childProcess.spawn('powershell.exe', ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',ps], { windowsHide: true, stdio: ['ignore','pipe','pipe'] });
+  var out = '';
+  sko12SerialProcess.stdout.on('data', function(chunk) {
+    out += chunk.toString('utf8'); var lines = out.split(/\r?\n/); out = lines.pop() || '';
+    lines.forEach(function(line) {
+      if (line === 'SKO12_READY') log('SKO-12 conectado na ' + portName + ' com paridade ' + parity + '.');
+      else if (line.indexOf('SKO12_DATA:') === 0) {
+        try { var incoming = Buffer.from(line.slice(11), 'base64').toString('latin1');
+          for (var i=0; i<incoming.length; i++) { var ch=incoming.charAt(i);
+            if (ch === '\r' || ch === '\n') flushSko12Serial();
+            else if (/[0-9]/.test(ch)) { sko12SerialDigits=(sko12SerialDigits+ch).slice(-80); if(sko12SerialFlushTimer) clearTimeout(sko12SerialFlushTimer); sko12SerialFlushTimer=setTimeout(flushSko12Serial,250); }
+          }
+        } catch(e) { log('Erro ao interpretar dados da COM11:',e.message); }
+      }
+    });
+  });
+  sko12SerialProcess.stderr.on('data', function(chunk) { var m=chunk.toString('utf8').trim(); if(m) log('SKO-12 COM11: '+m.slice(0,300)); });
+  sko12SerialProcess.on('error', function(e) { log('Falha ao iniciar leitor serial SKO-12:',e.message); });
+  sko12SerialProcess.on('exit', function(c) { log('Leitor serial SKO-12 encerrou (codigo '+c+').'); sko12SerialProcess=null; if(sko12SerialRestartTimer) clearTimeout(sko12SerialRestartTimer); sko12SerialRestartTimer=setTimeout(startSko12Serial,5000); });
+}
+startSko12Serial();
 /* ---------------- Teclado USB SKO 12 ----------------
  * O SKO-12 HID usa Scroll Lock para acender o LED de ativacao.
  * O Num Lock permanece ligado para permitir a digitacao numerica.
