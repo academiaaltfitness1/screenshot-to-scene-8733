@@ -1,6 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, BellRing, CalendarCheck, Users } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { AlertTriangle, BellRing, CalendarCheck, Unlock, Users } from "lucide-react";
 import gymBg from "@/assets/gym-bg.webp";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;
@@ -27,6 +29,32 @@ function Painel() {
   const navigate = useNavigate();
   const { can } = useStaff();
   const { data: settings } = useQuery(settingsQuery);
+  const [releasingTurnstile, setReleasingTurnstile] = useState(false);
+
+  async function releaseTurnstile() {
+    if (releasingTurnstile) return;
+    if (!can("catraca")) {
+      toast.error("Seu usuário não tem permissão para liberar a catraca.");
+      return;
+    }
+    setReleasingTurnstile(true);
+    const startedAt = performance.now();
+    try {
+      const response = await fetch("http://127.0.0.1:3001/liberar", {
+        method: "POST",
+        cache: "no-store",
+      });
+      const result = (await response.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+      if (!response.ok || !result.ok) {
+        throw new Error(result.message || "O agente local não conseguiu enviar o comando à catraca.");
+      }
+      toast.success(`Comando enviado à catraca em ${Math.round(performance.now() - startedAt)} ms.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível comunicar com o agente local.");
+    } finally {
+      setReleasingTurnstile(false);
+    }
+  }
   const alertDays = settings?.bill_alert_days ?? 3;
   const today = todayISO();
 
@@ -65,7 +93,18 @@ function Painel() {
 
       <div className="relative flex h-full flex-col gap-4 p-4 md:flex-row md:items-start md:p-8">
         {/* Quadro flutuante de teclas de atalho */}
-        <div className="w-full max-w-sm overflow-hidden rounded-lg border border-primary-deep/30 bg-card/95 shadow-window backdrop-blur">
+        <div className="w-full max-w-sm space-y-3">
+          <button
+            type="button"
+            onClick={releaseTurnstile}
+            disabled={releasingTurnstile}
+            title={can("catraca") ? "Enviar liberação diretamente ao agente local deste computador" : "Seu usuário não tem permissão para liberar a catraca"}
+            className="flex min-h-16 w-full items-center justify-center gap-3 rounded-lg border-2 border-yellow-300 bg-yellow-400 px-5 py-4 text-base font-black tracking-wide text-black shadow-lg transition hover:bg-yellow-300 disabled:cursor-wait disabled:opacity-70"
+          >
+            <Unlock className="h-6 w-6" />
+            {releasingTurnstile ? "ENVIANDO COMANDO..." : "LIBERAR CATRACA"}
+          </button>
+          <div className="overflow-hidden rounded-lg border border-primary-deep/30 bg-card/95 shadow-window backdrop-blur">
           <div className="bg-window-title px-4 py-2 text-primary-foreground">
             <h2 className="text-lg font-bold tracking-wide">Teclas de atalho</h2>
           </div>
