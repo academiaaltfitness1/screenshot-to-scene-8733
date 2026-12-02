@@ -263,6 +263,14 @@ function CatracaPage() {
               value={keyboardCode}
               onChange={(event) => setKeyboardCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 30))}
               onKeyDown={(event) => {
+                setNumLockOff(!event.getModifierState("NumLock"));
+                // SKO 12 com Num Lock desligado envia setas; aceita o número da tecla mesmo assim.
+                const numpad = /^Numpad([0-9])$/.exec(event.code);
+                if (numpad && !/^[0-9]$/.test(event.key)) {
+                  event.preventDefault();
+                  setKeyboardCode((old) => (old + (numpad[1] ?? "")).slice(0, 30));
+                  return;
+                }
                 if (event.key === "Enter" && keyboardCode.trim()) {
                   event.preventDefault();
                   void identifyAtComputer(keyboardCode, "teclado");

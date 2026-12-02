@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Henry turnstile (local agent)
+- Computer-initiated releases (SKO 12, webcam QR, facial, remote button) send Henry command 4 with direction `}1`; replies to the turnstile's own access request send command 6 on the request's index. Why: command 6 without a pending request only updates the display and the turnstile never turns.
+- The agent turns Num Lock on at start and every 10 s on Windows (`teclado_num_lock`), and the Catraca screen accepts numpad codes even with Num Lock off. Why: the SKO 12 keypad sends arrows instead of digits with its light off.

@@ -15,6 +15,7 @@
  */
 "use strict";
 var net = require("net");
+var childProcess = require("child_process");
 var http = require("http");
 var fs = require("fs");
 var path = require("path");
@@ -137,7 +138,7 @@ function sync(onlyCommands) {
       }
       var commandIds = [];
       (data.commands || []).forEach(function (command) {
-        if (release("Liberado pela recepcao")) commandIds.push(command.id);
+        if (releaseByComputer("Liberado pela recepcao")) commandIds.push(command.id);
       });
       var ack = commandIds.length
         ? api("POST", "/api/public/agent/commands", { ids: commandIds }).catch(function (e) {
@@ -171,6 +172,14 @@ function flushQueue() {
  * Pacote: 0x02 | tamanho (2 bytes) | texto | checksum (XOR) | 0x03
  * Pedido da catraca:  NN+REON+000+0]CREDENCIAL]DATA HORA]SENTIDO]...
  * Resposta:           NN+REON+00+COMANDO]SEGUNDOS]MENSAGEM]
+ *
+ * Duas formas de liberar:
+ *  - Resposta a um pedido da propria catraca (digital/teclado/cartao na catraca):
+ *    comando 6 usando o MESMO indice NN recebido no pedido.
+ *  - Liberacao iniciada pelo computador (SKO 12, QR pela webcam, facial, botao
+ *    "Liberar catraca"): nao existe pedido pendente, entao o comando 6 apenas
+ *    escreve no visor e a catraca NAO gira. Nesse caso usa-se o comando 4
+ *    (abertura direta) com o sentido no formato "}1". A catraca responde "4" ao abrir.
  */
 function frame(text) {
   var data = Buffer.from(text, "latin1");
@@ -198,6 +207,16 @@ function release(message, index) {
   var secs = Number(cfg("release_seconds", 5));
   // Preserva o quadro de comando original do agente; nao presumir codigos de sentido.
   return send((index || "01") + "+REON+00+" + CONFIG.codigo_liberar + "]" + secs + "]" + clean(message) + "]2");
+}
+var computerIndex = 0;
+function nextIndex() {
+  computerIndex = (computerIndex % 99) + 1;
+  return String(computerIndex).padStart(2, "0");
+}
+function releaseByComputer(message) {
+  var secs = Number(cfg("release_seconds", 5));
+  var code = String(CONFIG.codigo_liberar_computador || "4");
+  return send(nextIndex() + "+REON+00+" + code + "]" + secs + "]" + clean(message) + "]}1");
 }
 function deny(message, index) {
   return send((index || "01") + "+REON+00+" + CONFIG.codigo_bloquear + "]" + CONFIG.segundos_aviso + "]" + clean(message) + "]1");
@@ -340,7 +359,7 @@ http.createServer(function (req, res) {
         }
         var result = checkAccess(student);
         var sent = result.allowed
-          ? release(result.message + " " + String(student.name || "").split(" ")[0])
+          ? releaseByComputer(result.message + " " + String(student.name || "").split(" ")[0])
           : deny(result.message);
         if (sent) {
           pushEvent({ student_id: student.id, credential: credential, source: source, allowed: result.allowed, reason: result.allowed ? null : result.message, direction: "entrada", occurred_at: new Date().toISOString() });
@@ -356,7 +375,7 @@ http.createServer(function (req, res) {
   }
   if (url === "/liberar") {
     if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
-    var ok = release("Liberado pela recepcao");
+    var ok = releaseByComputer("Liberado pela recepcao");
     pushEvent({ student_id: null, credential: null, source: "remoto", allowed: true, reason: null, direction: "entrada", occurred_at: new Date().toISOString() });
     return res.end(JSON.stringify({ ok: ok }));
   }
@@ -365,6 +384,25 @@ http.createServer(function (req, res) {
 }).listen(Number(CONFIG.porta_local || 3001), "127.0.0.1", function () {
   log("Servidor local em http://localhost:" + (CONFIG.porta_local || 3001));
 });
+
+/* ---------------- Teclado USB SKO 12 ----------------
+ * O SKO 12 e um teclado numerico: com o Num Lock desligado a luz fica apagada e
+ * as teclas viram setas, sem digitar numeros. O agente liga o Num Lock ao iniciar
+ * e confere a cada 10 segundos (somente Windows). Desative com "teclado_num_lock": false.
+ */
+function ensureNumLock() {
+  if (process.platform !== "win32" || CONFIG.teclado_num_lock === false) return;
+  var script = "Add-Type -AssemblyName System.Windows.Forms; " +
+    "if (-not [System.Windows.Forms.Control]::IsKeyLocked('NumLock')) { " +
+    "(New-Object -ComObject WScript.Shell).SendKeys('{NUMLOCK}'); 'ligado' }";
+  childProcess.execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+    { windowsHide: true, timeout: 8000 }, function (err, stdout) {
+      if (err) return log("Nao foi possivel ativar o Num Lock do teclado SKO 12:", err.message);
+      if (String(stdout).indexOf("ligado") >= 0) log("Teclado SKO 12: Num Lock ativado automaticamente.");
+    });
+}
+ensureNumLock();
+setInterval(ensureNumLock, 10000);
 
 log("=== Agente ALT FITNESS iniciado ===  alunos na copia local: " + (cache.students || []).length);
 sync(false).then(connect);

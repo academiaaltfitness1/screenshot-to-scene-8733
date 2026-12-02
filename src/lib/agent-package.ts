@@ -40,6 +40,7 @@ export async function buildAgentZip(c: AgentConfig): Promise<Blob> {
         codigo_liberar: "6", // compatibilidade com agentes/configuracoes antigas
         codigo_bloquear: "30",
         segundos_aviso: 3,
+        teclado_num_lock: true,
       },
       null,
       2,
@@ -127,6 +128,15 @@ eventos-pendentes.json e sobem para o sistema quando a internet voltar.
 ARQUIVOS
 - config.json   endereco do sistema e codigo secreto (NAO compartilhe).
 - agente.log    historico do que aconteceu (envie ao suporte em caso de problema).
+
+GIRO DA CATRACA
+Liberacoes feitas pelo computador (teclado SKO 12, QR pela webcam, botao
+"Liberar catraca") usam o comando de abertura direta da Henry. No agente.log
+deve aparecer "Catraca confirmou a abertura (giro liberado)".
+
+TECLADO SKO 12
+O agente liga o Num Lock automaticamente ao iniciar e confere a cada 10 segundos,
+acendendo a luz do teclado e liberando a digitacao dos numeros.
 
 TESTE RAPIDO
 Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
