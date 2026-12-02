@@ -192,17 +192,16 @@ function CatracaPage() {
   const release = useMutation({
     mutationFn: async () => {
       if (!online) throw new Error("O Agente Local está sem sinal. Não foi enviado comando à catraca.");
-      const { data: auth } = await supabase.auth.getUser();
-      if (!auth.user) throw new Error("Sessão expirada. Entre novamente.");
-      const { error } = await supabase.from("turnstile_commands").insert({
-        command: "liberar",
-        direction: "entrada",
-        requested_by: auth.user.id,
-      });
-      if (error) throw error;
+      // O navegador da recepção fala diretamente com o agente local: evita
+      // aguardar o ciclo de consulta de comandos na nuvem (5 segundos).
+      const response = await fetch("http://127.0.0.1:3001/liberar", { method: "POST" });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.ok) {
+        throw new Error(result.message || "Não foi possível liberar a catraca pelo agente local.");
+      }
     },
     onSuccess: () => {
-      toast.success("Comando enviado ao Agente Local. Aguarde a confirmação da catraca.");
+      toast.success("Comando enviado diretamente à catraca.");
       qc.invalidateQueries({ queryKey: ["settings"] });
     },
     onError: (e) => toast.error(errMsg(e)),
