@@ -29,6 +29,20 @@ export const Route = createFileRoute("/_authenticated/catraca")({
 
 type Settings = Tables<"settings">;
 
+// Alguns teclados numéricos HID enviam teclas de navegação quando o Num Lock está desligado.
+function getSko12Digit(event: { key: string; code: string }): string | null {
+  if (/^[0-9]$/.test(event.key)) return event.key;
+  const codeMatch = /^Numpad([0-9])$/.exec(event.code);
+  if (codeMatch) return codeMatch[1];
+  const navigationDigits: Record<string, string> = {
+    NumpadInsert: "0", NumpadEnd: "1", NumpadArrowDown: "2", NumpadDown: "2",
+    NumpadPageDown: "3", NumpadNext: "3", NumpadArrowLeft: "4", NumpadLeft: "4",
+    NumpadClear: "5", NumpadArrowRight: "6", NumpadRight: "6",
+    NumpadHome: "7", NumpadArrowUp: "8", NumpadUp: "8", NumpadPageUp: "9", NumpadPrior: "9",
+  };
+  return navigationDigits[event.code] ?? null;
+}
+
 function CatracaPage() {
   const qc = useQueryClient();
   const { staff } = useStaff();
@@ -77,8 +91,8 @@ function CatracaPage() {
         if (value) { event.preventDefault(); void identifyAtComputer(value, "teclado"); }
         return;
       }
-      if (/^[0-9]$/.test(event.key) || /^Numpad[0-9]$/.test(event.code)) {
-        const digit = /^[0-9]$/.test(event.key) ? event.key : event.code.replace("Numpad", "");
+      const digit = getSko12Digit(event);
+      if (digit !== null) {
         const now = Date.now();
         if (now - lastKeyAt.current > 1500) keyboardBuffer.current = "";
         lastKeyAt.current = now;
@@ -239,11 +253,16 @@ function CatracaPage() {
             <p className="text-sm text-muted-foreground">Firmware 2.0.26 · Comunicação TCP/IP · Agente Local no computador da recepção</p>
             <p className="mt-1 text-xs text-muted-foreground">Último sinal: {fmtDateTime(data?.agent_last_seen)}</p>
           </div>
-          {online ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {online ? (
             <Badge variant="success"><Wifi className="mr-1 h-3.5 w-3.5" /> Agente conectado</Badge>
-          ) : (
-            <Badge variant="destructive"><WifiOff className="mr-1 h-3.5 w-3.5" /> Sem sinal do agente</Badge>
-          )}
+            ) : (
+              <Badge variant="destructive"><WifiOff className="mr-1 h-3.5 w-3.5" /> Sem sinal do agente</Badge>
+            )}
+            <Button size="sm" onClick={() => release.mutate()} disabled={!online || release.isPending}>
+              <Unlock /> Liberar catraca remotamente
+            </Button>
+          </div>
         </section>
 
         <DynamicQrControl isAdmin={!!staff?.isAdmin} />
@@ -263,12 +282,11 @@ function CatracaPage() {
               value={keyboardCode}
               onChange={(event) => setKeyboardCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 30))}
               onKeyDown={(event) => {
-                setNumLockOff(!event.getModifierState("NumLock"));
-                // SKO 12 com Num Lock desligado envia setas; aceita o número da tecla mesmo assim.
-                const numpad = /^Numpad([0-9])$/.exec(event.code);
-                if (numpad && !/^[0-9]$/.test(event.key)) {
+                // Mantém a digitação no campo e também aceita o mapa HID com Num Lock desligado.
+                const digit = getSko12Digit(event);
+                if (digit !== null && !/^[0-9]$/.test(event.key)) {
                   event.preventDefault();
-                  setKeyboardCode((old) => (old + (numpad[1] ?? "")).slice(0, 30));
+                  setKeyboardCode((old) => (old + digit).slice(0, 30));
                   return;
                 }
                 if (event.key === "Enter" && keyboardCode.trim()) {
@@ -353,9 +371,6 @@ function CatracaPage() {
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => save.mutate()} disabled={save.isPending || isLoading}>
             <Save /> Salvar configurações
-          </Button>
-          <Button variant="outline" onClick={() => release.mutate()} disabled={!online || release.isPending}>
-            <Unlock /> Liberar catraca remotamente
           </Button>
         </div>
 
