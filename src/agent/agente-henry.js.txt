@@ -314,13 +314,12 @@ http.createServer(function (req, res) {
         res.writeHead(503);
         return res.end(JSON.stringify({ ok: false, error: "com11_nao_conectada", message: "A biblioteca SMAK ainda nao confirmou a COM11. Verifique se sk_access.dll esta instalada na pasta Prosistemas/SCA Fit; consulte agente.log." }));
       }
-      if (!sko12SerialReady) throw new Error(sko12SerialError || "Biblioteca SMAK ainda nao ativou a COM11.");
       log("SKO-12 ativado pela biblioteca SMAK na COM11; atualizacao dos LEDs solicitada.");
       return res.end(JSON.stringify({ ok: true, action: "smak_library_initialized", serial: { ready: true, port: String(CONFIG.sko12_port || 'COM11'), baud: Number(CONFIG.sko12_baud_rate || 9600), data_bits: Number(CONFIG.sko12_data_bits || 8), parity: String(CONFIG.sko12_parity || 'Odd'), stop_bits: Number(CONFIG.sko12_stop_bits || 1), flow_control: 'none' }, led_confirmation: "SMAK executou Scroll_Enable_On, Update_Leds_On e Enable_Keyboard na COM11." }));
     } catch (e) {
-      log("Falha ao ativar ScrollLock/SKO-12:", e.message);
+      log("Falha ao ativar biblioteca SMAK/SKO-12:", e.message);
       res.writeHead(500);
-      return res.end(JSON.stringify({ ok: false, error: "scrolllock_falhou", message: e.message }));
+      return res.end(JSON.stringify({ ok: false, error: "smak_activation_failed", message: e.message }));
     }
   }
   if (url === "/status") {
