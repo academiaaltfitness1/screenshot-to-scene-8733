@@ -424,7 +424,7 @@ function startSko12Serial() {
   var stopBits = Number(CONFIG.sko12_stop_bits || 1);
   // A biblioteca SMAK controla a ativacao e os LEDs. Ela precisa ser a unica
   // proprietaria da COM11; nao abrir System.IO.Ports em paralelo.
-  var ps = String.raw\`$ErrorActionPreference='Stop';
+  var ps = String.raw`$ErrorActionPreference='Stop';
 $port='COM11';
 $roots=@($PSScriptRoot, (Join-Path $PSScriptRoot 'Prosistemas'), 'C:\Prosistemas', 'C:\Program Files\Prosistemas', 'C:\Program Files (x86)\Prosistemas');
 $dll=$null;
@@ -450,7 +450,7 @@ if($found -ne 11){ throw ('SMAK nao confirmou COM11 (retorno '+$found+').') }
 [SmakApi]::Update_Leds_On();
 [SmakApi]::Enable_Keyboard();
 [Console]::WriteLine('SKO12_READY:'+ $dll); [Console]::Out.Flush();
-while($true){ $buf=New-Object byte[] 128; $n=[SmakApi]::Get_Data_Rs($buf,$buf.Length); if($n -gt 0){ [Console]::WriteLine('SKO12_DATA:'+[Convert]::ToBase64String($buf,0,$n)); [Console]::Out.Flush() } else { Start-Sleep -Milliseconds 20 } }\`;
+while($true){ $buf=New-Object byte[] 128; $n=[SmakApi]::Get_Data_Rs($buf,$buf.Length); if($n -gt 0){ [Console]::WriteLine('SKO12_DATA:'+[Convert]::ToBase64String($buf,0,$n)); [Console]::Out.Flush() } else { Start-Sleep -Milliseconds 20 } }`;
   log('Inicializando SKO-12 pela biblioteca SMAK na ' + portName + ' (' + baud + ', ' + dataBits + ', ' + parity + ', ' + stopBits + ', sem fluxo)...');
   sko12SerialProcess = childProcess.spawn('powershell.exe', ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',ps], { windowsHide: true, stdio: ['ignore','pipe','pipe'] });
   var out = '';
@@ -487,7 +487,6 @@ function ensureNumLock() {
       if (String(stdout).indexOf("ligado") >= 0) log("Teclado SKO 12: Num Lock ativado automaticamente.");
     });
 }
-ensureScrollLock();
 ensureNumLock();
 
 log("=== Agente ALT FITNESS iniciado ===  alunos na copia local: " + (cache.students || []).length);
