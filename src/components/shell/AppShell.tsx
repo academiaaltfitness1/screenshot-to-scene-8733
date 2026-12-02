@@ -131,9 +131,9 @@ export function AppShell() {
             <button
               type="button"
               onClick={releaseTurnstile}
-              disabled={!can("catraca") || !agentOnline || releasingTurnstile}
-              title={!can("catraca") ? "Sem permissão para liberar a catraca" : !agentOnline ? "Agente local sem sinal" : "Liberar a catraca remotamente"}
-              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-yellow-300/40 bg-yellow-400 px-3 py-2 text-sm font-extrabold text-black shadow-md transition hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={!can("catraca") || releasingTurnstile}
+              title={!can("catraca") ? "Sem permissão para liberar a catraca" : !agentOnline ? "Agente sem sinal — clique para tentar comunicação direta" : "Liberar a catraca remotamente"}
+              className="inline-flex min-h-11 items-center gap-2 rounded-md border-2 border-yellow-200 bg-yellow-400 px-4 py-2 text-sm font-black text-black shadow-lg transition hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Unlock className="h-4 w-4" />
               {releasingTurnstile ? "ENVIANDO..." : "LIBERAR CATRACA"}
