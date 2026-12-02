@@ -490,11 +490,14 @@ public static class SmakApi {
 }
 '@;
 [SmakApi]::SetDllDirectory((Split-Path -Parent $dll)) | Out-Null;
-$found=[SmakApi]::Set_Interface($port);
+$timing=[System.Diagnostics.Stopwatch]::StartNew();
+$found=[SmakApi]::Set_Interface($port); $setInterfaceMs=$timing.Elapsed.TotalMilliseconds;
 if($found -ne 11){ throw ('SMAK nao confirmou COM11 (retorno '+$found+').') }
-[SmakApi]::Scroll_Enable_On();
-[SmakApi]::Update_Leds_On();
-[SmakApi]::Enable_Keyboard();
+$timing.Restart(); [SmakApi]::Scroll_Enable_On(); $scrollMs=$timing.Elapsed.TotalMilliseconds;
+$timing.Restart(); [SmakApi]::Update_Leds_On(); $ledsMs=$timing.Elapsed.TotalMilliseconds;
+$timing.Restart(); [SmakApi]::Enable_Keyboard(); $keyboardMs=$timing.Elapsed.TotalMilliseconds;
+$totalMs=$setInterfaceMs+$scrollMs+$ledsMs+$keyboardMs;
+[Console]::WriteLine(('SKO12_TIMING:Set_Interface={0:N2}ms;Scroll_Enable_On={1:N2}ms;Update_Leds_On={2:N2}ms;Enable_Keyboard={3:N2}ms;Soma={4:N2}ms' -f $setInterfaceMs,$scrollMs,$ledsMs,$keyboardMs,$totalMs)); [Console]::Out.Flush();
 [Console]::WriteLine('SKO12_READY:'+ $dll); [Console]::Out.Flush();
 while($true){ $buf=New-Object byte[] 128; $n=[SmakApi]::Get_Data_Rs($buf,$buf.Length); if($n -gt 0){ [Console]::WriteLine('SKO12_DATA:'+[Convert]::ToBase64String($buf,0,$n)); [Console]::Out.Flush() } else { Start-Sleep -Milliseconds 20 } }`;
   log('Inicializando SKO-12 pela biblioteca SMAK na ' + portName + ' (' + baud + ', ' + dataBits + ', ' + parity + ', ' + stopBits + ', sem fluxo)...');
@@ -505,7 +508,8 @@ while($true){ $buf=New-Object byte[] 128; $n=[SmakApi]::Get_Data_Rs($buf,$buf.Le
   sko12SerialProcess.stdout.on('data', function(chunk) {
     out += chunk.toString('utf8'); var lines = out.split(/\r?\n/); out = lines.pop() || '';
     lines.forEach(function(line) {
-      if (line.indexOf('SKO12_READY:') === 0) { sko12SerialReady = true; sko12SerialError = ''; log('SKO-12 ativado pela SMAK em ' + portName + '. Biblioteca: ' + line.slice(12)); }
+      if (line.indexOf('SKO12_TIMING:') === 0) { log('TEMPO REAL SMAK SKO-12: ' + line.slice(13)); }
+      else if (line.indexOf('SKO12_READY:') === 0) { sko12SerialReady = true; sko12SerialError = ''; log('SKO-12 ativado pela SMAK em ' + portName + '. Biblioteca: ' + line.slice(12)); }
       else if (line.indexOf('SKO12_DATA:') === 0) {
         try { var incoming = Buffer.from(line.slice(11), 'base64').toString('latin1');
           for (var i=0; i<incoming.length; i++) { var ch=incoming.charAt(i);
@@ -531,7 +535,6 @@ while($true){ $buf=New-Object byte[] 128; $n=[SmakApi]::Get_Data_Rs($buf,$buf.Le
     sko12SerialRestartTimer=setTimeout(startSko12Serial,5000);
   });
 }
-startSko12Serial();
 /* ---------------- Teclado SMAK SKO-12 ----------------
  * A sk_access.dll ativa o teclado serial pela COM11 e atualiza os LEDs.
  */
