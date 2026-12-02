@@ -426,7 +426,7 @@ function startSko12Serial() {
   // proprietaria da COM11; nao abrir System.IO.Ports em paralelo.
   var ps = String.raw`$ErrorActionPreference='Stop';
 $port='COM11';
-$roots=@($PSScriptRoot, (Join-Path $PSScriptRoot 'Prosistemas'), 'C:\Prosistemas', 'C:\Program Files\Prosistemas', 'C:\Program Files (x86)\Prosistemas');
+$cwd=(Get-Location).Path; $roots=@('C:\Prosistemas', 'C:\Program Files\Prosistemas', 'C:\Program Files (x86)\Prosistemas', $cwd, (Join-Path $cwd 'Prosistemas'));
 $dll=$null;
 foreach($root in $roots){ if(Test-Path -LiteralPath $root){ $hit=Get-ChildItem -LiteralPath $root -Filter 'sk_access.dll' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1; if($hit){$dll=$hit.FullName; break} } }
 if(-not $dll){ throw 'sk_access.dll nao encontrada. Biblioteca SMAK precisa estar na pasta Prosistemas/SCA Fit.' }
@@ -436,11 +436,11 @@ using System;
 using System.Runtime.InteropServices;
 public static class SmakApi {
  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool SetDllDirectory(string path);
- [DllImport("sk_access.dll", EntryPoint="Set_Interface", CharSet=CharSet.Ansi, CallingConvention=CallingConvention.StdCall)] public static extern int Set_Interface(string name);
- [DllImport("sk_access.dll", EntryPoint="Scroll_Enable_On", CallingConvention=CallingConvention.StdCall)] public static extern void Scroll_Enable_On();
- [DllImport("sk_access.dll", EntryPoint="Update_Leds_On", CallingConvention=CallingConvention.StdCall)] public static extern void Update_Leds_On();
- [DllImport("sk_access.dll", EntryPoint="Enable_Keyboard", CallingConvention=CallingConvention.StdCall)] public static extern void Enable_Keyboard();
- [DllImport("sk_access.dll", EntryPoint="Get_Data_Rs", CallingConvention=CallingConvention.StdCall)] public static extern int Get_Data_Rs(byte[] buffer, int size);
+ [DllImport("sk_access.dll", EntryPoint="Set_Interface", CharSet=CharSet.Ansi, ExactSpelling=true, CallingConvention=CallingConvention.StdCall)] public static extern int Set_Interface(string name);
+ [DllImport("sk_access.dll", EntryPoint="Scroll_Enable_On", ExactSpelling=true, CallingConvention=CallingConvention.StdCall)] public static extern void Scroll_Enable_On();
+ [DllImport("sk_access.dll", EntryPoint="Update_Leds_On", ExactSpelling=true, CallingConvention=CallingConvention.StdCall)] public static extern void Update_Leds_On();
+ [DllImport("sk_access.dll", EntryPoint="Enable_Keyboard", ExactSpelling=true, CallingConvention=CallingConvention.StdCall)] public static extern void Enable_Keyboard();
+ [DllImport("sk_access.dll", EntryPoint="Get_Data_Rs", ExactSpelling=true, CallingConvention=CallingConvention.StdCall)] public static extern int Get_Data_Rs(byte[] buffer, int size);
 }
 '@;
 [SmakApi]::SetDllDirectory((Split-Path -Parent $dll)) | Out-Null;
@@ -452,7 +452,9 @@ if($found -ne 11){ throw ('SMAK nao confirmou COM11 (retorno '+$found+').') }
 [Console]::WriteLine('SKO12_READY:'+ $dll); [Console]::Out.Flush();
 while($true){ $buf=New-Object byte[] 128; $n=[SmakApi]::Get_Data_Rs($buf,$buf.Length); if($n -gt 0){ [Console]::WriteLine('SKO12_DATA:'+[Convert]::ToBase64String($buf,0,$n)); [Console]::Out.Flush() } else { Start-Sleep -Milliseconds 20 } }`;
   log('Inicializando SKO-12 pela biblioteca SMAK na ' + portName + ' (' + baud + ', ' + dataBits + ', ' + parity + ', ' + stopBits + ', sem fluxo)...');
-  sko12SerialProcess = childProcess.spawn('powershell.exe', ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',ps], { windowsHide: true, stdio: ['ignore','pipe','pipe'] });
+  var smakPowerShell = 'C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe';
+  if (!fs.existsSync(smakPowerShell)) smakPowerShell = 'powershell.exe';
+  sko12SerialProcess = childProcess.spawn(smakPowerShell, ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',ps], { windowsHide: true, stdio: ['ignore','pipe','pipe'] });
   var out = '';
   sko12SerialProcess.stdout.on('data', function(chunk) {
     out += chunk.toString('utf8'); var lines = out.split(/\r?\n/); out = lines.pop() || '';
