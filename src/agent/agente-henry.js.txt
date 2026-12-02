@@ -272,8 +272,11 @@ function connect() {
   var port = Number(cfg("turnstile_port", 3000));
   log("Conectando na catraca " + ip + ":" + port + " ...");
   socket = net.createConnection({ host: ip, port: port });
+  // Envia quadros pequenos da Henry sem aguardar agregacao de pacotes TCP.
+  // Isso reduz a latencia percebida no visor e na liberacao iniciada pelo computador.
+  socket.setNoDelay(true);
   socket.setKeepAlive(true, 10000);
-  socket.on("connect", function () { log("Catraca conectada."); });
+  socket.on("connect", function () { log("Catraca conectada (TCP_NODELAY ativo para comandos imediatos)."); });
   socket.on("data", onData);
   socket.on("error", function (e) { log("Erro na catraca:", e.message); });
   socket.on("close", function () { log("Conexao com a catraca encerrada. Nova tentativa em 5s."); setTimeout(connect, 5000); });
