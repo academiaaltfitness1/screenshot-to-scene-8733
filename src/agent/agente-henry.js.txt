@@ -310,12 +310,20 @@ http.createServer(function (req, res) {
     if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false, error: "origem_nao_autorizada" })); }
     try {
       if (process.platform !== "win32") throw new Error("Ativacao SMAK disponivel somente no Windows.");
-      if (!sko12SerialReady) {
-        res.writeHead(503);
-        return res.end(JSON.stringify({ ok: false, error: "com11_nao_conectada", message: "A biblioteca SMAK ainda nao confirmou a COM11. Verifique se sk_access.dll esta instalada na pasta Prosistemas/SCA Fit; consulte agente.log." }));
-      }
-      log("SKO-12 ativado pela biblioteca SMAK na COM11; atualizacao dos LEDs solicitada.");
-      return res.end(JSON.stringify({ ok: true, action: "smak_library_initialized", serial: { ready: true, port: String(CONFIG.sko12_port || 'COM11'), baud: Number(CONFIG.sko12_baud_rate || 9600), data_bits: Number(CONFIG.sko12_data_bits || 8), parity: String(CONFIG.sko12_parity || 'Odd'), stop_bits: Number(CONFIG.sko12_stop_bits || 1), flow_control: 'none' }, led_confirmation: "SMAK executou Scroll_Enable_On, Update_Leds_On e Enable_Keyboard na COM11." }));
+      requestSko12Activation(function (activation) {
+        if (!activation.ok) {
+          res.writeHead(activation.error === "com11_nao_conectada" ? 503 : 500);
+          return res.end(JSON.stringify({ ok: false, error: activation.error, message: activation.message }));
+        }
+        log("SKO-12: sequencia SMAK de ativacao executada novamente sob solicitacao da tela.");
+        return res.end(JSON.stringify({
+          ok: true,
+          action: "smak_activation_reissued",
+          serial: { ready: true, port: String(CONFIG.sko12_port || 'COM11'), baud: Number(CONFIG.sko12_baud_rate || 9600), data_bits: Number(CONFIG.sko12_data_bits || 8), parity: String(CONFIG.sko12_parity || 'Odd'), stop_bits: Number(CONFIG.sko12_stop_bits || 1), flow_control: 'none' },
+          led_confirmation: "Comandos Scroll_Enable_On, Update_Leds_On e Enable_Keyboard foram executados pela biblioteca SMAK. A biblioteca nao fornece confirmacao eletrica do LED; confira o indicador verde no teclado."
+        }));
+      });
+      return;
     } catch (e) {
       log("Falha ao ativar biblioteca SMAK/SKO-12:", e.message);
       res.writeHead(500);
@@ -393,6 +401,7 @@ var sko12SerialError = '';
 var sko12SerialDigits = '';
 var sko12SerialFlushTimer = null;
 var sko12SerialRestartTimer = null;
+var sko12ManualRestart = false;
 function flushSko12Serial() {
   if (sko12SerialFlushTimer) clearTimeout(sko12SerialFlushTimer);
   sko12SerialFlushTimer = null;
@@ -409,6 +418,44 @@ function flushSko12Serial() {
   if (sent) {
     pushEvent({ student_id: student.id, credential: credential, source: 'teclado', allowed: result.allowed, reason: result.allowed ? null : result.message, direction: 'entrada', occurred_at: new Date().toISOString() });
     log(result.allowed ? 'SKO-12 LIBERADO' : 'SKO-12 BLOQUEADO', credential, student.name, result.message);
+  }
+}
+function requestSko12Activation(callback) {
+  if (process.platform !== 'win32' || CONFIG.sko12_serial_enabled === false) {
+    return callback({ ok: false, error: 'sko12_indisponivel', message: 'Ativacao SKO-12 disponivel somente no Windows e quando habilitada na configuracao.' });
+  }
+  var finished=false;
+  var timeout=setTimeout(function () {
+    if (finished) return;
+    finished=true;
+    callback({ ok: false, error: 'timeout_ativacao', message: 'A biblioteca SMAK nao confirmou a inicializacao na COM11 dentro do prazo. Consulte agente.log.' });
+  }, 10000);
+  function waitForReady() {
+    var started=Date.now();
+    var poll=setInterval(function () {
+      if (finished) { clearInterval(poll); return; }
+      if (sko12SerialReady) {
+        finished=true; clearTimeout(timeout); clearInterval(poll);
+        callback({ ok: true });
+      } else if (sko12SerialError && (!sko12SerialProcess || sko12SerialProcess.killed)) {
+        finished=true; clearTimeout(timeout); clearInterval(poll);
+        callback({ ok: false, error: 'com11_nao_conectada', message: sko12SerialError });
+      } else if (Date.now()-started >= 9500) {
+        clearInterval(poll);
+      }
+    }, 100);
+  }
+  if (sko12SerialRestartTimer) { clearTimeout(sko12SerialRestartTimer); sko12SerialRestartTimer=null; }
+  if (sko12SerialProcess && !sko12SerialProcess.killed) {
+    var previous=sko12SerialProcess;
+    sko12ManualRestart=true;
+    previous.once('exit', function () {
+      setTimeout(function () { startSko12Serial(); waitForReady(); }, 250);
+    });
+    previous.kill();
+  } else {
+    startSko12Serial();
+    waitForReady();
   }
 }
 function startSko12Serial() {
@@ -471,7 +518,18 @@ while($true){ $buf=New-Object byte[] 128; $n=[SmakApi]::Get_Data_Rs($buf,$buf.Le
   });
   sko12SerialProcess.stderr.on('data', function(chunk) { var m=chunk.toString('utf8').trim(); if(m) { sko12SerialError=m.slice(0,300); log('SKO-12 SMAK: '+sko12SerialError); } });
   sko12SerialProcess.on('error', function(e) { sko12SerialReady=false; sko12SerialError=e.message; log('Falha ao iniciar biblioteca SMAK:',e.message); });
-  sko12SerialProcess.on('exit', function(code) { sko12SerialReady=false; if (!sko12SerialError) sko12SerialError='Processo SMAK encerrou com codigo '+code; log('Comunicacao SMAK encerrou (codigo '+code+').'); sko12SerialProcess=null; if(sko12SerialRestartTimer) clearTimeout(sko12SerialRestartTimer); sko12SerialRestartTimer=setTimeout(startSko12Serial,5000); });
+  sko12SerialProcess.on('exit', function(code) {
+    sko12SerialReady=false;
+    if (!sko12SerialError) sko12SerialError='Processo SMAK encerrou com codigo '+code;
+    log('Comunicacao SMAK encerrou (codigo '+code+').');
+    sko12SerialProcess=null;
+    if (sko12SerialRestartTimer) clearTimeout(sko12SerialRestartTimer);
+    if (sko12ManualRestart) {
+      sko12ManualRestart=false;
+      return;
+    }
+    sko12SerialRestartTimer=setTimeout(startSko12Serial,5000);
+  });
 }
 startSko12Serial();
 /* ---------------- Teclado SMAK SKO-12 ----------------
