@@ -128,6 +128,7 @@ function Painel() {
             })}
           </ul>
         </div>
+        </div>
 
         <div className="flex w-full max-w-sm flex-col gap-3">
           <div className="grid grid-cols-2 gap-3">
