@@ -191,17 +191,21 @@ function CatracaPage() {
 
   const release = useMutation({
     mutationFn: async () => {
-      if (!online) throw new Error("O Agente Local está sem sinal. Não foi enviado comando à catraca.");
-      // O navegador da recepção fala diretamente com o agente local: evita
-      // aguardar o ciclo de consulta de comandos na nuvem (5 segundos).
-      const response = await fetch("http://127.0.0.1:3001/liberar", { method: "POST" });
+      // Envio direto ao agente local; nao bloquear pelo heartbeat da nuvem,
+      // que pode estar atrasado mesmo com a conexao TCP da Henry ativa.
+      const startedAt = performance.now();
+      const response = await fetch("http://127.0.0.1:3001/liberar", {
+        method: "POST",
+        cache: "no-store",
+      });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.ok) {
-        throw new Error(result.message || "Não foi possível liberar a catraca pelo agente local.");
+        throw new Error(result.message || "Não foi possível enviar a liberação ao agente local.");
       }
+      return Math.round(performance.now() - startedAt);
     },
-    onSuccess: () => {
-      toast.success("Comando enviado diretamente à catraca.");
+    onSuccess: (elapsedMs) => {
+      toast.success(`Comando recebido pelo agente local em ${elapsedMs} ms.`);
       qc.invalidateQueries({ queryKey: ["settings"] });
     },
     onError: (e) => toast.error(errMsg(e)),
@@ -258,7 +262,7 @@ function CatracaPage() {
             ) : (
               <Badge variant="destructive"><WifiOff className="mr-1 h-3.5 w-3.5" /> Sem sinal do agente</Badge>
             )}
-            <Button size="sm" onClick={() => release.mutate()} disabled={!online || release.isPending}>
+            <Button size="sm" onClick={() => release.mutate()} disabled={release.isPending}>
               <Unlock /> Liberar catraca remotamente
             </Button>
           </div>
