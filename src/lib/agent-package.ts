@@ -140,9 +140,18 @@ Liberacoes feitas pelo computador (teclado SKO 12, QR pela webcam, botao
 "Liberar catraca") usam o comando de abertura direta da Henry. No agente.log
 deve aparecer "Catraca confirmou a abertura (giro liberado)".
 
-TECLADO SKO 12
-O agente liga o Num Lock automaticamente ao iniciar e confere a cada 10 segundos,
-acendendo a luz do teclado e liberando a digitacao dos numeros.
+TECLADO SMAK SKO-12 - COM11
+O agente procura a biblioteca oficial sk_access.dll na pasta C:\\Prosistemas,
+C:\\Program Files\\Prosistemas, C:\\Program Files (x86)\\Prosistemas ou
+na propria pasta do agente. Pela biblioteca SMAK, fixa a interface COM11 e chama
+Scroll_Enable_On, Update_Leds_On e Enable_Keyboard. A leitura das teclas usa
+Get_Data_Rs pela mesma biblioteca; nao abra a COM11 em outro programa ao mesmo
+tempo. Parametros informados do dispositivo: 9600, 8 bits, paridade ODD,
+1 stop bit, sem controle de fluxo.
+
+Se o log mostrar "sk_access.dll nao encontrada", o agente nao conseguiu localizar
+a biblioteca que o SCA Fit utiliza. Nesse caso, mantenha a DLL SMAK na pasta
+C:\\Prosistemas ou junto dos arquivos do agente.
 
 TESTE RAPIDO
 Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
