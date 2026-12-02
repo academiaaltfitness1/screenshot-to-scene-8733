@@ -66,28 +66,6 @@ export function AppShell() {
     }
   };
 
-  // Ao abrir o ALT FITNESS, pede ao agente local para ativar o Scroll Lock do SKO-12.
-  // A chamada falhar silenciosamente se o agente ainda nao estiver iniciado.
-  useEffect(() => {
-    fetch("http://127.0.0.1:3001/sko12/ativar", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "scrolllock" }),
-      cache: "no-store",
-    })
-      .then(async (response) => {
-        const result = (await response.json().catch(() => ({}))) as { ok?: boolean };
-        if (!response.ok || !result.ok) {
-          console.warn("ALT FITNESS: nao foi possivel ativar o SKO-12 automaticamente.");
-        } else {
-          console.info("ALT FITNESS: comando Scroll Lock enviado ao SKO-12.");
-        }
-      })
-      .catch(() => {
-        // O agente pode ainda nao estar iniciado; nao bloquear a abertura do sistema.
-      });
-  }, []);
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const m = /^F(\d{1,2})$/.exec(e.key);
