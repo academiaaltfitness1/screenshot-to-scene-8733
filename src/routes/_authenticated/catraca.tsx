@@ -317,10 +317,10 @@ function CatracaPage() {
                   const result = await response.json().catch(() => ({}));
                   if (!response.ok || !result.ok) {
                     const detail = result.message || result.error || "resposta sem diagnóstico";
-                    throw new Error(`Agente local recusou o Scroll Lock (HTTP ${response.status}): ${detail}. Confira se o agente atualizado está aberto na recepção.`);
+                    throw new Error(`Agente local não conseguiu reativar o SKO-12 (HTTP ${response.status}): ${detail}. Confira se o agente atualizado está aberto na recepção.`);
                   }
                   keyboardInputRef.current?.focus();
-                  toast.info("Comando ScrollLock enviado ao Windows. Confirme se o LED verde do SKO-12 acendeu.");
+                  toast.info("Sequência de ativação SMAK reenviada pela COM11. Confira se o LED verde do SKO-12 acendeu.");
                 } catch (error) {
                   toast.error(error instanceof Error ? error.message : "Não foi possível ativar o SKO-12. Confira se o Agente Local atualizado está aberto.");
                 }
