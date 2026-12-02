@@ -43,6 +43,20 @@ export function AppShell() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: settings } = useQuery(settingsQuery);
 
+  // Ativa o SKO-12 no Windows sempre que a sessao do ALT FITNESS abre.
+  // O agente local liga o Scroll Lock sem alternar para desligado se ja estiver ativo.
+  useEffect(() => {
+    fetch("http://127.0.0.1:3001/ativar-sko12", { method: "GET", cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const result = (await response.json()) as { ok?: boolean };
+        if (result.ok) console.info("ALT FITNESS: teclado SKO-12 ativado.");
+      })
+      .catch(() => {
+        // O agente pode ainda nao estar iniciado; nao interromper a abertura do sistema.
+      });
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const m = /^F(\d{1,2})$/.exec(e.key);
