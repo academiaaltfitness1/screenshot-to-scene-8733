@@ -1,7 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, BellRing, CalendarCheck, Unlock, Users } from "lucide-react";
 import gymBg from "@/assets/gym-bg.webp";
