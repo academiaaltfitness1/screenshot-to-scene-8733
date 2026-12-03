@@ -218,7 +218,7 @@ function MatriculasPage() {
                               ? "warning"
                               : "success";
                 return (
-                  <tr key={r.id} className={grid.tr}>
+                  <tr key={r.id} className={`${grid.tr} ${r.status === "cancelada" ? "cursor-pointer" : ""}`} onDoubleClick={() => { if (r.status === "cancelada") openNew(r.student_id, r.plan_id ?? undefined, today); }} title={r.status === "cancelada" ? "Dê dois cliques para renovar esta matrícula" : undefined}>
                     <td className={`${grid.td} font-mono`}>{r.students?.matricula}</td>
                     <td className={grid.td}>{r.students?.name}</td>
                     <td className={grid.td}>
@@ -233,14 +233,6 @@ function MatriculasPage() {
                     <td className={`${grid.td} whitespace-nowrap text-right`}>
                       {r.status === "ativa" && (
                         <>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            title="Renovação rápida"
-                            onClick={() => openNew(r.student_id, r.plan_id ?? undefined, expired ? today : addDaysISO(r.end_date, 1))}
-                          >
-                            <RefreshCw /> Renovar
-                          </Button>
                           <Button
                             size="icon"
                             variant="ghost"
