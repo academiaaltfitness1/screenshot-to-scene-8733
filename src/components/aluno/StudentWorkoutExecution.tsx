@@ -6,7 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 
 type Workout = {
   id: string; letter: string; name: string;
-  workout_exercises: { id: string; exercise: string; sets: string; reps: string; load: string; rest: string; sort_order: number; video_url?: string | null }[];
+  workout_exercises: { id: string; exercise: string; sets: string; reps: string; load: string; rest: string; sort_order: number; video_url?: string | null; notes?: string | null }[];
 };
 
 
@@ -46,6 +46,12 @@ const EXERCISE_SEARCH_ALIASES: Record<string, string[]> = {
   "prancha": ["plank"],
 };
 
+function readTechnique(notes?: string | null) {
+  const match = notes?.match(/^\\[\\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\\]\\]/);
+  return match ? { type: match[1], group: match[2], text: (notes ?? "").slice(match[0].length).replace(/^\\s*\\|\\s*/, "").trim() } : { type: "", group: "", text: notes ?? "" };
+}
+const TECHNIQUE_LABELS: Record<string, string> = { "drop-set": "DROP SET", "bi-set": "BI-SET", "tri-set": "TRI-SET", "super-set": "SUPER SET" };
+
 function normalizeExerciseName(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
@@ -64,6 +70,14 @@ export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { 
   });
 
   const safeVideoUrl = (() => { if (!videoUrl?.trim()) return null; try { const url = new URL(videoUrl); return url.protocol === "https:" && ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com"].includes(url.hostname) ? url.href : null; } catch { return null; } })();
+  const youtubeEmbedUrl = (() => {
+    if (!safeVideoUrl) return null;
+    try {
+      const url = new URL(safeVideoUrl);
+      const id = url.hostname === "youtu.be" ? url.pathname.slice(1) : url.pathname === "/watch" ? url.searchParams.get("v") : url.pathname.match(/\\/(?:embed|shorts)\\/([^/?]+)/)?.[1];
+      return id ? `https://www.youtube-nocookie.com/embed/${id}` : null;
+    } catch { return null; }
+  })();
   const normalized = normalizeExerciseName(exercise);
   const matchedAliasKey = Object.keys(EXERCISE_SEARCH_ALIASES).find((key) => normalized === key || normalized.startsWith(key + " "));
   const aliases = matchedAliasKey ? EXERCISE_SEARCH_ALIASES[matchedAliasKey]! : [normalized];
@@ -82,9 +96,7 @@ export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { 
   if (!match) {
     return <div className="mt-2">
       <p className="text-xs text-zinc-500">{isLoading ? "Carregando demonstração…" : "Ilustração ainda não disponível para este exercício."}</p>
-      <a href={safeVideoUrl ?? `https://www.youtube.com/results?search_query=${encodeURIComponent(exercise + " execução correta")}`} target="_blank" rel="noopener noreferrer" className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] px-3 py-2.5 text-sm font-extrabold text-black">
-        <Youtube size={18} /> {safeVideoUrl ? "Assistir vídeo indicado pelo professor" : "Buscar demonstração no YouTube"}
-      </a>
+      {youtubeEmbedUrl ? <div className="mt-3 aspect-video overflow-hidden rounded-lg bg-black"><iframe src={youtubeEmbedUrl} title={`Demonstração de ${exercise}`} className="h-full w-full" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /></div> : <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(exercise + " execução correta")}`} target="_blank" rel="noopener noreferrer" className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] px-3 py-2.5 text-sm font-extrabold text-black"><Youtube size={18} /> Buscar demonstração no YouTube</a>}
     </div>;
   }
 
@@ -97,6 +109,7 @@ export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { 
         {peakPath && <img src={imageBase + peakPath} alt={exercise + " — posição final"} loading="lazy" className="absolute inset-0 h-full w-full object-contain" style={{ animation: "alt-exercise-loop-reverse 2.4s ease-in-out infinite" }} />}
       </div>
       <p className="mt-2 text-[10px] text-zinc-500">Demonstração visual em loop entre as posições inicial e final. Esta ilustração não é uma gravação real do exercício. Imagens: <a href="https://repdb.co" target="_blank" rel="noreferrer" className="underline">Exercise data by RepDB</a>.</p>
+      {youtubeEmbedUrl && <div className="mt-3 aspect-video overflow-hidden rounded-lg bg-black"><iframe src={youtubeEmbedUrl} title={`Vídeo demonstrativo de ${exercise}`} className="h-full w-full" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /></div>}
       <a
         href={safeVideoUrl ?? `https://www.youtube.com/results?search_query=${encodeURIComponent(exercise + " execução correta")}`}
         target="_blank"
@@ -266,6 +279,7 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
       <p className="font-bold text-[#facc15]">Em andamento · Treino {activeWorkout.letter} — {activeWorkout.name}</p>
       <div className="mt-3 space-y-3">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map(ex=><div key={ex.id} className="rounded-lg border border-white/10 p-3">
         <p className="break-words text-base font-bold leading-snug">{ex.exercise}</p>
+        {(() => { const technique = readTechnique(ex.notes); return technique.type ? <div className="mt-1 inline-flex flex-wrap items-center gap-2 rounded-md border border-[#facc15]/40 bg-[#facc15]/10 px-2 py-1 text-[11px] font-extrabold text-[#facc15]">{TECHNIQUE_LABELS[technique.type] ?? technique.type.toUpperCase()}{technique.group && <span className="font-semibold text-zinc-200">· exercício vinculado ao mesmo bloco</span>}</div> : null; })()}
         <ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} />
         <p className="mt-2 text-xs text-zinc-400">{ex.sets} séries · {ex.reps} repetições · descanso {ex.rest}</p>
         <button type="button" onClick={()=>startRest(ex)} className="mt-2 rounded border border-[#facc15]/40 px-3 py-1.5 text-xs font-bold text-[#facc15]">
