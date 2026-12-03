@@ -7,6 +7,7 @@ import { Plus, RefreshCw, Ban, Pencil } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { usePlans } from "@/hooks/use-data";
+import { settingsQuery } from "@/hooks/use-staff";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { Field, ModuleBar, SearchBox, EmptyRow, grid } from "@/components/app/common";
 import { StudentPicker } from "@/components/app/StudentPicker";
@@ -18,7 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { brl, fmtDate, addMonthsSameDayISO, addDaysISO, errMsg } from "@/lib/format";
-import { todayISO } from "@/lib/access";
+import { todayISO, checkAccess, ACCESS_LABEL } from "@/lib/access";
 
 export const Route = createFileRoute("/_authenticated/matriculas")({
   validateSearch: z.object({ studentId: z.string().optional() }),
@@ -35,6 +36,7 @@ export const Route = createFileRoute("/_authenticated/matriculas")({
 
 type Plan = Tables<"plans">;
 type EnrollmentRow = Tables<"enrollments"> & { students: { name: string; matricula: number } | null };
+type StudentAccessRow = Pick<Tables<"student_overview">, "id" | "status" | "valid_until" | "overdue_since">;
 
 
 interface Draft {
@@ -56,6 +58,8 @@ function MatriculasPage() {
   const qc = useQueryClient();
   const today = todayISO();
   const { data: plans = [] } = usePlans();
+  const { data: settings } = useQuery(settingsQuery);
+  const tolerance = settings?.tolerance_days ?? 5;
 
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["enrollments"],
@@ -79,6 +83,22 @@ function MatriculasPage() {
     );
   }, [rows, q, onlyActive]);
 
+  const { data: studentAccess = [] } = useQuery({
+    queryKey: ["enrollment-student-access"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("student_overview")
+        .select("id, status, valid_until, overdue_since");
+      if (error) throw error;
+      return data as StudentAccessRow[];
+    },
+  });
+
+  const accessByStudent = useMemo(
+    () => new Map(studentAccess.filter((s) => s.id).map((s) => [s.id!, s])),
+    [studentAccess],
+  );
+
   const cancel = useMutation({
     mutationFn: async (id: string) => {
       const { error } = await supabase.from("enrollments").update({ status: "cancelada" }).eq("id", id);
@@ -88,6 +108,7 @@ function MatriculasPage() {
       toast.success("Matrícula cancelada");
       qc.invalidateQueries({ queryKey: ["enrollments"] });
       qc.invalidateQueries({ queryKey: ["students-overview"] });
+      qc.invalidateQueries({ queryKey: ["home-alerts"] });
     },
     onError: (e) => toast.error(errMsg(e)),
   });
@@ -153,6 +174,38 @@ function MatriculasPage() {
               {filtered.map((r) => {
                 const expired = r.end_date < today;
                 const soon = !expired && r.end_date <= addDaysISO(today, 7);
+                const student = accessByStudent.get(r.student_id);
+                const access = student
+                  ? checkAccess(
+                      { status: student.status ?? "ativo", valid_until: student.valid_until, overdue_since: student.overdue_since },
+                      today,
+                      tolerance,
+                    )
+                  : null;
+                const situation = r.status === "cancelada"
+                  ? "Cancelada"
+                  : access
+                    ? ACCESS_LABEL[access.code]
+                    : expired
+                      ? "Matrícula vencida"
+                      : soon
+                        ? "Vence em breve"
+                        : "Em dia";
+                const variant = r.status === "cancelada"
+                  ? "secondary"
+                  : access?.code === "liberado"
+                    ? soon ? "warning" : "success"
+                    : access?.code === "inativo" || access?.code === "sem_matricula"
+                      ? "secondary"
+                      : access?.code === "vencido"
+                        ? "warning"
+                        : access?.code === "inadimplente" || access?.code === "bloqueado"
+                          ? "destructive"
+                          : expired
+                            ? "destructive"
+                            : soon
+                              ? "warning"
+                              : "success";
                 return (
                   <tr key={r.id} className={grid.tr}>
                     <td className={`${grid.td} font-mono`}>{r.students?.matricula}</td>
@@ -164,15 +217,7 @@ function MatriculasPage() {
                     <td className={grid.td}>{fmtDate(r.end_date)}</td>
                     <td className={grid.td}>{brl(r.price)}</td>
                     <td className={grid.td}>
-                      {r.status === "cancelada" ? (
-                        <Badge variant="secondary">Cancelada</Badge>
-                      ) : expired ? (
-                        <Badge variant="destructive">Vencida</Badge>
-                      ) : soon ? (
-                        <Badge variant="warning">Vence em breve</Badge>
-                      ) : (
-                        <Badge variant="success">Em dia</Badge>
-                      )}
+                      <Badge variant={variant}>{situation}</Badge>
                     </td>
                     <td className={`${grid.td} whitespace-nowrap text-right`}>
                       {r.status === "ativa" && (
@@ -252,7 +297,7 @@ function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft;
     },
     onSuccess: () => {
       toast.success("Matrícula registrada");
-      ["enrollments", "students-overview", "receivables"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      ["enrollments", "students-overview", "receivables", "enrollment-student-access", "home-alerts"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       setDraft(null);
       if (draft.student_id) onAfterEnroll(draft.student_id);
     },
