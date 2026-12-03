@@ -52,6 +52,23 @@ const SUGGESTIONS = [
   "Rosca alternada", "Tríceps pulley", "Tríceps testa", "Panturrilha em pé", "Abdominal supra", "Prancha",
 ];
 
+function getTechnique(value: string) {
+  const match = value.match(/^\\[\\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\\]\\]/);
+  return match ? { type: match[1], group: match[2], text: value.slice(match[0].length).replace(/^\\s*\\|\\s*/, "").trim() } : { type: "", group: "", text: value };
+}
+function setTechniqueValue(value: string, type: string, group: string) {
+  const parsed = getTechnique(value);
+  const marker = type ? `[[ALT_TECHNIQUE:${type}:${group}]]` : "";
+  return [marker, parsed.text].filter(Boolean).join(parsed.text ? " | " : "");
+}
+const TECHNIQUE_OPTIONS = [
+  { value: "none", label: "Sem técnica especial" },
+  { value: "drop-set", label: "Drop set — reduzir carga sem pausa" },
+  { value: "bi-set", label: "Bi-set — 2 exercícios ligados" },
+  { value: "tri-set", label: "Tri-set — 3 exercícios ligados" },
+  { value: "super-set", label: "Super set — 2 exercícios em sequência" },
+];
+
 const newEx = (): Ex => ({ exercise: "", sets: "3", reps: "12", load: "", rest: "60s", video_url: "", method: "" });
 
 function isAllowedYoutubeUrl(value: string) { try { const url = new URL(value); return url.protocol === "https:" && ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com"].includes(url.hostname); } catch { return false; } }
@@ -430,16 +447,27 @@ function TreinosPage() {
                           <button type="button" onClick={() => setExpandedExercise(opened ? null : key)} className="flex w-full items-center gap-2 px-3 py-3 text-left hover:bg-accent/50">
                             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-muted text-xs font-bold">{k+1}</span>
                             <span className="min-w-0 flex-1 truncate text-sm font-semibold">{e.exercise.trim() || "Novo exercício — informe o nome"}</span>
-                            <span className="text-xs text-muted-foreground">{e.sets} × {e.reps}</span>
+                            <span className="text-xs text-muted-foreground">{e.sets} × {e.reps}</span>{getTechnique(e.method ?? "").type && <span className="rounded bg-[#facc15]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#a16207]">{getTechnique(e.method ?? "").type.toUpperCase()}</span>}
                             <span className="text-xs text-muted-foreground">{opened ? "Recolher" : "Abrir"}</span>
                           </button>
                           {opened && <div className="grid gap-3 border-t border-border p-3 lg:grid-cols-[minmax(0,1fr)_minmax(260px,340px)]">
                             <div className="grid min-w-0 grid-cols-2 gap-2">
                               <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Exercício</label><Input value={e.exercise} onChange={ev => updEx(i,k,{exercise:ev.target.value})} placeholder="Nome do exercício" /></div>
                               {([["sets","Séries"],["reps","Repetições"],["load","Carga"],["rest","Descanso"]] as const).map(([field,label]) => <div key={field}><label className="mb-1 block text-xs font-semibold text-muted-foreground">{label}</label><Input value={e[field]} onChange={ev => updEx(i,k,{[field]:ev.target.value})} /></div>)}
-                              <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Método / observações</label><Input value={e.method ?? ""} onChange={ev => updEx(i,k,{method:ev.target.value})} placeholder="Ex.: drop-set, bi-set..." /></div>
+                              <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Técnica avançada</label><Select value={getTechnique(e.method ?? "").type || "none"} onValueChange={type => {
+                                const count = type === "tri-set" ? 3 : type === "bi-set" || type === "super-set" ? 2 : 1;
+                                const group = type === "none" ? "" : `alt${Date.now().toString(36)}`;
+                                const nextExercises = [...w.exercises];
+                                for (let offset = 0; offset < count && k + offset < nextExercises.length; offset++) {
+                                  const target = nextExercises[k + offset]!;
+                                  nextExercises[k + offset] = { ...target, method: setTechniqueValue(target.method ?? "", type === "none" ? "" : type, group) };
+                                }
+                                upd(i, { exercises: nextExercises });
+                                if (type !== "none" && k + count > nextExercises.length) toast.message(`A técnica exige ${count} exercícios. Adicione mais exercício(s) para completar o bloco.`);
+                              }}><SelectTrigger className="h-9"><SelectValue placeholder="Escolher técnica" /></SelectTrigger><SelectContent>{TECHNIQUE_OPTIONS.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent></Select></div>
+                              <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Observações do exercício</label><Input value={getTechnique(e.method ?? "").text} onChange={ev => { const parsed = getTechnique(e.method ?? ""); const marker = parsed.type ? `[[ALT_TECHNIQUE:${parsed.type}:${parsed.group}]]` : ""; updEx(i,k,{method:[marker,ev.target.value].filter(Boolean).join(" | ")}); }} placeholder="Orientações adicionais (opcional)" /></div>
                               <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Link do YouTube (opcional)</label><Input type="url" value={e.video_url ?? ""} onChange={ev => updEx(i,k,{video_url:ev.target.value})} placeholder="Cole aqui o link do vídeo" />{e.video_url?.trim() && <p className={`mt-1 text-[11px] ${isAllowedYoutubeUrl(e.video_url.trim()) ? "text-emerald-600" : "text-destructive"}`}>{isAllowedYoutubeUrl(e.video_url.trim()) ? "Link válido do YouTube." : "Link inválido. Use youtube.com ou youtu.be."}</p>}</div>
-                              <div className="col-span-2 flex justify-between"><Button type="button" size="sm" variant="ghost" onClick={() => upd(i,{exercises:[...w.exercises,newEx()]})}><Plus /> Adicionar manualmente</Button><Button type="button" size="sm" variant="ghost" className="text-destructive" onClick={() => { upd(i,{exercises:w.exercises.filter((_,j)=>j!==k)}); setExpandedExercise(null); }}><X /> Remover</Button></div>
+                              <div className="col-span-2 flex flex-wrap items-center justify-between gap-2"><Button type="button" size="sm" variant="ghost" onClick={() => upd(i,{exercises:[...w.exercises,newEx()]})}><Plus /> Adicionar manualmente</Button><div className="flex gap-2"><Button type="button" size="sm" variant="accent" onClick={() => setExpandedExercise(k + 1 < w.exercises.length ? `${i}-${k+1}` : null)}>OK · {k + 1 < w.exercises.length ? "Próximo exercício" : "Finalizar lista"}</Button><Button type="button" size="sm" variant="ghost" className="text-destructive" onClick={() => { upd(i,{exercises:w.exercises.filter((_,j)=>j!==k)}); setExpandedExercise(null); }}><X /> Remover</Button></div></div>
                             </div>
                             <div className="min-w-0"><p className="mb-2 text-xs font-bold uppercase text-muted-foreground">Demonstração do exercício</p>{e.exercise.trim() ? <ExerciseIllustration exercise={e.exercise} videoUrl={e.video_url ?? null} /> : <div className="flex min-h-64 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground">Informe o nome para carregar a ilustração.</div>}</div>
                           </div>}
