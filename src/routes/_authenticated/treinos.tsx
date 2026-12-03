@@ -458,12 +458,12 @@ function TreinosPage() {
                                 const count = type === "tri-set" ? 3 : type === "bi-set" || type === "super-set" ? 2 : 1;
                                 const group = type === "none" ? "" : `alt${Date.now().toString(36)}`;
                                 const nextExercises = [...w.exercises];
+                                while (type !== "none" && nextExercises.length < k + count) nextExercises.push(newEx());
                                 for (let offset = 0; offset < count && k + offset < nextExercises.length; offset++) {
                                   const target = nextExercises[k + offset]!;
                                   nextExercises[k + offset] = { ...target, method: setTechniqueValue(target.method ?? "", type === "none" ? "" : type, group) };
                                 }
                                 upd(i, { exercises: nextExercises });
-                                if (type !== "none" && k + count > nextExercises.length) toast.message(`A técnica exige ${count} exercícios. Adicione mais exercício(s) para completar o bloco.`);
                               }}><SelectTrigger className="h-9"><SelectValue placeholder="Escolher técnica" /></SelectTrigger><SelectContent>{TECHNIQUE_OPTIONS.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent></Select></div>
                               <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Observações do exercício</label><Input value={getTechnique(e.method ?? "").text} onChange={ev => { const parsed = getTechnique(e.method ?? ""); const marker = parsed.type ? `[[ALT_TECHNIQUE:${parsed.type}:${parsed.group}]]` : ""; updEx(i,k,{method:[marker,ev.target.value].filter(Boolean).join(" | ")}); }} placeholder="Orientações adicionais (opcional)" /></div>
                               <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Link do YouTube (opcional)</label><Input type="url" value={e.video_url ?? ""} onChange={ev => updEx(i,k,{video_url:ev.target.value})} placeholder="Cole aqui o link do vídeo" />{e.video_url?.trim() && <p className={`mt-1 text-[11px] ${isAllowedYoutubeUrl(e.video_url.trim()) ? "text-emerald-600" : "text-destructive"}`}>{isAllowedYoutubeUrl(e.video_url.trim()) ? "Link válido do YouTube." : "Link inválido. Use youtube.com ou youtu.be."}</p>}</div>
