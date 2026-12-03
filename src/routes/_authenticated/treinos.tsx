@@ -331,7 +331,7 @@ function TreinosPage() {
       {!student ? (
         <p className="p-8 text-center text-muted-foreground">Selecione um aluno para montar a ficha de treino.</p>
       ) : (
-        <div className="grid gap-4 p-3 xl:grid-cols-2">
+        <div className="grid w-full min-w-0 grid-cols-1 gap-4 p-3">
           {plan.length === 0 && <p className="text-muted-foreground">Nenhum treino. Clique em “Adicionar treino A”.</p>}
           {plan.map((w, i) => (
             <div key={i} className="overflow-hidden rounded-lg border border-border bg-card shadow-tile">
