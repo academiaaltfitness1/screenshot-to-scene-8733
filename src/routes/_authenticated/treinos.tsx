@@ -79,8 +79,9 @@ function ExerciseLibraryPicker({ onSelect }: { onSelect: (name: string) => void 
     queryFn: async () => { const response = await fetch("https://exercise-dataset.com/exercises.json"); if (!response.ok) throw new Error("Falha ao carregar biblioteca"); const payload = await response.json(); return Array.isArray(payload.exercises) ? payload.exercises : []; },
     staleTime: 1000 * 60 * 60 * 24, retry: 1,
   });
-  const normalizedQuery = query.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase().trim();
-  const results = exercises.filter(item => { const label = catalogLabel(item); const haystack = [label, item.name_en, item.name_es, item.body_part, item.equipment].filter(Boolean).join(" ").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase(); return !normalizedQuery || haystack.includes(normalizedQuery); }).slice(0, 20);
+  const normalizedQuery = query.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const staticResults = SUGGESTIONS.filter(name => !normalizedQuery || name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(normalizedQuery)).slice(0, 12);
+  const results = exercises.filter(item => { const label = catalogLabel(item); const haystack = [label, item.name_en, item.name_es, item.body_part, item.equipment].filter(Boolean).join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); return !normalizedQuery || haystack.includes(normalizedQuery); }).slice(0, 20);
   return <section className="mt-4 rounded-lg border border-border bg-muted/20 p-3">
     <div className="mb-2">
       <h3 className="text-sm font-bold text-foreground">Biblioteca de exercícios</h3>
@@ -88,7 +89,7 @@ function ExerciseLibraryPicker({ onSelect }: { onSelect: (name: string) => void 
     </div>
     <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar exercício: supino, agachamento, remada..." className="h-10 text-sm" />
     <p className="my-2 text-xs text-muted-foreground">{isLoading ? "Carregando exercícios..." : isError ? "Biblioteca indisponível no momento." : `${results.length} resultado(s) exibidos de ${exercises.length} exercícios.`}</p>
-    <div className="max-h-64 space-y-1 overflow-y-auto">
+    <div className="max-h-64 space-y-1 overflow-y-auto">{staticResults.map(name => <button type="button" key={name} onClick={() => onSelect(name)} className="flex w-full items-center rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-accent">{name}<span className="ml-auto text-[10px] text-muted-foreground">Básico</span></button>)}
       {results.map(item => <button type="button" key={item.id} onClick={() => onSelect(catalogLabel(item))} className="flex w-full flex-col rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent">
         <span className="whitespace-normal break-words text-sm font-semibold leading-snug">{catalogLabel(item)}</span>
         <span className="mt-0.5 text-xs text-muted-foreground">{item.body_part ?? "Geral"} · {item.equipment ?? "Peso corporal"}</span>
@@ -373,7 +374,7 @@ function TreinosPage() {
                     <h3 className="text-sm font-bold">Exercícios do treino</h3>
                     <span className="text-xs text-muted-foreground">{w.exercises.length} exercício(s)</span>
                   </div>
-                  <div className="space-y-2">
+                  <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
                     {w.exercises.map((e, k) => (
                       <div key={k} className="min-w-0 rounded-lg border border-border bg-background p-2">
                         <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
@@ -392,7 +393,7 @@ function TreinosPage() {
                             <Input aria-label="Método ou observações do exercício" className="h-8 w-full text-xs" placeholder="Ex.: drop-set, bi-set..." value={e.method ?? ""} onChange={(ev) => updEx(i, k, { method: ev.target.value })} />
                           </div>
                         </div>
-                        <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_112px]">
+                        <div className="mt-2 grid min-w-0 gap-2 grid-cols-1">
                           <div className="min-w-0">
                             <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">Link do YouTube (opcional)</label>
                             <Input className="h-8 w-full text-xs" type="url" placeholder="Cole aqui o link do vídeo" value={e.video_url ?? ""} onChange={(ev) => updEx(i, k, { video_url: ev.target.value })} />
