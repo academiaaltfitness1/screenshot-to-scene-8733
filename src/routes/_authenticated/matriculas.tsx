@@ -108,6 +108,7 @@ function MatriculasPage() {
       toast.success("Matrícula cancelada");
       qc.invalidateQueries({ queryKey: ["enrollments"] });
       qc.invalidateQueries({ queryKey: ["students-overview"] });
+      qc.invalidateQueries({ queryKey: ["enrollment-student-access"] });
       qc.invalidateQueries({ queryKey: ["home-alerts"] });
     },
     onError: (e) => toast.error(errMsg(e)),
