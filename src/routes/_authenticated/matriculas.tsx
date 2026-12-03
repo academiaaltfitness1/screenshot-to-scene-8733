@@ -129,7 +129,7 @@ function MatriculasPage() {
     setDraft({
       student_id: studentId,
       plan_id: p?.id ?? "",
-      start_date: start ?? today,
+      start_date: start ?? todayISO(),
       price: String(p?.price ?? ""),
       createBill: true,
       paidNow: true,
