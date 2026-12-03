@@ -142,7 +142,6 @@ function TreinosPage() {
   const [templateKey, setTemplateKey] = useState("");
   const [copySource, setCopySource] = useState<string | null>(null);
   const [loadingCopy, setLoadingCopy] = useState(false);
-  const [expandedExercise, setExpandedExercise] = useState<string | null>(null);
   const [windowTop, setWindowTop] = useState(8);
   const dragRef = useRef<{ startY: number; startTop: number } | null>(null);
 
@@ -297,10 +296,10 @@ function TreinosPage() {
   const onDragEnd = () => { dragRef.current = null; };
 
   return (
-    <div className="fixed inset-x-2 z-50" style={{ top: windowTop, height: `calc(100dvh - ${windowTop + 8}px)` }} onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
+    <div className="fixed inset-x-2 z-50 flex justify-center" style={{ top: windowTop, height: `min(88dvh, calc(100dvh - ${windowTop + 8}px))` }} onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
     <ModuleWindow
       module="treinos"
-      className="h-full w-full max-w-none [&_header]:cursor-grab [&_header]:select-none [&_header]:touch-none"
+      className="h-full w-full max-w-[1180px] [&_header]:cursor-grab [&_header]:select-none [&_header]:touch-none"
       actions={
         student && (
           <>
@@ -350,7 +349,7 @@ function TreinosPage() {
       {!student ? (
         <p className="p-8 text-center text-muted-foreground">Selecione um aluno para montar a ficha de treino.</p>
       ) : (
-        <div className="grid w-full min-w-0 grid-cols-1 gap-2 p-2">
+        <div className="grid w-full min-w-0 grid-cols-1 gap-3 p-2 md:p-3">
           {plan.length === 0 && <p className="text-muted-foreground">Nenhum treino. Clique em “Adicionar treino A”.</p>}
           {plan.map((w, i) => (
             <div key={i} className="overflow-hidden rounded-lg border border-border bg-card shadow-tile">
@@ -365,66 +364,53 @@ function TreinosPage() {
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
-              <div className="w-full overflow-x-auto">
-              <table className="w-full min-w-[720px] table-fixed text-xs">
-                <thead className="bg-secondary text-xs uppercase text-secondary-foreground">
-                  <tr>
-                    <th className="w-[260px] px-2 py-1.5 text-left">Exercício</th>
-                    <th className="w-14 px-1 py-1">Séries</th>
-                    <th className="w-14 px-1 py-1">Reps</th>
-                    <th className="w-16 px-1 py-1">Carga</th>
-                    <th className="w-16 px-1 py-1">Desc.</th>
-                    <th className="w-[170px] px-1 py-1">Método / notas</th>
-                    <th className="w-20 px-1 py-1">Movimento</th>
-                    <th className="w-7"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {w.exercises.map((e, k) => (
-                    <Fragment key={k}>
-                    <tr className="border-b border-border">
-                      <td className="px-2 py-1">
-                        <Input aria-label="Nome completo do exercício" title={e.exercise} className="h-8 min-w-0 w-full px-2 text-xs" value={e.exercise} onChange={(ev) => updEx(i, k, { exercise: ev.target.value })} placeholder="Nome do exercício" />
-                      </td>
-                      {(["sets", "reps", "load", "rest"] as const).map((f) => (
-                        <td key={f} className="px-0.5 py-0.5">
-                          <Input aria-label={f} className="h-8 px-1 text-center text-xs" value={e[f]} onChange={(ev) => updEx(i, k, { [f]: ev.target.value })} />
-                        </td>
-                      ))}
-                      <td className="px-1 py-1">
-                        <Input aria-label="Método ou observações do exercício" className="h-8 px-1 text-xs" placeholder="Ex.: drop-set" value={e.method ?? ""} onChange={(ev) => updEx(i, k, { method: ev.target.value })} />
-                      </td>
-                      <td className="px-1 py-1">
-                        <Button type="button" size="sm" variant={expandedExercise === `${i}-${k}` ? "accent" : "outline"} className="h-7 px-2 text-[11px]" onClick={() => setExpandedExercise(expandedExercise === `${i}-${k}` ? null : `${i}-${k}`)}>{expandedExercise === `${i}-${k}` ? "Fechar" : "Ver"}</Button>
-                      </td>
-                      <td>
-                        <button type="button" aria-label="Remover exercício" onClick={() => { upd(i, { exercises: w.exercises.filter((_, j) => j !== k) }); setExpandedExercise(null); }}>
-                          <X className="h-4 w-4 text-destructive" />
-                        </button>
-                      </td>
-                    </tr>
-                    {expandedExercise === `${i}-${k}` && <tr className="border-b border-border bg-muted/30">
-                      <td colSpan={8} className="px-2 pb-2 pt-1">
-                        <div className="grid items-start gap-2 rounded-lg border border-border bg-background/70 p-2 lg:grid-cols-[minmax(0,1fr)_160px]">
+              <div className="grid min-w-0 gap-3 p-2 lg:grid-cols-[minmax(0,1fr)_300px]">
+                <section className="min-w-0">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold">Exercícios do treino</h3>
+                    <span className="text-xs text-muted-foreground">{w.exercises.length} exercício(s)</span>
+                  </div>
+                  <div className="space-y-2">
+                    {w.exercises.map((e, k) => (
+                      <div key={k} className="min-w-0 rounded-lg border border-border bg-background p-2">
+                        <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
+                          <div className="col-span-2 min-w-0 sm:col-span-4">
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">Exercício</label>
+                            <Input aria-label="Nome completo do exercício" title={e.exercise} className="h-9 w-full text-sm" value={e.exercise} onChange={(ev) => updEx(i, k, { exercise: ev.target.value })} placeholder="Nome do exercício" />
+                          </div>
+                          {([["sets","Séries"],["reps","Repetições"],["load","Carga"],["rest","Descanso"]] as const).map(([field,label]) => (
+                            <div key={field} className="min-w-0">
+                              <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">{label}</label>
+                              <Input aria-label={label} className="h-8 w-full px-2 text-center text-xs" value={e[field]} onChange={(ev) => updEx(i, k, { [field]: ev.target.value })} />
+                            </div>
+                          ))}
+                          <div className="col-span-2 min-w-0 sm:col-span-4">
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">Método / observações</label>
+                            <Input aria-label="Método ou observações do exercício" className="h-8 w-full text-xs" placeholder="Ex.: drop-set, bi-set..." value={e.method ?? ""} onChange={(ev) => updEx(i, k, { method: ev.target.value })} />
+                          </div>
+                        </div>
+                        <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_112px]">
                           <div className="min-w-0">
-                            <label className="mb-1 block text-xs font-bold uppercase tracking-wide text-foreground">Vídeo do exercício</label>
-                            <Input className="h-8 w-full text-xs" type="url" placeholder="Link do YouTube do professor" value={e.video_url ?? ""} onChange={(ev) => updEx(i, k, { video_url: ev.target.value })} />
-                            <p className="mt-1 text-[11px] text-muted-foreground">O link fica salvo na ficha e aparece no ALT ALUNO. Se vazio, o aluno verá a busca sugerida.</p>
-                            {e.video_url?.trim() && <p className={"mt-1 text-xs " + (isAllowedYoutubeUrl(e.video_url.trim()) ? "text-emerald-600" : "text-destructive")}>{isAllowedYoutubeUrl(e.video_url.trim()) ? "Link do YouTube válido — será salvo junto com o exercício." : "Link inválido. Use youtube.com ou youtu.be."}</p>}
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">Link do YouTube (opcional)</label>
+                            <Input className="h-8 w-full text-xs" type="url" placeholder="Cole aqui o link do vídeo" value={e.video_url ?? ""} onChange={(ev) => updEx(i, k, { video_url: ev.target.value })} />
+                            {e.video_url?.trim() && <p className={"mt-1 text-[11px] " + (isAllowedYoutubeUrl(e.video_url.trim()) ? "text-emerald-600" : "text-destructive")}>{isAllowedYoutubeUrl(e.video_url.trim()) ? "Link válido do YouTube." : "Link inválido. Use youtube.com ou youtu.be."}</p>}
                           </div>
                           {e.exercise.trim() ? <div className="min-w-0">
-                            <p className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Prévia ilustrativa</p>
+                            <p className="mb-1 text-[10px] font-bold uppercase text-muted-foreground">Ilustração</p>
                             <ExerciseIllustration exercise={e.exercise} videoUrl={e.video_url ?? null} compact />
-                          </div> : <div className="flex min-h-24 items-center justify-center rounded-md border border-dashed border-border px-3 text-center text-xs text-muted-foreground">Digite ou escolha um exercício para carregar a ilustração.</div>}
+                          </div> : <div className="flex min-h-20 items-center justify-center rounded border border-dashed border-border p-2 text-center text-[11px] text-muted-foreground">A ilustração aparece após informar o exercício.</div>}
                         </div>
-                      </td>
-                    </tr>}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
+                        <div className="mt-2 flex justify-end">
+                          <Button type="button" size="sm" variant="ghost" className="h-7 text-xs text-destructive" onClick={() => upd(i, { exercises: w.exercises.filter((_, j) => j !== k) })}><X className="mr-1 h-3 w-3" /> Remover exercício</Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+                <aside className="min-w-0 lg:sticky lg:top-0 lg:self-start">
+                  <ExerciseLibraryPicker onSelect={(name) => upd(i, { exercises: [...w.exercises, { ...newEx(), exercise: name }] })} />
+                </aside>
               </div>
-              <ExerciseLibraryPicker onSelect={(name) => upd(i, { exercises: [...w.exercises, { ...newEx(), exercise: name }] })} />
               <div className="flex items-center gap-2 p-2">
                 <Button size="sm" variant="ghost" onClick={() => upd(i, { exercises: [...w.exercises, newEx()] })}>
                   <Plus /> Exercício
