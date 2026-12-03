@@ -419,7 +419,7 @@ function TreinosPage() {
                         </div>
                       </td>
                     </tr>
-                    </Fragment>}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
