@@ -109,6 +109,19 @@ function MatriculasPage() {
     });
   }, [rows, q, onlyActive, accessByStudent, today, tolerance]);
 
+  const restore = useMutation({
+    mutationFn: async (row: EnrollmentRow) => {
+      const { error } = await supabase.from("enrollments").update({ status: "ativa" }).eq("id", row.id);
+      if (error) throw error;
+      await supabase.from("students").update({ status: "ativo" }).eq("id", row.student_id).eq("status", "inativo");
+    },
+    onSuccess: () => {
+      toast.success("Matrícula reativada. Confira o vencimento e a situação financeira do aluno.");
+      ["enrollments", "students-overview", "enrollment-student-access", "home-alerts"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
   const cancel = useMutation({
     mutationFn: async (id: string) => {
       const { error } = await supabase.from("enrollments").update({ status: "cancelada" }).eq("id", id);
@@ -218,7 +231,7 @@ function MatriculasPage() {
                               ? "warning"
                               : "success";
                 return (
-                  <tr key={r.id} className={`${grid.tr} ${r.status === "cancelada" ? "cursor-pointer" : ""}`} onDoubleClick={() => { if (r.status === "cancelada") openNew(r.student_id, r.plan_id ?? undefined, today); }} title={r.status === "cancelada" ? "Dê dois cliques para renovar esta matrícula" : undefined}>
+                  <tr key={r.id} className={`${grid.tr} cursor-pointer`} onDoubleClick={() => openNew(r.student_id, r.plan_id ?? undefined, today)} title="Dê dois cliques para abrir a regularização / renovação da matrícula">
                     <td className={`${grid.td} font-mono`}>{r.students?.matricula}</td>
                     <td className={grid.td}>{r.students?.name}</td>
                     <td className={grid.td}>
@@ -231,18 +244,15 @@ function MatriculasPage() {
                       <Badge variant={variant}>{situation}</Badge>
                     </td>
                     <td className={`${grid.td} whitespace-nowrap text-right`}>
-                      {r.status === "ativa" && (
-                        <>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            title="Cancelar"
-                            onClick={() => confirm("Cancelar esta matrícula?") && cancel.mutate(r.id)}
-                          >
-                            <Ban className="text-destructive" />
-                          </Button>
-                        </>
-                      )}
+                      {r.status === "ativa" ? (
+                        <Button size="icon" variant="ghost" title="Cancelar matrícula" onClick={() => confirm("Cancelar esta matrícula?") && cancel.mutate(r.id)}>
+                          <Ban className="text-destructive" />
+                        </Button>
+                      ) : r.status === "cancelada" ? (
+                        <Button size="icon" variant="ghost" title="Reativar matrícula" onClick={() => confirm("Reativar esta matrícula?") && restore.mutate(r)}>
+                          <RefreshCw className="text-emerald-600" />
+                        </Button>
+                      ) : null}
                     </td>
                   </tr>
                 );
