@@ -50,7 +50,7 @@ function readTechnique(notes?: string | null) {
   const match = notes?.match(/^\\[\\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\\]\\]/);
   return match ? { type: match[1], group: match[2], text: (notes ?? "").slice(match[0].length).replace(/^\\s*\\|\\s*/, "").trim() } : { type: "", group: "", text: notes ?? "" };
 }
-const TECHNIQUE_LABELS: Record<string, string> = { "drop-set": "DROP SET", "bi-set": "BI-SET", "tri-set": "TRI-SET", "super-set": "SUPER SET" };
+const TECHNIQUE_LABELS: Record<string, string> = { "drop-set": "DROP SET", "cluster-set": "CLUSTER SET", "bi-set": "BI-SET", "tri-set": "TRI-SET", "super-set": "SUPER SET" };
 
 function normalizeExerciseName(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
