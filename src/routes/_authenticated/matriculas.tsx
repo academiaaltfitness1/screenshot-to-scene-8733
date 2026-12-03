@@ -47,6 +47,7 @@ interface Draft {
   createBill: boolean;
   paidNow: boolean;
   method: string;
+  replaceEnrollmentId?: string;
 }
 
 function MatriculasPage() {
@@ -137,7 +138,7 @@ function MatriculasPage() {
     onError: (e) => toast.error(errMsg(e)),
   });
 
-  function openNew(studentId: string | null = null, planId?: string, start?: string) {
+  function openNew(studentId: string | null = null, planId?: string, start?: string, replaceEnrollmentId?: string) {
     const p = plans.find((x) => x.id === planId) ?? plans.find((x) => x.active);
     setDraft({
       student_id: studentId,
@@ -147,6 +148,7 @@ function MatriculasPage() {
       createBill: true,
       paidNow: true,
       method: "Dinheiro",
+      replaceEnrollmentId,
     });
   }
 
@@ -231,7 +233,7 @@ function MatriculasPage() {
                               ? "warning"
                               : "success";
                 return (
-                  <tr key={r.id} className={`${grid.tr} cursor-pointer`} onDoubleClick={() => openNew(r.student_id, r.plan_id ?? undefined, today)} title="Dê dois cliques para abrir a regularização / renovação da matrícula">
+                  <tr key={r.id} className={`${grid.tr} cursor-pointer`} onDoubleClick={() => openNew(r.student_id, r.plan_id ?? undefined, today, r.status === "ativa" ? r.id : undefined)} title="Dê dois cliques para alterar a modalidade ou renovar a matrícula">
                     <td className={`${grid.td} font-mono`}>{r.students?.matricula}</td>
                     <td className={grid.td}>{r.students?.name}</td>
                     <td className={grid.td}>
@@ -245,9 +247,14 @@ function MatriculasPage() {
                     </td>
                     <td className={`${grid.td} whitespace-nowrap text-right`}>
                       {r.status === "ativa" ? (
-                        <Button size="icon" variant="ghost" title="Cancelar matrícula" onClick={() => confirm("Cancelar esta matrícula?") && cancel.mutate(r.id)}>
-                          <Ban className="text-destructive" />
-                        </Button>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button size="sm" variant="outline" title="Alterar modalidade ou plano" onClick={() => openNew(r.student_id, r.plan_id ?? undefined, today, r.id)}>
+                            <Pencil /> Alterar
+                          </Button>
+                          <Button size="icon" variant="ghost" title="Cancelar matrícula" onClick={() => confirm("Cancelar esta matrícula?") && cancel.mutate(r.id)}>
+                            <Ban className="text-destructive" />
+                          </Button>
+                        </div>
                       ) : r.status === "cancelada" ? (
                         <Button size="icon" variant="ghost" title="Reativar matrícula" onClick={() => confirm("Reativar esta matrícula?") && restore.mutate(r)}>
                           <RefreshCw className="text-emerald-600" />
@@ -305,6 +312,13 @@ function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft;
         });
         if (e2) throw e2;
       }
+      // Na troca de modalidade, encerra a matrícula anterior somente depois
+      // de criar a nova. A matrícula e as cobranças anteriores ficam no histórico.
+      if (draft.replaceEnrollmentId) {
+        const { error: closeError } = await supabase.from("enrollments")
+          .update({ status: "cancelada" }).eq("id", draft.replaceEnrollmentId);
+        if (closeError) throw closeError;
+      }
       // Reactivate student if they were inactive
       await supabase.from("students").update({ status: "ativo" }).eq("id", draft.student_id).eq("status", "inativo");
     },
@@ -321,12 +335,13 @@ function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft;
     <Dialog open onOpenChange={(o) => !o && setDraft(null)}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Matrícula / Renovação</DialogTitle>
+          <DialogTitle>{draft.replaceEnrollmentId ? "Alterar modalidade / plano" : "Matrícula / Renovação"}</DialogTitle>
         </DialogHeader>
         <div className="grid gap-3">
           <Field label="Aluno">
             <StudentPicker value={draft.student_id} onChange={(id) => upd({ student_id: id })} />
           </Field>
+          {draft.replaceEnrollmentId && <p className="text-xs text-muted-foreground">A nova matrícula será registrada com a modalidade escolhida. A matrícula anterior será mantida no histórico e encerrada automaticamente após a confirmação.</p>}
           <Field label="Plano">
             <Select
               value={draft.plan_id}
