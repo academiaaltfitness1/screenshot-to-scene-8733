@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, BellRing, CalendarCheck, Unlock, Users } from "lucide-react";
 import gymBg from "@/assets/gym-bg.webp";
@@ -12,6 +13,9 @@ import { MODULES, SHORTCUTS } from "@/lib/modules";
 import { brl, fmtDate, addDaysISO } from "@/lib/format";
 import { todayISO } from "@/lib/access";
 import { cn } from "@/lib/utils";
+import { checkAccess } from "@/lib/access";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 export const Route = createFileRoute("/_authenticated/painel")({
   head: () => ({
@@ -56,27 +60,41 @@ function Painel() {
     }
   }
   const alertDays = settings?.bill_alert_days ?? 3;
+  const tolerance = settings?.tolerance_days ?? 5;
   const today = todayISO();
+  const tomorrow = addDaysISO(today, 1);
+  const [detail, setDetail] = useState<"students" | "entries" | "overdue" | null>(null);
 
   const { data: alerts } = useQuery({
-    queryKey: ["home-alerts", today, alertDays, can("pagar")],
+    queryKey: ["home-alerts", today, alertDays, tolerance, can("pagar"), can("frequencia")],
     queryFn: async () => {
       const limit = addDaysISO(today, alertDays);
+      const start = new Date(`${today}T00:00:00`).toISOString();
+      const end = new Date(`${tomorrow}T00:00:00`).toISOString();
       const [pay, rec, students, freq] = await Promise.all([
         can("pagar")
           ? supabase.from("payables").select("id, description, amount, due_date").is("paid_at", null).lte("due_date", limit).order("due_date")
           : Promise.resolve({ data: [] as { id: string; description: string; amount: number; due_date: string }[] }),
-        supabase.from("receivables").select("id, amount, due_date").is("paid_at", null).lt("due_date", today),
-        supabase.from("students").select("id", { count: "exact", head: true }).eq("status", "ativo"),
+        supabase.from("receivables").select("id, amount, due_date, description, students(name, matricula)").is("paid_at", null).lt("due_date", today).order("due_date"),
+        supabase.from("student_overview").select("id, name, matricula, status, valid_until, overdue_since").order("name"),
         can("frequencia")
-          ? supabase.from("attendance").select("id", { count: "exact", head: true }).eq("allowed", true).eq("direction", "entrada").gte("occurred_at", `${today}T00:00:00`)
-          : Promise.resolve({ count: null }),
+          ? supabase.from("attendance").select("id, occurred_at, direction, allowed, source, credential, students(name, matricula)").eq("allowed", true).eq("direction", "entrada").gte("occurred_at", start).lt("occurred_at", end).order("occurred_at", { ascending: false })
+          : Promise.resolve({ data: null }),
       ]);
+      if (pay.error) throw pay.error;
+      if (rec.error) throw rec.error;
+      if (students.error) throw students.error;
+      if (freq.error) throw freq.error;
+      const regularStudents = (students.data ?? []).filter((s) =>
+        checkAccess({ status: s.status ?? "ativo", valid_until: s.valid_until, overdue_since: s.overdue_since }, today, tolerance).allowed
+      );
       return {
         payables: pay.data ?? [],
         overdueRec: rec.data ?? [],
-        activeStudents: students.count ?? 0,
-        todayEntries: freq.count,
+        regularStudents,
+        activeStudents: regularStudents.length,
+        todayEntries: freq.data?.length ?? 0,
+        entries: freq.data ?? [],
       };
     },
   });
@@ -132,8 +150,8 @@ function Painel() {
 
         <div className="flex w-full max-w-sm flex-col gap-3">
           <div className="grid grid-cols-2 gap-3">
-            <Stat icon={Users} label="Alunos ativos" value={alerts?.activeStudents ?? "…"} />
-            <Stat icon={CalendarCheck} label="Entradas hoje" value={alerts?.todayEntries ?? "—"} />
+            <Stat icon={Users} label="Alunos ativos" value={alerts?.activeStudents ?? "…"} onClick={() => setDetail("students")} />
+            <Stat icon={CalendarCheck} label="Entradas hoje" value={alerts?.todayEntries ?? "—"} onClick={() => setDetail("entries")} />
           </div>
 
           <div className="overflow-hidden rounded-lg border border-border bg-card/95 shadow-window backdrop-blur">
@@ -145,7 +163,7 @@ function Painel() {
               {alerts && alerts.overdueRec.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => navigate({ to: "/receber" })}
+                  onClick={() => setDetail("overdue")}
                   className="flex w-full items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-2 text-left"
                 >
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
@@ -183,18 +201,67 @@ function Painel() {
           </div>
         </div>
       </div>
+
+      {detail && (
+        <Dialog open onOpenChange={(open) => !open && setDetail(null)}>
+          <DialogContent className="max-h-[85vh] max-w-2xl overflow-auto">
+            <DialogHeader>
+              <DialogTitle>
+                {detail === "students" ? "Alunos ativos — acesso regular" : detail === "entries" ? "Entradas de hoje — " + today.split("-").reverse().join("/") : "Mensalidades vencidas"}
+              </DialogTitle>
+            </DialogHeader>
+
+            {detail === "students" && (
+              <div className="space-y-2">
+                {(alerts?.regularStudents ?? []).map((s) => (
+                  <div key={s.id} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
+                    <div><strong>{s.name}</strong><div className="text-xs text-muted-foreground">Matrícula {s.matricula} · Válida até {fmtDate(s.valid_until)}</div></div>
+                    <Badge variant="success">Regular</Badge>
+                  </div>
+                ))}
+                {alerts && alerts.regularStudents.length === 0 && <p className="text-sm text-muted-foreground">Nenhum aluno com acesso regular hoje.</p>}
+              </div>
+            )}
+
+            {detail === "entries" && (
+              <div className="space-y-2">
+                {(alerts?.entries ?? []).map((entry) => (
+                  <div key={entry.id} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
+                    <div><strong>{entry.students?.name ?? "Não identificado"}</strong><div className="text-xs text-muted-foreground">Matrícula {entry.students?.matricula ?? entry.credential ?? "—"} · {entry.source}</div></div>
+                    <span className="whitespace-nowrap tabular-nums">{new Date(entry.occurred_at).toLocaleTimeString("pt-BR")}</span>
+                  </div>
+                ))}
+                {alerts && alerts.entries.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma entrada liberada registrada hoje.</p>}
+              </div>
+            )}
+
+            {detail === "overdue" && (
+              <div className="space-y-2">
+                {(alerts?.overdueRec ?? []).map((bill) => (
+                  <div key={bill.id} className="flex items-center justify-between gap-3 rounded-md border border-destructive/20 p-3 text-sm">
+                    <div><strong>{bill.students?.name ?? "Aluno não identificado"}</strong><div className="text-xs text-muted-foreground">{bill.description} · Vencimento {fmtDate(bill.due_date)}</div></div>
+                    <strong className="whitespace-nowrap">{brl(bill.amount)}</strong>
+                  </div>
+                ))}
+                {alerts && alerts.overdueRec.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma mensalidade vencida.</p>}
+                {alerts && alerts.overdueRec.length > 0 && <div className="border-t pt-3 text-right font-bold">Total vencido: {brl(alerts.overdueRec.reduce((sum, bill) => sum + Number(bill.amount), 0))}</div>}
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }
 
-function Stat({ icon: Icon, label, value }: { icon: typeof Users; label: string; value: number | string }) {
+function Stat({ icon: Icon, label, value, onClick }: { icon: typeof Users; label: string; value: number | string; onClick: () => void }) {
   return (
-    <div className="rounded-lg border border-border bg-card/95 p-3 shadow-window backdrop-blur">
+    <button type="button" onClick={onClick} className="rounded-lg border border-border bg-card/95 p-3 text-left shadow-window backdrop-blur transition hover:border-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
       <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         <Icon className="h-4 w-4 text-primary" />
         {label}
       </div>
       <div className="mt-1 font-display text-3xl font-extrabold text-primary-deep">{value}</div>
-    </div>
+    </button>
   );
 }
