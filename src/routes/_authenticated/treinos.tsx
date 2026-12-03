@@ -281,6 +281,7 @@ function TreinosPage() {
   return (
     <ModuleWindow
       module="treinos"
+      className="w-full max-w-none"
       actions={
         student && (
           <>
