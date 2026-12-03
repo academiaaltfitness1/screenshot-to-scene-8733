@@ -450,7 +450,7 @@ function TreinosPage() {
                             <span className="text-xs text-muted-foreground">{e.sets} × {e.reps}</span>{getTechnique(e.method ?? "").type && <span className="rounded bg-[#facc15]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#a16207]">{getTechnique(e.method ?? "").type.toUpperCase()}</span>}
                             <span className="text-xs text-muted-foreground">{opened ? "Recolher" : "Abrir"}</span>
                           </button>
-                          {opened && <div className="grid gap-3 border-t border-border p-3 lg:grid-cols-[minmax(0,1fr)_minmax(260px,340px)]">
+                          {opened && <div className="grid max-h-[min(54dvh,520px)] gap-3 overflow-y-auto border-t border-border p-3 lg:grid-cols-[minmax(0,1fr)_minmax(260px,340px)]">
                             <div className="grid min-w-0 grid-cols-2 gap-2">
                               <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Exercício</label><Input value={e.exercise} onChange={ev => updEx(i,k,{exercise:ev.target.value})} placeholder="Nome do exercício" /></div>
                               {([["sets","Séries"],["reps","Repetições"],["load","Carga"],["rest","Descanso"]] as const).map(([field,label]) => <div key={field}><label className="mb-1 block text-xs font-semibold text-muted-foreground">{label}</label><Input value={e[field]} onChange={ev => updEx(i,k,{[field]:ev.target.value})} /></div>)}
