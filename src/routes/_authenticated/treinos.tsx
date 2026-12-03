@@ -73,7 +73,7 @@ const PT_EXERCISE_NAMES: Record<string, string> = {
 };
 function catalogLabel(item: CatalogExercise) { const key = item.name_en.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim(); return PT_EXERCISE_NAMES[key] ?? item.name_es ?? item.name_en; }
 function normalizeExerciseSearch(value: string) {
-  return value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 const EXERCISE_SEARCH_TERMS: Record<string, string[]> = {
   supino: ["bench press", "chest press", "press de peito", "push up"],
@@ -101,35 +101,46 @@ function ExerciseLibraryPicker({ onSelect }: { onSelect: (name: string) => void 
       const response = await fetch("https://exercise-dataset.com/exercises.json");
       if (!response.ok) throw new Error("Falha ao carregar biblioteca");
       const payload = await response.json();
-      return Array.isArray(payload.exercises) ? payload.exercises : [];
+      const rows = Array.isArray(payload) ? payload : Array.isArray(payload.exercises) ? payload.exercises : [];
+      return rows.filter((item: any) => item && (item.name_en || item.name || item.name_es)).map((item: any, index: number) => ({
+        id: String(item.id ?? item.exercise_id ?? index),
+        name_en: String(item.name_en ?? item.name ?? item.name_es ?? ""),
+        name_es: item.name_es ? String(item.name_es) : undefined,
+        body_part: item.body_part ? String(item.body_part) : undefined,
+        equipment: item.equipment ? String(item.equipment) : undefined,
+        difficulty: item.difficulty ? String(item.difficulty) : undefined,
+      }));
     },
     staleTime: 1000 * 60 * 60 * 24, retry: 1,
   });
   const normalizedQuery = normalizeExerciseSearch(query);
   const expandedTerms = Object.entries(EXERCISE_SEARCH_TERMS)
-    .filter(([term]) => normalizedQuery.includes(normalizeExerciseSearch(term)))
+    .filter(([term]) => normalizedQuery && (normalizeExerciseSearch(term).includes(normalizedQuery) || normalizedQuery.includes(normalizeExerciseSearch(term))))
     .flatMap(([, terms]) => terms.map(normalizeExerciseSearch));
   const searchTerms = [normalizedQuery, ...expandedTerms].filter(Boolean);
-  const staticResults = SUGGESTIONS.filter(name => !normalizedQuery || normalizeExerciseSearch(name).includes(normalizedQuery) ||
-    searchTerms.some(term => normalizeExerciseSearch(name).includes(term))).slice(0, 12);
-  const results = exercises.filter(item => {
+  const filtered = exercises.filter(item => {
+    if (!normalizedQuery) return true;
     const haystack = normalizeExerciseSearch([catalogLabel(item), item.name_en, item.name_es, item.body_part, item.equipment].filter(Boolean).join(" "));
-    return !normalizedQuery || searchTerms.some(term => haystack.includes(term) || term.includes(haystack));
-  }).slice(0, 30);
+    return searchTerms.some(term => haystack.includes(term) || term.includes(haystack));
+  });
+  const staticResults = SUGGESTIONS.filter(name => !normalizedQuery || normalizeExerciseSearch(name).includes(normalizedQuery) ||
+    searchTerms.some(term => normalizeExerciseSearch(name).includes(term))).filter(name =>
+      !filtered.some(item => normalizeExerciseSearch(catalogLabel(item)) === normalizeExerciseSearch(name))).slice(0, 12);
+  const visibleResults = filtered.slice(0, 708);
   return <section className="rounded-lg border border-border bg-muted/20 p-3">
     <div className="mb-2">
       <h3 className="text-sm font-bold text-foreground">Biblioteca de exercícios</h3>
-      <p className="text-xs text-muted-foreground">Pesquise e adicione exercícios ao treino selecionado. A busca aceita nomes em português e inglês.</p>
+      <p className="text-xs text-muted-foreground">Pesquise nos 708 exercícios pelo nome em português ou inglês e adicione ao treino selecionado.</p>
     </div>
     <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar: supino, agachamento, remada..." className="h-10 text-sm" />
-    <p className="my-2 text-xs text-muted-foreground">{isLoading ? "Carregando exercícios..." : isError ? "Catálogo online indisponível; mostrando sugestões locais." : `${results.length + staticResults.length} resultado(s) relevantes · catálogo com ${exercises.length} exercícios`}</p>
-    <div className="max-h-52 space-y-1 overflow-y-auto">
+    <p className="my-2 text-xs text-muted-foreground">{isLoading ? "Carregando exercícios..." : isError ? "Catálogo online indisponível; verifique a conexão." : query.trim() ? `${filtered.length + staticResults.length} resultado(s) de ${exercises.length} exercícios` : `${exercises.length} exercícios disponíveis na biblioteca`}</p>
+    <div className="max-h-64 space-y-1 overflow-y-auto">
       {staticResults.map(name => <button type="button" key={name} onClick={() => onSelect(name)} className="flex w-full items-center rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-accent">{name}<span className="ml-auto text-[10px] text-muted-foreground">ALT</span></button>)}
-      {results.map(item => <button type="button" key={item.id} onClick={() => onSelect(catalogLabel(item))} className="flex w-full flex-col rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent">
+      {visibleResults.map(item => <button type="button" key={item.id} onClick={() => onSelect(catalogLabel(item))} className="flex w-full flex-col rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent">
         <span className="whitespace-normal break-words text-sm font-semibold leading-snug">{catalogLabel(item)}</span>
         <span className="mt-0.5 text-xs text-muted-foreground">{item.body_part ?? "Geral"} · {item.equipment ?? "Peso corporal"}</span>
       </button>)}
-      {!isLoading && !staticResults.length && !results.length && <p className="p-3 text-sm text-muted-foreground">Nenhum resultado. Tente outro nome.</p>}
+      {!isLoading && !staticResults.length && !visibleResults.length && <p className="p-3 text-sm text-muted-foreground">Nenhum resultado. Tente outro nome.</p>}
     </div>
   </section>;
 }
