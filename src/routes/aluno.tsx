@@ -40,7 +40,7 @@ function StudentPortal() {
     enabled: signedIn && !!profile?.id,
     queryFn: async () => {
       const { data, error } = await supabase.from("workouts")
-        .select("id,letter,name,notes,workout_exercises(id,exercise,sets,reps,load,rest,sort_order,video_url)")
+        .select("id,letter,name,notes,workout_exercises(id,exercise,sets,reps,load,rest,sort_order,video_url,notes)")
         .eq("student_id", profile!.id).eq("active", true).order("letter");
       if (error) throw error;
       return data ?? [];
