@@ -308,17 +308,27 @@ http.createServer(function (req, res) {
   var url = (req.url || "").split("?")[0];
   if (url === "/sko12/ativar" && req.method === "POST") {
     if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false, error: "origem_nao_autorizada" })); }
+    var activationBody = "";
+    req.on("data", function (chunk) { activationBody += chunk; if (activationBody.length > 2048) req.destroy(); });
+    req.on("end", function () {
     try {
       if (process.platform !== "win32") throw new Error("Ativacao SMAK disponivel somente no Windows.");
-      requestSko12Activation(function (activation) {
+      var activationPayload = {};
+      try { activationPayload = JSON.parse(activationBody || "{}") || {}; } catch (e) { activationPayload = {}; }
+      // Somente o botao "Ativar teclado SKO 12" envia force=true. Abrir a tela
+      // Catraca nao reinicia uma sessao que ja esta ativa (o LED nao pisca/apaga).
+      var force = activationPayload.force === true;
+      requestSko12Activation(force, function (activation) {
         if (!activation.ok) {
           res.writeHead(activation.error === "com11_nao_conectada" ? 503 : 500);
           return res.end(JSON.stringify({ ok: false, error: activation.error, message: activation.message }));
         }
-        log("SKO-12: sequencia SMAK de ativacao executada novamente sob solicitacao da tela.");
+        if (activation.alreadyActive) log("SKO-12: tela pediu ativacao; sessao SMAK ja ativa, mantida sem reiniciar.");
+        else log("SKO-12: sequencia SMAK de ativacao executada sob solicitacao da tela" + (force ? " (botao Ativar teclado)." : "."));
         return res.end(JSON.stringify({
           ok: true,
-          action: "smak_activation_reissued",
+          already_active: !!activation.alreadyActive,
+          action: activation.alreadyActive ? "smak_session_kept" : "smak_activation_reissued",
           serial: { ready: true, port: String(CONFIG.sko12_port || 'COM11'), baud: Number(CONFIG.sko12_baud_rate || 9600), data_bits: Number(CONFIG.sko12_data_bits || 8), parity: String(CONFIG.sko12_parity || 'Odd'), stop_bits: Number(CONFIG.sko12_stop_bits || 1), flow_control: 'none' },
           led_confirmation: "Comandos Scroll_Enable_On, Update_Leds_On e Enable_Keyboard foram executados pela biblioteca SMAK. A biblioteca nao fornece confirmacao eletrica do LED; confira o indicador verde no teclado."
         }));
@@ -329,6 +339,8 @@ http.createServer(function (req, res) {
       res.writeHead(500);
       return res.end(JSON.stringify({ ok: false, error: "smak_activation_failed", message: e.message }));
     }
+    });
+    return;
   }
   if (url === "/status") {
     return res.end(JSON.stringify({ ok: true, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: { ready: sko12SerialReady, port: String(CONFIG.sko12_port || 'COM11'), baud: Number(CONFIG.sko12_baud_rate || 9600), data_bits: Number(CONFIG.sko12_data_bits || 8), parity: String(CONFIG.sko12_parity || 'Odd'), stop_bits: Number(CONFIG.sko12_stop_bits || 1), flow_control: 'none', error: sko12SerialError || null } }));
@@ -420,10 +432,14 @@ function flushSko12Serial() {
     log(result.allowed ? 'SKO-12 LIBERADO' : 'SKO-12 BLOQUEADO', credential, student.name, result.message);
   }
 }
-function requestSko12Activation(callback) {
+function requestSko12Activation(force, callback) {
   if (process.platform !== 'win32' || CONFIG.sko12_serial_enabled === false) {
     return callback({ ok: false, error: 'sko12_indisponivel', message: 'Ativacao SKO-12 disponivel somente no Windows e quando habilitada na configuracao.' });
   }
+  // O agente ja ativa o SKO-12 sozinho ao abrir. Sem force, nao reiniciar uma
+  // sessao ativa ou em inicializacao: cada reinicio repete Scroll_Enable_On e
+  // pode apagar o LED verde que a ativacao anterior acendeu.
+  var keepSession = !force && sko12SerialProcess && !sko12SerialProcess.killed;
   // Ao clicar em "Ativar teclado", reproduz o ciclo usado no SCA Fit:
   // finalizar a sessao serial atual, aguardar a COM11 ser liberada e iniciar
   // uma nova sessao SMAK. Nao enviar Scroll_Enable_On isoladamente ao Windows.
@@ -448,6 +464,11 @@ function requestSko12Activation(callback) {
         clearInterval(poll);
       }
     }, 100);
+  }
+  if (keepSession) {
+    if (sko12SerialReady) { finished=true; clearTimeout(timeout); return callback({ ok: true, alreadyActive: true }); }
+    log('SKO-12: ativacao automatica ainda em andamento; aguardando a SMAK confirmar a COM11.');
+    return waitForReady();
   }
   if (sko12SerialRestartTimer) { clearTimeout(sko12SerialRestartTimer); sko12SerialRestartTimer=null; }
   if (sko12SerialProcess && !sko12SerialProcess.killed) {
@@ -474,6 +495,7 @@ function requestSko12Activation(callback) {
 function startSko12Serial() {
   if (process.platform !== 'win32' || CONFIG.sko12_serial_enabled === false) return;
   if (sko12SerialProcess && !sko12SerialProcess.killed) return;
+  if (sko12SerialRestartTimer) { clearTimeout(sko12SerialRestartTimer); sko12SerialRestartTimer = null; }
   sko12SerialReady = false;
   sko12SerialError = '';
   var portName = String(CONFIG.sko12_port || 'COM11');
@@ -534,8 +556,10 @@ while($true){ $buf=New-Object byte[] 128; $n=[SmakApi]::Get_Data_Rs($buf,$buf.Le
     });
   });
   sko12SerialProcess.stderr.on('data', function(chunk) { var m=chunk.toString('utf8').trim(); if(m) { sko12SerialError=m.slice(0,300); log('SKO-12 SMAK: '+sko12SerialError); } });
-  sko12SerialProcess.on('error', function(e) { sko12SerialReady=false; sko12SerialError=e.message; log('Falha ao iniciar biblioteca SMAK:',e.message); });
+  var thisSmakProcess = sko12SerialProcess;
+  sko12SerialProcess.on('error', function(e) { sko12SerialReady=false; sko12SerialError=e.message; log('Falha ao iniciar biblioteca SMAK:',e.message); if (sko12SerialProcess === thisSmakProcess) sko12SerialProcess=null; });
   sko12SerialProcess.on('exit', function(code) {
+    if (sko12SerialProcess && sko12SerialProcess !== thisSmakProcess) return;
     sko12SerialReady=false;
     if (!sko12SerialError) sko12SerialError='Processo SMAK encerrou com codigo '+code;
     log('Comunicacao SMAK encerrou (codigo '+code+').');
@@ -563,6 +587,24 @@ function ensureNumLock() {
     });
 }
 ensureNumLock();
+
+/* Ativacao automatica do SKO-12: ao abrir o agente (que inicia junto com o
+ * programa na recepcao), executa uma unica vez a sequencia SMAK na COM11 para
+ * acender o LED verde e liberar a digitacao, sem depender da tela Catraca.
+ * Um vigia reinicia a comunicacao somente se ela tiver caido. */
+function sko12AutoStartEnabled() {
+  return process.platform === 'win32' && CONFIG.sko12_serial_enabled !== false && CONFIG.sko12_auto_ativar !== false;
+}
+if (sko12AutoStartEnabled()) {
+  log('SKO-12: ativacao automatica na abertura do agente (LED verde e digitacao).');
+  setTimeout(startSko12Serial, 1500);
+  setInterval(function () {
+    if (!sko12SerialProcess && !sko12SerialRestartTimer && !sko12ManualRestart) {
+      log('SKO-12: comunicacao SMAK parada; reativando automaticamente.');
+      startSko12Serial();
+    }
+  }, 15000);
+}
 
 log("=== Agente ALT FITNESS iniciado ===  alunos na copia local: " + (cache.students || []).length);
 sync(false).then(connect);

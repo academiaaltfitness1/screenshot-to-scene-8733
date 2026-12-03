@@ -33,7 +33,7 @@ type Settings = Tables<"settings">;
 function getSko12Digit(event: { key: string; code: string }): string | null {
   if (/^[0-9]$/.test(event.key)) return event.key;
   const codeMatch = /^Numpad([0-9])$/.exec(event.code);
-  if (codeMatch) return codeMatch[1];
+  if (codeMatch) return codeMatch[1] ?? null;
   const navigationDigits: Record<string, string> = {
     NumpadInsert: "0", NumpadEnd: "1", NumpadArrowDown: "2", NumpadDown: "2",
     NumpadPageDown: "3", NumpadNext: "3", NumpadArrowLeft: "4", NumpadLeft: "4",
@@ -60,8 +60,8 @@ function CatracaPage() {
     if (data) setF(data);
   }, [data]);
 
-  // Reproduz o comportamento observado no SCA Fit: só inicializa a COM11
-  // quando o operador entra no módulo Catraca, nunca ao abrir o ALT FITNESS.
+  // O agente já ativa o SKO-12 sozinho ao abrir. Ao entrar na tela, só confere:
+  // se a sessão já estiver ativa, o agente a mantém sem reiniciar (o LED não apaga).
   useEffect(() => {
     if (!data || data.allow_sko12 === false) return;
     const startedAt = performance.now();
@@ -72,11 +72,13 @@ function CatracaPage() {
       cache: "no-store",
     })
       .then(async (response) => {
-        const result = (await response.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+        const result = (await response.json().catch(() => ({}))) as { ok?: boolean; message?: string; already_active?: boolean };
         const elapsedMs = Math.round(performance.now() - startedAt);
         if (!response.ok || !result.ok) {
           toast.error(result.message || "Não foi possível ativar o teclado SKO-12 pela COM11.");
           console.warn("ALT FITNESS: ativação do SKO-12 falhou após", elapsedMs, "ms.");
+        } else if (result.already_active) {
+          console.info("ALT FITNESS: SKO-12 já estava ativo pelo agente; sessão mantida.");
         } else {
           console.info("ALT FITNESS: solicitação de ativação SKO-12 concluída em", elapsedMs, "ms.");
           toast.info(`SKO-12 inicializado pela COM11 em ${elapsedMs} ms. Confira o LED verde.`);
@@ -339,7 +341,7 @@ function CatracaPage() {
                   const response = await fetch("http://127.0.0.1:3001/sko12/ativar", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ action: "scrolllock" }),
+                    body: JSON.stringify({ action: "scrolllock", force: true }),
                   });
                   const result = await response.json().catch(() => ({}));
                   if (!response.ok || !result.ok) {
@@ -360,7 +362,7 @@ function CatracaPage() {
             {cameraActive ? "Parar leitura da webcam" : "Abrir câmera para ler QR Code"}
           </Button>
           {cameraActive && <video ref={videoRef} className="max-h-72 w-full rounded-lg bg-black object-contain" muted playsInline />}
-          <p className="text-xs text-muted-foreground">Ao entrar nesta tela, o agente inicializa automaticamente o SKO-12 pela biblioteca SMAK na COM11. O botão “Ativar teclado SKO 12” permite repetir a sequência manualmente. Confirme visualmente o LED verde. A leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
+          <p className="text-xs text-muted-foreground">O agente ativa o SKO-12 sozinho assim que é aberto na recepção (LED verde e digitação), sem precisar entrar nesta tela. Se o LED verde estiver apagado, clique em “Ativar teclado SKO 12” para repetir a ativação. A leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
         </section>
 
         <section className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-3">

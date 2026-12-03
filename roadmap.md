@@ -7,7 +7,7 @@
 - [ ] Catraca Henry: configurações pré-preenchidas, download do Agente Local (.js + .bat), liberação manual
 - [ ] Restabelecer a comunicação do Agente Local: usar o endereço público estável, autorizar a origem da tela e validar o sinal real
 - [ ] Catraca Henry girar de fato quando a liberação parte do computador (teclado SKO 12, QR, botão remoto)
-- [ ] Teclado SKO 12 ativo automaticamente ao abrir o agente/programa (luz acesa e digitação liberada)
+- [ ] Teclado SKO 12 ativo automaticamente ao abrir o agente/programa (luz acesa e digitação liberada) — agente já ativa sozinho; aguardando teste no teclado real da recepção
 - [ ] App do aluno instalável (treino, avaliação, financeiro, carteirinha QR)
 - [x] Admin entra direto, sem confirmar e-mail
 - [x] Logotipo original aplicado (cabeçalho, login, ícones, favicon)

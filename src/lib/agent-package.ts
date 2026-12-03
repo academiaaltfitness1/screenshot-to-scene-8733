@@ -143,8 +143,12 @@ deve aparecer "Catraca confirmou a abertura (giro liberado)".
 TECLADO SMAK SKO-12 - COM11
 O agente procura a biblioteca oficial sk_access.dll na pasta C:\\Prosistemas,
 C:\\Program Files\\Prosistemas, C:\\Program Files (x86)\\Prosistemas ou
-na propria pasta do agente. Pela biblioteca SMAK, fixa a interface COM11 e chama
-Scroll_Enable_On, Update_Leds_On e Enable_Keyboard. A leitura das teclas usa
+na propria pasta do agente. Assim que o agente abre, ele ativa o SKO-12 sozinho
+(LED verde e digitacao), sem precisar abrir a tela Catraca: fixa a interface COM11
+e chama Scroll_Enable_On, Update_Leds_On e Enable_Keyboard uma unica vez. Abrir a
+tela Catraca nao reinicia a ativacao; se o LED verde estiver apagado, use o botao
+"Ativar teclado SKO 12". No agente.log deve aparecer "SKO-12 ativado pela SMAK".
+A leitura das teclas usa
 Get_Data_Rs pela mesma biblioteca; nao abra a COM11 em outro programa ao mesmo
 tempo. Parametros informados do dispositivo: 9600, 8 bits, paridade ODD,
 1 stop bit, sem controle de fluxo.
