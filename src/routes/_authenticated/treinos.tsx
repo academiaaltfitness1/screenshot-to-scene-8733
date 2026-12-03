@@ -281,7 +281,7 @@ function TreinosPage() {
   return (
     <ModuleWindow
       module="treinos"
-      className="w-full max-w-none"
+      className="fixed inset-2 z-50 h-[calc(100dvh-1rem)] w-auto max-w-none rounded-lg shadow-2xl"
       actions={
         student && (
           <>
@@ -378,7 +378,7 @@ function TreinosPage() {
                     </tr>
                     <tr className="border-b border-border bg-muted/30">
                       <td colSpan={6} className="px-2 pb-3 pt-2">
-                        <div className="grid gap-3 rounded-lg border border-border bg-background/70 p-3 lg:grid-cols-[minmax(0,1fr)_240px]">
+                        <div className="grid items-start gap-3 rounded-lg border border-border bg-background/70 p-2 lg:grid-cols-[minmax(0,1fr)_180px]">
                           <div className="min-w-0">
                             <label className="mb-1 block text-xs font-bold uppercase tracking-wide text-foreground">Vídeo do exercício</label>
                             <Input className="h-10 w-full" type="url" placeholder="Cole o link do YouTube escolhido pelo professor" value={e.video_url ?? ""} onChange={(ev) => updEx(i, k, { video_url: ev.target.value })} />
@@ -387,7 +387,7 @@ function TreinosPage() {
                           </div>
                           {e.exercise.trim() ? <div className="min-w-0">
                             <p className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Prévia ilustrativa</p>
-                            <ExerciseIllustration exercise={e.exercise} videoUrl={e.video_url ?? null} />
+                            <ExerciseIllustration exercise={e.exercise} videoUrl={e.video_url ?? null} compact />
                           </div> : <div className="flex min-h-24 items-center justify-center rounded-md border border-dashed border-border px-3 text-center text-xs text-muted-foreground">Digite ou escolha um exercício para carregar a ilustração.</div>}
                         </div>
                       </td>
