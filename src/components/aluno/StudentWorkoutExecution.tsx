@@ -43,7 +43,7 @@ function normalizeExerciseName(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-export function ExerciseIllustration({ exercise, videoUrl }: { exercise: string; videoUrl?: string | null }) {
+export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { exercise: string; videoUrl?: string | null; compact?: boolean }) {
   const { data: library = [], isLoading } = useQuery<ExerciseMediaRecord[]>({
     queryKey: ["repdb-exercise-illustrations"],
     queryFn: async () => {
@@ -84,7 +84,7 @@ export function ExerciseIllustration({ exercise, videoUrl }: { exercise: string;
     <div className="mt-3 rounded-lg border border-white/10 bg-[#101010] p-2">
       <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#facc15]">Demonstração ilustrativa</p>
       <style>{"@keyframes alt-exercise-loop { 0%, 42% { opacity: 1; } 50%, 92% { opacity: 0; } 100% { opacity: 1; } } @keyframes alt-exercise-loop-reverse { 0%, 42% { opacity: 0; } 50%, 92% { opacity: 1; } 100% { opacity: 0; } }"}</style>
-      <div className="relative mx-auto aspect-square w-full max-w-[280px] overflow-hidden rounded-lg bg-white">
+      <div className={`relative mx-auto aspect-square w-full ${compact ? "max-w-[150px]" : "max-w-[280px]"} overflow-hidden rounded-lg bg-white">
         {(startPath || mainPath) && <img src={imageBase + (startPath || mainPath)} alt={exercise + " — posição inicial"} loading="lazy" className="absolute inset-0 h-full w-full object-contain" style={{ animation: peakPath ? "alt-exercise-loop 2.4s ease-in-out infinite" : "none" }} />}
         {peakPath && <img src={imageBase + peakPath} alt={exercise + " — posição final"} loading="lazy" className="absolute inset-0 h-full w-full object-contain" style={{ animation: "alt-exercise-loop-reverse 2.4s ease-in-out infinite" }} />}
       </div>
@@ -93,7 +93,7 @@ export function ExerciseIllustration({ exercise, videoUrl }: { exercise: string;
         href={safeVideoUrl ?? `https://www.youtube.com/results?search_query=${encodeURIComponent(exercise + " execução correta")}`}
         target="_blank"
         rel="noopener noreferrer"
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] px-3 py-2.5 text-sm font-extrabold text-black transition hover:bg-yellow-300"
+        className={`mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] px-2 ${compact ? "py-1.5 text-xs" : "py-2.5 text-sm"} font-extrabold text-black transition hover:bg-yellow-300`}
         aria-label={`Buscar vídeo demonstrativo de ${exercise} no YouTube`}
       >
         <Youtube size={18} /> {safeVideoUrl ? "Assistir vídeo indicado pelo professor" : "Buscar demonstração no YouTube"}
