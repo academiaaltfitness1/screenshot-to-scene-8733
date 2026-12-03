@@ -47,8 +47,8 @@ const EXERCISE_SEARCH_ALIASES: Record<string, string[]> = {
 };
 
 function readTechnique(notes?: string | null) {
-  const match = notes?.match(/^\\[\\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\\]\\]/);
-  return match ? { type: match[1], group: match[2], text: (notes ?? "").slice(match[0].length).replace(/^\\s*\\|\\s*/, "").trim() } : { type: "", group: "", text: notes ?? "" };
+  const match = notes?.match(/^\[\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\]\]/);
+  return match ? { type: match[1], group: match[2], text: (notes ?? "").slice(match[0].length).replace(/^\s*\|\s*/, "").trim() } : { type: "", group: "", text: notes ?? "" };
 }
 const TECHNIQUE_LABELS: Record<string, string> = { "drop-set": "DROP SET", "cluster-set": "CLUSTER SET", "bi-set": "BI-SET", "tri-set": "TRI-SET", "super-set": "SUPER SET" };
 
