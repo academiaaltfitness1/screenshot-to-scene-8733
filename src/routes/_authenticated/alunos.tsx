@@ -224,7 +224,10 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-auto">
         <DialogHeader>
-          <DialogTitle>{isNew ? "Novo aluno" : `Aluno ${f.matricula} — ${f.name}`}</DialogTitle>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <DialogTitle>{isNew ? "Novo aluno" : `Aluno ${f.matricula} — ${f.name}`}</DialogTitle>
+            {!isNew && f.id && <Button type="button" variant="accent" onClick={() => onWorkout(f.id!)}>Prescrever / trocar treino</Button>}
+          </div>
         </DialogHeader>
         <Tabs defaultValue="dados">
           <TabsList>
@@ -336,7 +339,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
               Para preservar matrícula, treinos e histórico, altere a situação do aluno para “Inativo” em vez de excluí-lo.
             </p>
           )}
-          {!isNew && f.id && (<><Button variant="outline" onClick={() => onEnroll(f.id!)}>Nova matrícula / Renovar</Button><Button variant="accent" onClick={() => onWorkout(f.id!)}>Montar / trocar treino</Button></>)}
+          {!isNew && f.id && <Button variant="outline" onClick={() => onEnroll(f.id!)}>Nova matrícula / Renovar</Button>}
           {!isNew && f.whatsapp && (
             <Button variant="outline" onClick={() => {
               const digits = f.whatsapp!.replace(/\D/g, "");
