@@ -19,6 +19,13 @@ type ExerciseMediaRecord = {
 
 const EXERCISE_SEARCH_ALIASES: Record<string, string[]> = {
   "supino reto": ["bench press"],
+  "supino reto com barra": ["barbell bench press", "bench press"],
+  "agachamento livre": ["barbell squat", "barbell back squat"],
+  "agachamento com barra": ["barbell squat", "barbell back squat"],
+  "remada baixa no cabo": ["seated cable row", "seated row"],
+  "remada unilateral": ["one arm dumbbell row"],
+  "crucifixo": ["dumbbell fly", "chest fly", "pec deck"],
+  "flexao de bracos": ["push up"],
   "supino inclinado": ["incline barbell bench press", "incline bench press"],
   "supino maquina": ["machine chest press", "chest press machine"],
   "puxada frontal": ["lat pulldown"],
@@ -58,7 +65,8 @@ export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { 
 
   const safeVideoUrl = (() => { if (!videoUrl?.trim()) return null; try { const url = new URL(videoUrl); return url.protocol === "https:" && ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com"].includes(url.hostname) ? url.href : null; } catch { return null; } })();
   const normalized = normalizeExerciseName(exercise);
-  const aliases = EXERCISE_SEARCH_ALIASES[normalized] ?? [normalized];
+  const matchedAliasKey = Object.keys(EXERCISE_SEARCH_ALIASES).find((key) => normalized === key || normalized.startsWith(key + " "));
+  const aliases = matchedAliasKey ? EXERCISE_SEARCH_ALIASES[matchedAliasKey]! : [normalized];
   const match = library.find((item) => {
     const names = [normalizeExerciseName(item.name_en), normalizeExerciseName(item.name_es ?? "")];
     return aliases.some((alias) => {
