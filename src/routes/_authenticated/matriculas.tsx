@@ -146,7 +146,7 @@ function MatriculasPage() {
       start_date: start ?? todayISO(),
       price: String(p?.price ?? ""),
       createBill: true,
-      paidNow: true,
+      paidNow: !replaceEnrollmentId,
       method: "Dinheiro",
       replaceEnrollmentId,
     });
