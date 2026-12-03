@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type PointerEvent } from "react";
 import { toast } from "sonner";
 import { Plus, Save, Trash2, X, Printer, Copy, ClipboardList } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -36,6 +36,7 @@ interface Ex {
   load: string;
   rest: string;
   video_url?: string;
+  method?: string;
 }
 interface Workout {
   id?: string;
@@ -51,7 +52,7 @@ const SUGGESTIONS = [
   "Rosca alternada", "Tríceps pulley", "Tríceps testa", "Panturrilha em pé", "Abdominal supra", "Prancha",
 ];
 
-const newEx = (): Ex => ({ exercise: "", sets: "3", reps: "12", load: "", rest: "60s", video_url: "" });
+const newEx = (): Ex => ({ exercise: "", sets: "3", reps: "12", load: "", rest: "60s", video_url: "", method: "" });
 
 function isAllowedYoutubeUrl(value: string) { try { const url = new URL(value); return url.protocol === "https:" && ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com"].includes(url.hostname); } catch { return false; } }
 
@@ -141,6 +142,9 @@ function TreinosPage() {
   const [templateKey, setTemplateKey] = useState("");
   const [copySource, setCopySource] = useState<string | null>(null);
   const [loadingCopy, setLoadingCopy] = useState(false);
+  const [expandedExercise, setExpandedExercise] = useState<string | null>(null);
+  const [windowTop, setWindowTop] = useState(8);
+  const dragRef = useRef<{ startY: number; startTop: number } | null>(null);
 
   useEffect(() => {
     if (!search.studentId) return;
@@ -173,7 +177,7 @@ function TreinosPage() {
         letter: w.letter,
         name: w.name,
         notes: w.notes ?? "",
-        exercises: [...w.workout_exercises].sort((a, b) => a.sort_order - b.sort_order).map((e) => ({ exercise: e.exercise, sets: e.sets, reps: e.reps, load: e.load, rest: e.rest, video_url: e.video_url ?? "" })),
+        exercises: [...w.workout_exercises].sort((a, b) => a.sort_order - b.sort_order).map((e) => ({ exercise: e.exercise, sets: e.sets, reps: e.reps, load: e.load, rest: e.rest, video_url: e.video_url ?? "", method: e.notes ?? "" })),
       })),
     );
   }, [data]);
@@ -205,7 +209,7 @@ function TreinosPage() {
       setPlan(source.map((w) => ({
         letter: w.letter, name: w.name, notes: w.notes ?? "",
         exercises: [...w.workout_exercises].sort((a, b) => a.sort_order - b.sort_order).map((e) => ({
-          exercise: e.exercise, sets: e.sets, reps: e.reps, load: e.load, rest: e.rest, video_url: e.video_url ?? "",
+          exercise: e.exercise, sets: e.sets, reps: e.reps, load: e.load, rest: e.rest, video_url: e.video_url ?? "", method: e.notes ?? "",
         })),
       })));
       toast.success("Ficha copiada para edição. O aluno de origem não será alterado.");
@@ -250,6 +254,7 @@ function TreinosPage() {
             load: e.load,
             rest: e.rest,
             video_url: (e.video_url ?? "").trim() || null,
+            notes: (e.method ?? "").trim() || null,
             workout_id: nw.id,
             sort_order: k,
           }));
@@ -278,10 +283,24 @@ function TreinosPage() {
     }
   }
 
+  const onDragStart = (event: PointerEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (!target.closest("header") || target.closest("button, input")) return;
+    dragRef.current = { startY: event.clientY, startTop: windowTop };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onDragMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return;
+    const maxTop = Math.max(8, Math.min(120, window.innerHeight - 260));
+    setWindowTop(Math.max(8, Math.min(maxTop, dragRef.current.startTop + event.clientY - dragRef.current.startY)));
+  };
+  const onDragEnd = () => { dragRef.current = null; };
+
   return (
+    <div className="fixed inset-x-2 z-50" style={{ top: windowTop, height: `calc(100dvh - ${windowTop + 8}px)` }} onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
     <ModuleWindow
       module="treinos"
-      className="fixed inset-2 z-50 h-[calc(100dvh-1rem)] w-auto max-w-none rounded-lg shadow-2xl"
+      className="h-full w-full max-w-none [&_header]:cursor-grab [&_header]:select-none [&_header]:touch-none"
       actions={
         student && (
           <>
@@ -331,7 +350,7 @@ function TreinosPage() {
       {!student ? (
         <p className="p-8 text-center text-muted-foreground">Selecione um aluno para montar a ficha de treino.</p>
       ) : (
-        <div className="grid w-full min-w-0 grid-cols-1 gap-4 p-3">
+        <div className="grid w-full min-w-0 grid-cols-1 gap-2 p-2">
           {plan.length === 0 && <p className="text-muted-foreground">Nenhum treino. Clique em “Adicionar treino A”.</p>}
           {plan.map((w, i) => (
             <div key={i} className="overflow-hidden rounded-lg border border-border bg-card shadow-tile">
@@ -347,14 +366,16 @@ function TreinosPage() {
                 </button>
               </div>
               <div className="w-full overflow-x-auto">
-              <table className="w-full min-w-[820px] table-fixed text-sm">
+              <table className="w-full min-w-[720px] table-fixed text-xs">
                 <thead className="bg-secondary text-xs uppercase text-secondary-foreground">
                   <tr>
-                    <th className="w-[360px] px-2 py-2 text-left">Exercício (nome completo)</th>
+                    <th className="w-[260px] px-2 py-1.5 text-left">Exercício</th>
                     <th className="w-14 px-1 py-1">Séries</th>
-                    <th className="w-16 px-1 py-1">Reps</th>
+                    <th className="w-14 px-1 py-1">Reps</th>
                     <th className="w-16 px-1 py-1">Carga</th>
                     <th className="w-16 px-1 py-1">Desc.</th>
+                    <th className="w-[170px] px-1 py-1">Método / notas</th>
+                    <th className="w-20 px-1 py-1">Movimento</th>
                     <th className="w-7"></th>
                   </tr>
                 </thead>
@@ -363,26 +384,32 @@ function TreinosPage() {
                     <Fragment key={k}>
                     <tr className="border-b border-border">
                       <td className="px-2 py-1">
-                        <Input aria-label="Nome completo do exercício" title={e.exercise} className="h-11 min-w-[330px] w-full text-base" value={e.exercise} onChange={(ev) => updEx(i, k, { exercise: ev.target.value })} placeholder="Digite o nome completo do exercício" />
+                        <Input aria-label="Nome completo do exercício" title={e.exercise} className="h-8 min-w-0 w-full px-2 text-xs" value={e.exercise} onChange={(ev) => updEx(i, k, { exercise: ev.target.value })} placeholder="Nome do exercício" />
                       </td>
                       {(["sets", "reps", "load", "rest"] as const).map((f) => (
                         <td key={f} className="px-0.5 py-0.5">
-                          <Input className="h-8 px-1 text-center" value={e[f]} onChange={(ev) => updEx(i, k, { [f]: ev.target.value })} />
+                          <Input aria-label={f} className="h-8 px-1 text-center text-xs" value={e[f]} onChange={(ev) => updEx(i, k, { [f]: ev.target.value })} />
                         </td>
                       ))}
+                      <td className="px-1 py-1">
+                        <Input aria-label="Método ou observações do exercício" className="h-8 px-1 text-xs" placeholder="Ex.: drop-set" value={e.method ?? ""} onChange={(ev) => updEx(i, k, { method: ev.target.value })} />
+                      </td>
+                      <td className="px-1 py-1">
+                        <Button type="button" size="sm" variant={expandedExercise === `${i}-${k}` ? "accent" : "outline"} className="h-7 px-2 text-[11px]" onClick={() => setExpandedExercise(expandedExercise === `${i}-${k}` ? null : `${i}-${k}`)}>{expandedExercise === `${i}-${k}` ? "Fechar" : "Ver"}</Button>
+                      </td>
                       <td>
-                        <button type="button" aria-label="Remover exercício" onClick={() => upd(i, { exercises: w.exercises.filter((_, j) => j !== k) })}>
+                        <button type="button" aria-label="Remover exercício" onClick={() => { upd(i, { exercises: w.exercises.filter((_, j) => j !== k) }); setExpandedExercise(null); }}>
                           <X className="h-4 w-4 text-destructive" />
                         </button>
                       </td>
                     </tr>
-                    <tr className="border-b border-border bg-muted/30">
-                      <td colSpan={6} className="px-2 pb-3 pt-2">
-                        <div className="grid items-start gap-3 rounded-lg border border-border bg-background/70 p-2 lg:grid-cols-[minmax(0,1fr)_180px]">
+                    {expandedExercise === `${i}-${k}` && <tr className="border-b border-border bg-muted/30">
+                      <td colSpan={8} className="px-2 pb-2 pt-1">
+                        <div className="grid items-start gap-2 rounded-lg border border-border bg-background/70 p-2 lg:grid-cols-[minmax(0,1fr)_160px]">
                           <div className="min-w-0">
                             <label className="mb-1 block text-xs font-bold uppercase tracking-wide text-foreground">Vídeo do exercício</label>
-                            <Input className="h-10 w-full" type="url" placeholder="Cole o link do YouTube escolhido pelo professor" value={e.video_url ?? ""} onChange={(ev) => updEx(i, k, { video_url: ev.target.value })} />
-                            <p className="mt-1 text-xs text-muted-foreground">O link fica salvo nesta ficha e aparece para o aluno no ALT ALUNO. Se deixar vazio, o aluno verá a busca sugerida.</p>
+                            <Input className="h-8 w-full text-xs" type="url" placeholder="Link do YouTube do professor" value={e.video_url ?? ""} onChange={(ev) => updEx(i, k, { video_url: ev.target.value })} />
+                            <p className="mt-1 text-[11px] text-muted-foreground">O link fica salvo na ficha e aparece no ALT ALUNO. Se vazio, o aluno verá a busca sugerida.</p>
                             {e.video_url?.trim() && <p className={"mt-1 text-xs " + (isAllowedYoutubeUrl(e.video_url.trim()) ? "text-emerald-600" : "text-destructive")}>{isAllowedYoutubeUrl(e.video_url.trim()) ? "Link do YouTube válido — será salvo junto com o exercício." : "Link inválido. Use youtube.com ou youtu.be."}</p>}
                           </div>
                           {e.exercise.trim() ? <div className="min-w-0">
@@ -392,7 +419,7 @@ function TreinosPage() {
                         </div>
                       </td>
                     </tr>
-                    </Fragment>
+                    </Fragment>}
                   ))}
                 </tbody>
               </table>
@@ -409,5 +436,6 @@ function TreinosPage() {
         </div>
       )}
     </ModuleWindow>
+    </div>
   );
 }
