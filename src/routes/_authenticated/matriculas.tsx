@@ -74,15 +74,6 @@ function MatriculasPage() {
     },
   });
 
-  const filtered = useMemo(() => {
-    const t = q.toLowerCase();
-    return rows.filter(
-      (r) =>
-        (!onlyActive || r.status === "ativa") &&
-        (!t || r.students?.name.toLowerCase().includes(t) || String(r.students?.matricula).includes(t)),
-    );
-  }, [rows, q, onlyActive]);
-
   const { data: studentAccess = [] } = useQuery({
     queryKey: ["enrollment-student-access"],
     queryFn: async () => {
@@ -98,6 +89,25 @@ function MatriculasPage() {
     () => new Map(studentAccess.filter((s) => s.id).map((s) => [s.id!, s])),
     [studentAccess],
   );
+
+  // "Somente ativas" mostra apenas matrículas vigentes cujo acesso está liberado.
+  // A situação financeira é calculada com a mesma regra usada no controle de acesso.
+  const filtered = useMemo(() => {
+    const t = q.toLowerCase();
+    return rows.filter((r) => {
+      const student = accessByStudent.get(r.student_id);
+      const access = student
+        ? checkAccess(
+            { status: student.status ?? "ativo", valid_until: student.valid_until, overdue_since: student.overdue_since },
+            today,
+            tolerance,
+          )
+        : null;
+      const regular = r.status === "ativa" && access?.code === "liberado";
+      return (!onlyActive || regular) &&
+        (!t || r.students?.name.toLowerCase().includes(t) || String(r.students?.matricula).includes(t));
+    });
+  }, [rows, q, onlyActive, accessByStudent, today, tolerance]);
 
   const cancel = useMutation({
     mutationFn: async (id: string) => {
