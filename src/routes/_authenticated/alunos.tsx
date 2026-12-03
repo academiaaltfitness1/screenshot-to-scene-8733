@@ -143,7 +143,7 @@ function AlunosPage() {
           {isLoading && <EmptyRow cols={5} text="Carregando…" />}
           {!isLoading && filtered.length === 0 && <EmptyRow cols={6} text="Nenhum aluno encontrado. Clique em “Novo aluno”." />}
           {filtered.map((r) => (
-            <tr key={r.id} className={`${grid.tr} cursor-pointer`} onClick={() => setEditing(r as Student)}>
+            <tr key={r.id} className={`${grid.tr} cursor-pointer`} onDoubleClick={() => setEditing(r as Student)} title="Dê dois cliques para abrir o cadastro">
               <td className={`${grid.td} font-mono font-semibold text-primary-deep`}>{r.matricula}</td>
               <td className={grid.td}>{r.name}</td>
               <td className={grid.td}>{r.whatsapp ?? "—"}</td>
@@ -158,12 +158,12 @@ function AlunosPage() {
           ))}
         </tbody>
       </table>
-      {editing && <StudentDialog student={editing} onClose={() => setEditing(null)} onEnroll={(id) => navigate({ to: "/matriculas", search: { studentId: id } })} />}
+      {editing && <StudentDialog student={editing} onClose={() => setEditing(null)} onEnroll={(id) => navigate({ to: "/matriculas", search: { studentId: id } })} onWorkout={(id) => navigate({ to: "/treinos", search: { studentId: id } })} />}
     </ModuleWindow>
   );
 }
 
-function StudentDialog({ student, onClose, onEnroll }: { student: Partial<Student> | Overview; onClose: () => void; onEnroll: (id: string) => void }) {
+function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Partial<Student> | Overview; onClose: () => void; onEnroll: (id: string) => void; onWorkout: (id: string) => void }) {
   const qc = useQueryClient();
   const [f, setF] = useState<Partial<Student>>(student as Partial<Student>);
   const set = <K extends keyof Student>(k: K, v: Student[K] | null) => setF((p) => ({ ...p, [k]: v }));
@@ -336,6 +336,7 @@ function StudentDialog({ student, onClose, onEnroll }: { student: Partial<Studen
               Para preservar matrícula, treinos e histórico, altere a situação do aluno para “Inativo” em vez de excluí-lo.
             </p>
           )}
+          {!isNew && f.id && (<><Button variant="outline" onClick={() => onEnroll(f.id!)}>Nova matrícula / Renovar</Button><Button variant="accent" onClick={() => onWorkout(f.id!)}>Montar / trocar treino</Button></>)}
           {!isNew && f.whatsapp && (
             <Button variant="outline" onClick={() => {
               const digits = f.whatsapp!.replace(/\D/g, "");
