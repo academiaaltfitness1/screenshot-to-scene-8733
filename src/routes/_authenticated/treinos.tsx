@@ -71,65 +71,79 @@ const newEx = (): Ex => ({ exercise: "", sets: "3", reps: "12", load: "", rest: 
 
 function isAllowedYoutubeUrl(value: string) { try { const url = new URL(value); return url.protocol === "https:" && ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com"].includes(url.hostname); } catch { return false; } }
 
-type CatalogExercise = { id: string; name: string; equipment?: string | null; primaryMuscles?: string[]; secondaryMuscles?: string[]; category?: string };
+type CatalogExercise = {
+  id: string; name_en: string; name_es?: string; equipment?: string;
+  primary_muscles?: string[]; secondary_muscles?: string[]; body_part?: string;
+  category?: string; tags?: string[];
+};
 const PT_LIBRARY_TERMS: Record<string, string[]> = {
-  "supino": ["bench press", "chest press", "push up"], "supino reto": ["barbell bench press", "bench press", "dumbbell bench press"],
+  "triceps testa": ["skull crusher", "lying tricep extension", "ez bar lying triceps extension", "dumbbell skull crusher"],
+  "triceps frances": ["overhead tricep extension", "barbell overhead extension", "ez bar overhead extension"],
+  "supino": ["bench press", "chest press"], "supino reto": ["barbell bench press", "bench press", "dumbbell bench press"],
   "supino inclinado": ["incline bench press", "incline dumbbell press"], "agachamento": ["squat", "front squat", "back squat"],
   "remada": ["row", "rowing", "barbell row", "cable row"], "puxada": ["pulldown", "pull down", "lat pull"],
   "cadeira extensora": ["leg extension", "knee extension"], "mesa flexora": ["leg curl", "hamstring curl"],
-  "crucifixo": ["fly", "chest fly", "pec deck"], "rosca": ["curl", "biceps curl"], "triceps": ["triceps", "pushdown", "skull crusher"],
-  "panturrilha": ["calf raise", "calves"], "desenvolvimento": ["shoulder press", "overhead press"], "elevacao lateral": ["lateral raise"],
-  "stiff": ["romanian deadlift", "stiff leg deadlift", "rdl"], "abdominal": ["crunch", "sit up", "plank", "ab roller"],
-  "leg press": ["leg press"], "barra fixa": ["pull up", "chin up"], "flexao": ["push up"],
+  "crucifixo": ["fly", "chest fly", "pec deck"], "rosca": ["curl", "biceps curl"],
+  "triceps": ["triceps", "pushdown", "skull crusher", "tricep extension"],
+  "panturrilha": ["calf raise", "calves"], "desenvolvimento": ["shoulder press", "overhead press"],
+  "elevacao lateral": ["lateral raise"], "stiff": ["romanian deadlift", "stiff leg deadlift", "rdl"],
+  "abdominal": ["crunch", "sit up", "plank", "ab roller"], "leg press": ["leg press"],
+  "barra fixa": ["pull up", "chin up"], "flexao": ["push up"],
 };
 const PT_LABELS: Record<string, string> = {
-  "barbell bench press": "Supino reto com barra", "bench press": "Supino reto", "dumbbell bench press": "Supino reto com halteres",
-  "incline barbell bench press": "Supino inclinado com barra", "incline dumbbell bench press": "Supino inclinado com halteres",
-  "barbell squat": "Agachamento livre com barra", "front squat": "Agachamento frontal", "leg press": "Leg press",
-  "lat pulldown": "Puxada frontal", "seated cable row": "Remada baixa", "bent over barbell row": "Remada curvada",
-  "leg extension": "Cadeira extensora", "lying leg curl": "Mesa flexora", "romanian deadlift": "Stiff",
-  "barbell curl": "Rosca direta", "alternating dumbbell curl": "Rosca alternada", "triceps pushdown": "Tríceps pulley",
-  "standing calf raise": "Panturrilha em pé", "dumbbell lateral raise": "Elevação lateral", "overhead press": "Desenvolvimento",
+  "skull-crusher": "Tríceps testa com barra", "ez-bar-lying-tricep-extension": "Tríceps testa com barra W",
+  "lying-tricep-extension": "Tríceps testa com halteres", "db-skull-crusher": "Tríceps testa com halteres",
+  "barbell-overhead-extension": "Tríceps francês com barra", "ez-bar-overhead-extension": "Tríceps francês com barra W",
+  "machine-triceps-extension": "Tríceps na máquina", "cable-overhead-tricep-extension": "Tríceps francês no cabo",
+  "barbell-bench-press": "Supino reto com barra", "bench-press": "Supino reto", "dumbbell-bench-press": "Supino reto com halteres",
+  "incline-barbell-bench-press": "Supino inclinado com barra", "incline-dumbbell-bench-press": "Supino inclinado com halteres",
+  "barbell-squat": "Agachamento livre com barra", "front-squat": "Agachamento frontal", "leg-press": "Leg press",
+  "lat-pulldown": "Puxada frontal", "seated-cable-row": "Remada baixa", "bent-over-barbell-row": "Remada curvada",
+  "leg-extension": "Cadeira extensora", "lying-leg-curl": "Mesa flexora", "romanian-deadlift": "Stiff",
+  "barbell-curl": "Rosca direta", "alternating-dumbbell-curl": "Rosca alternada", "triceps-pushdown": "Tríceps pulley",
+  "standing-calf-raise": "Panturrilha em pé", "dumbbell-lateral-raise": "Elevação lateral", "overhead-press": "Desenvolvimento",
 };
 function normalizeExerciseSearch(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 function exerciseDisplayName(item: CatalogExercise) {
-  const key = normalizeExerciseSearch(item.name);
-  return PT_LABELS[key] ?? item.name.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+  return PT_LABELS[item.id] ?? item.name_en;
 }
 function ExerciseLibraryPicker({ onSelect }: { onSelect: (name: string) => void }) {
   const [query, setQuery] = useState("");
   const { data: exercises = [], isLoading, isError } = useQuery<CatalogExercise[]>({
-    queryKey: ["free-exercise-db-876"],
+    queryKey: ["repdb-exercise-illustrations"],
     queryFn: async () => {
-      const response = await fetch("https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/dist/exercises.json");
-      if (!response.ok) throw new Error("Falha ao carregar a biblioteca de exercícios");
+      const response = await fetch("https://exercise-dataset.com/exercises.json");
+      if (!response.ok) throw new Error("Falha ao carregar a biblioteca RepDB");
       const payload = await response.json();
-      if (!Array.isArray(payload)) throw new Error("Formato inesperado da biblioteca");
-      return payload.filter((item: any) => item?.id && item?.name);
+      if (!Array.isArray(payload.exercises)) throw new Error("Formato inesperado da biblioteca RepDB");
+      return payload.exercises.filter((item: any) => item?.id && item?.name_en);
     },
     staleTime: 1000 * 60 * 60 * 24, retry: 2,
   });
   const normalizedQuery = normalizeExerciseSearch(query);
-  const terms = Object.entries(PT_LIBRARY_TERMS).flatMap(([pt, en]) => {
-    const normalizedPt = normalizeExerciseSearch(pt);
-    return normalizedQuery && (normalizedPt.includes(normalizedQuery) || normalizedQuery.includes(normalizedPt)) ? en.map(normalizeExerciseSearch) : [];
-  });
+  const aliases = Object.entries(PT_LIBRARY_TERMS)
+    .filter(([pt]) => normalizedQuery && normalizeExerciseSearch(pt).includes(normalizedQuery))
+    .flatMap(([, terms]) => terms.map(normalizeExerciseSearch));
   const matches = exercises.filter(item => {
     if (!normalizedQuery) return true;
-    const haystack = normalizeExerciseSearch([item.name, exerciseDisplayName(item), item.equipment, item.category, ...(item.primaryMuscles ?? []), ...(item.secondaryMuscles ?? [])].filter(Boolean).join(" "));
-    return haystack.includes(normalizedQuery) || terms.some(term => haystack.includes(term));
+    const haystack = normalizeExerciseSearch([
+      item.name_en, item.name_es, exerciseDisplayName(item), item.equipment, item.body_part,
+      item.category, ...(item.primary_muscles ?? []), ...(item.secondary_muscles ?? []), ...(item.tags ?? []),
+    ].filter(Boolean).join(" "));
+    return haystack.includes(normalizedQuery) || aliases.some(term => haystack.includes(term));
   });
+  const equipmentLabel = (value?: string) => value ? value.replace(/_/g, " ") : "Peso corporal";
   return <section className="rounded-lg border border-border bg-muted/20 p-3">
-    <div className="mb-2"><h3 className="text-sm font-bold text-foreground">Biblioteca de exercícios · Free Exercise DB</h3><p className="text-xs text-muted-foreground">876 exercícios pesquisáveis. Pesquise em português ou inglês.</p></div>
-    <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Ex.: supino, agachamento, remada, cadeira extensora..." className="h-10 text-sm" />
-    <p className="my-2 text-xs text-muted-foreground">{isLoading ? "Carregando os 876 exercícios..." : isError ? "Não foi possível carregar o catálogo. Verifique a conexão." : query.trim() ? matches.length + " resultado(s) de " + exercises.length + " exercícios" : exercises.length + " exercícios disponíveis"}</p>
+    <div className="mb-2"><h3 className="text-sm font-bold text-foreground">Biblioteca de exercícios · RepDB</h3><p className="text-xs text-muted-foreground">Os mesmos 708 exercícios usados nas ilustrações. Busque em português, inglês, músculo ou equipamento.</p></div>
+    <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Ex.: tríceps testa, barra W, halteres, peito..." className="h-10 text-sm" />
+    <p className="my-2 text-xs text-muted-foreground">{isLoading ? "Carregando biblioteca..." : isError ? "Não foi possível carregar o catálogo. Verifique a conexão." : query.trim() ? matches.length + " resultado(s) de " + exercises.length + " exercícios" : exercises.length + " exercícios disponíveis"}</p>
     <div className="max-h-64 space-y-1 overflow-y-auto">
-      {matches.slice(0, 876).map(item => <button type="button" key={item.id} onClick={() => onSelect(exerciseDisplayName(item))} className="flex w-full flex-col rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent"><span className="whitespace-normal break-words text-sm font-semibold leading-snug">{exerciseDisplayName(item)}</span><span className="mt-0.5 text-xs text-muted-foreground">{item.primaryMuscles?.join(", ") || item.category || "Exercício"} · {item.equipment || "Peso corporal"}</span></button>)}
-      {!isLoading && !matches.length && <p className="p-3 text-sm text-muted-foreground">Nenhum resultado. Tente o nome em inglês ou uma palavra mais geral.</p>}
+      {matches.map(item => <button type="button" key={item.id} onClick={() => onSelect(exerciseDisplayName(item))} className="flex w-full flex-col rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent"><span className="whitespace-normal break-words text-sm font-semibold leading-snug">{exerciseDisplayName(item)}</span><span className="mt-0.5 text-xs text-muted-foreground">{(item.primary_muscles ?? []).join(", ").replace(/_/g, " ") || item.body_part || item.category} · {equipmentLabel(item.equipment)}</span></button>)}
+      {!isLoading && !matches.length && <p className="p-3 text-sm text-muted-foreground">Nenhum resultado. Tente pesquisar pelo músculo, equipamento ou nome em inglês.</p>}
     </div>
-    <p className="mt-2 text-[10px] text-muted-foreground">Dados: <a className="underline" href="https://github.com/yuhonas/free-exercise-db" target="_blank" rel="noreferrer">Free Exercise DB (Unlicense)</a>.</p>
+    <p className="mt-2 text-[10px] text-muted-foreground">Dados: <a className="underline" href="https://repdb.co" target="_blank" rel="noreferrer">Exercise data by RepDB</a>.</p>
   </section>;
 }
 
@@ -428,12 +442,22 @@ function TreinosPage() {
                               <div className="col-span-2"><label className="mb-2 block text-xs font-semibold text-muted-foreground">Técnicas avançadas · selecione uma opção</label><div className="flex flex-wrap gap-2">{TECHNIQUE_OPTIONS.map(option => { const selected = (getTechnique(e.method ?? "").type || "none") === option.value; return <Button key={option.value} type="button" size="sm" variant={selected ? "accent" : "outline"} aria-pressed={selected} className={selected ? "ring-2 ring-primary ring-offset-1" : ""} onClick={() => {
                                 const type = option.value;
                                 const count = type === "tri-set" ? 3 : type === "bi-set" || type === "super-set" ? 2 : 1;
-                                const group = type === "none" ? "" : "alt" + Date.now().toString(36);
                                 const nextExercises = [...w.exercises];
                                 if (type !== "none") while (nextExercises.length < k + count) nextExercises.push(newEx());
-                                for (let offset = 0; offset < count && k + offset < nextExercises.length; offset++) {
-                                  const target = nextExercises[k + offset]!;
-                                  nextExercises[k + offset] = { ...target, method: setTechniqueValue(target.method ?? "", type === "none" ? "" : type, group) };
+                                const affected = Array.from({ length: type === "none" ? 1 : count }, (_, offset) => k + offset);
+                                const oldGroups = new Set(affected.map(index => getTechnique(nextExercises[index]?.method ?? "").group).filter(Boolean));
+                                if (oldGroups.size) {
+                                  for (let index = 0; index < nextExercises.length; index++) {
+                                    const parsed = getTechnique(nextExercises[index]!.method ?? "");
+                                    if (parsed.group && oldGroups.has(parsed.group)) nextExercises[index] = { ...nextExercises[index]!, method: setTechniqueValue(nextExercises[index]!.method ?? "", "", "") };
+                                  }
+                                }
+                                if (type !== "none") {
+                                  const group = count > 1 ? "alt" + Date.now().toString(36) : "single" + Date.now().toString(36);
+                                  for (let offset = 0; offset < count; offset++) {
+                                    const target = nextExercises[k + offset]!;
+                                    nextExercises[k + offset] = { ...target, method: setTechniqueValue(target.method ?? "", type, group) };
+                                  }
                                 }
                                 upd(i, { exercises: nextExercises });
                               }}>{option.label}</Button>; })}</div><p className="mt-1 text-[11px] text-muted-foreground">Bi-set e super set vinculam 2 exercícios; tri-set vincula 3; drop set e cluster set são aplicados a 1 exercício.</p></div>
