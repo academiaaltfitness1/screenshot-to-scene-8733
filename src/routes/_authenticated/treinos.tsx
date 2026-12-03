@@ -418,7 +418,7 @@ function TreinosPage() {
                           </div> : <div className="flex min-h-24 items-center justify-center rounded-md border border-dashed border-border px-3 text-center text-xs text-muted-foreground">Digite ou escolha um exercício para carregar a ilustração.</div>}
                         </div>
                       </td>
-                    </tr>
+                    </tr>}
                     </Fragment>
                   ))}
                 </tbody>
