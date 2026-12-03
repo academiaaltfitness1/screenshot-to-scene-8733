@@ -84,7 +84,7 @@ export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { 
     <div className="mt-3 rounded-lg border border-white/10 bg-[#101010] p-2">
       <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#facc15]">Demonstração ilustrativa</p>
       <style>{"@keyframes alt-exercise-loop { 0%, 42% { opacity: 1; } 50%, 92% { opacity: 0; } 100% { opacity: 1; } } @keyframes alt-exercise-loop-reverse { 0%, 42% { opacity: 0; } 50%, 92% { opacity: 1; } 100% { opacity: 0; } }"}</style>
-      <div className={`relative mx-auto aspect-square w-full ${compact ? "max-w-[150px]" : "max-w-[280px]"} overflow-hidden rounded-lg bg-white">
+      <div className={`relative mx-auto aspect-square w-full ${compact ? "max-w-[150px]" : "max-w-[280px]"} overflow-hidden rounded-lg bg-white`}>
         {(startPath || mainPath) && <img src={imageBase + (startPath || mainPath)} alt={exercise + " — posição inicial"} loading="lazy" className="absolute inset-0 h-full w-full object-contain" style={{ animation: peakPath ? "alt-exercise-loop 2.4s ease-in-out infinite" : "none" }} />}
         {peakPath && <img src={imageBase + peakPath} alt={exercise + " — posição final"} loading="lazy" className="absolute inset-0 h-full w-full object-contain" style={{ animation: "alt-exercise-loop-reverse 2.4s ease-in-out infinite" }} />}
       </div>
