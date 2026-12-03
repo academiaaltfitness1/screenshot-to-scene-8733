@@ -365,7 +365,7 @@ function TreinosPage() {
                 </button>
               </div>
               <div className="grid min-w-0 gap-3 p-2 lg:grid-cols-[minmax(0,1fr)_300px]">
-                <section className="min-w-0">
+                <section className="order-2 min-w-0 lg:order-1">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <h3 className="text-sm font-bold">Exercícios do treino</h3>
                     <span className="text-xs text-muted-foreground">{w.exercises.length} exercício(s)</span>
@@ -407,7 +407,7 @@ function TreinosPage() {
                     ))}
                   </div>
                 </section>
-                <aside className="min-w-0 lg:sticky lg:top-0 lg:self-start">
+                <aside className="order-1 min-w-0 lg:sticky lg:top-0 lg:order-2 lg:self-start">
                   <ExerciseLibraryPicker onSelect={(name) => upd(i, { exercises: [...w.exercises, { ...newEx(), exercise: name }] })} />
                 </aside>
               </div>
