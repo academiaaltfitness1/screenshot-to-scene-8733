@@ -279,7 +279,26 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
       <p className="font-bold text-[#facc15]">Em andamento · Treino {activeWorkout.letter} — {activeWorkout.name}</p>
       <div className="mt-3 space-y-3">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map(ex=><div key={ex.id} className="rounded-lg border border-white/10 p-3">
         <p className="break-words text-base font-bold leading-snug">{ex.exercise}</p>
-        {(() => { const technique = readTechnique(ex.notes); return technique.type ? <div className="mt-1 inline-flex flex-wrap items-center gap-2 rounded-md border border-[#facc15]/40 bg-[#facc15]/10 px-2 py-1 text-[11px] font-extrabold text-[#facc15]">{TECHNIQUE_LABELS[technique.type] ?? technique.type.toUpperCase()}{technique.group && <span className="font-semibold text-zinc-200">· exercício vinculado ao mesmo bloco</span>}</div> : null; })()}
+        {(() => {
+          const technique = readTechnique(ex.notes);
+          if (!technique.type) return null;
+          const linked = technique.group
+            ? [...activeWorkout.workout_exercises].sort((a, b) => a.sort_order - b.sort_order).filter(item => readTechnique(item.notes).group === technique.group)
+            : [ex];
+          const linkedNames = linked.map(item => item.exercise);
+          const position = linked.findIndex(item => item.id === ex.id) + 1;
+          const isCombined = linked.length > 1 && ["bi-set", "tri-set", "super-set"].includes(technique.type);
+          return <div className="mt-2 rounded-lg border border-[#facc15]/50 bg-[#facc15]/10 p-2">
+            <p className="text-xs font-black text-[#facc15]">{TECHNIQUE_LABELS[technique.type] ?? technique.type.toUpperCase()}{isCombined ? " · BLOCO " + position + "/" + linked.length : ""}</p>
+            {isCombined
+              ? <p className="mt-1 text-xs font-semibold text-white">Execute em sequência, sem fazer a pausa normal entre os exercícios: {linkedNames.join(" → ")}</p>
+              : technique.type === "drop-set"
+                ? <p className="mt-1 text-xs text-zinc-200">Ao terminar a série, reduza a carga e continue conforme a orientação do professor.</p>
+                : technique.type === "cluster-set"
+                  ? <p className="mt-1 text-xs text-zinc-200">Divida a série em pequenos blocos com pausas curtas, conforme a orientação do professor.</p>
+                  : null}
+          </div>;
+        })()}
         <ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} />
         <p className="mt-2 text-xs text-zinc-400">{ex.sets} séries · {ex.reps} repetições · descanso {ex.rest}</p>
         <button type="button" onClick={()=>startRest(ex)} className="mt-2 rounded border border-[#facc15]/40 px-3 py-1.5 text-xs font-bold text-[#facc15]">
