@@ -424,13 +424,10 @@ function requestSko12Activation(callback) {
   if (process.platform !== 'win32' || CONFIG.sko12_serial_enabled === false) {
     return callback({ ok: false, error: 'sko12_indisponivel', message: 'Ativacao SKO-12 disponivel somente no Windows e quando habilitada na configuracao.' });
   }
-  // Scroll_Enable_On e um comando de alternancia (liga/desliga), nao um comando
-  // idempotente. Se a biblioteca ja esta ativa na COM11, nao reiniciar o processo
-  // nem enviar Scroll_Enable_On novamente, pois isso pode apagar o LED/desativar o teclado.
-  if (sko12SerialProcess && !sko12SerialProcess.killed && sko12SerialReady) {
-    log('SKO-12 ja ativo pela SMAK na ' + String(CONFIG.sko12_port || 'COM11') + '; mantendo a sessao serial sem alternar Scroll Lock.');
-    return callback({ ok: true, alreadyActive: true });
-  }
+  // Ao clicar em "Ativar teclado", reproduz o ciclo usado no SCA Fit:
+  // finalizar a sessao serial atual, aguardar a COM11 ser liberada e iniciar
+  // uma nova sessao SMAK. Nao enviar Scroll_Enable_On isoladamente ao Windows.
+  // O reinicio explicito tambem recupera sessoes travadas que ainda parecam prontas.
   var finished=false;
   var timeout=setTimeout(function () {
     if (finished) return;
@@ -455,12 +452,21 @@ function requestSko12Activation(callback) {
   if (sko12SerialRestartTimer) { clearTimeout(sko12SerialRestartTimer); sko12SerialRestartTimer=null; }
   if (sko12SerialProcess && !sko12SerialProcess.killed) {
     var previous=sko12SerialProcess;
+    sko12SerialReady=false;
+    sko12SerialError='';
     sko12ManualRestart=true;
+    log('SKO-12: finalizando comunicacao SMAK atual para reiniciar a COM11 sob solicitacao do usuario.');
     previous.once('exit', function () {
-      setTimeout(function () { startSko12Serial(); waitForReady(); }, 250);
+      sko12SerialProcess=null;
+      setTimeout(function () {
+        log('SKO-12: comunicacao anterior encerrada; iniciando nova comunicacao SMAK.');
+        startSko12Serial();
+        waitForReady();
+      }, 300);
     });
     previous.kill();
   } else {
+    log('SKO-12: nenhuma sessao SMAK ativa; iniciando comunicacao na COM11.');
     startSko12Serial();
     waitForReady();
   }
