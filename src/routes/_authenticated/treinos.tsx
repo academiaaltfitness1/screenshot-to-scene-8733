@@ -47,7 +47,7 @@ interface Workout {
 }
 
 const SUGGESTIONS = [
-  "Supino reto", "Supino inclinado", "Crucifixo", "Puxada frontal", "Remada baixa", "Remada curvada", "Agachamento livre",
+  "Supino reto", "Supino inclinado", "Crucifixo", "Crucifixo reto", "Crucifixo inclinado", "Puxada frontal", "Remada baixa", "Remada curvada", "Agachamento livre",
   "Leg press 45°", "Cadeira extensora", "Mesa flexora", "Stiff", "Elevação lateral", "Desenvolvimento", "Rosca direta",
   "Rosca alternada", "Tríceps pulley", "Tríceps testa", "Panturrilha em pé", "Abdominal supra", "Prancha",
 ];
@@ -374,7 +374,7 @@ function TreinosPage() {
                     <h3 className="text-sm font-bold">Exercícios do treino</h3>
                     <span className="text-xs text-muted-foreground">{w.exercises.length} exercício(s)</span>
                   </div>
-                  <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
                     {w.exercises.map((e, k) => (
                       <div key={k} className="min-w-0 rounded-lg border border-border bg-background p-2">
                         <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
