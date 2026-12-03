@@ -122,7 +122,7 @@ function MatriculasPage() {
       start_date: start ?? today,
       price: String(p?.price ?? ""),
       createBill: true,
-      paidNow: false,
+      paidNow: true,
       method: "Dinheiro",
     });
   }
@@ -345,17 +345,32 @@ function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft;
               <Input value={draft.price} onChange={(e) => upd({ price: e.target.value })} inputMode="decimal" />
             </Field>
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={draft.createBill} onCheckedChange={(v) => upd({ createBill: !!v })} /> Lançar em Contas a Receber
-          </label>
-          {draft.createBill && (
-            <div className="flex items-center gap-3">
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox checked={draft.paidNow} onCheckedChange={(v) => upd({ paidNow: !!v })} /> Já foi pago
-              </label>
-              {draft.paidNow && (
+          <div className="grid gap-2 rounded-md border border-border p-3">
+            <p className="text-sm font-semibold">Situação do pagamento</p>
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="enrollment-payment-status"
+                checked={draft.paidNow}
+                onChange={() => upd({ createBill: true, paidNow: true })}
+                className="h-4 w-4 accent-primary"
+              />
+              Já foi pago
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="enrollment-payment-status"
+                checked={!draft.paidNow}
+                onChange={() => upd({ createBill: true, paidNow: false })}
+                className="h-4 w-4 accent-primary"
+              />
+              Lançar em Contas a Receber (pagamento posterior)
+            </label>
+            {draft.paidNow && (
+              <Field label="Forma de pagamento">
                 <Select value={draft.method} onValueChange={(v) => upd({ method: v })}>
-                  <SelectTrigger className="w-40">
+                  <SelectTrigger className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -366,9 +381,9 @@ function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft;
                     ))}
                   </SelectContent>
                 </Select>
-              )}
-            </div>
-          )}
+              </Field>
+            )}
+          </div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => setDraft(null)}>
