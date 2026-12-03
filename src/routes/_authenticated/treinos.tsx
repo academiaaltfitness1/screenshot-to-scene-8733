@@ -143,7 +143,8 @@ function TreinosPage() {
   const [copySource, setCopySource] = useState<string | null>(null);
   const [loadingCopy, setLoadingCopy] = useState(false);
   const [windowTop, setWindowTop] = useState(8);
-  const dragRef = useRef<{ startY: number; startTop: number } | null>(null);
+  const [windowLeft, setWindowLeft] = useState(8);
+  const dragRef = useRef<{ startX: number; startY: number; startLeft: number; startTop: number } | null>(null);
 
   useEffect(() => {
     if (!search.studentId) return;
@@ -285,21 +286,23 @@ function TreinosPage() {
   const onDragStart = (event: PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (!target.closest("header") || target.closest("button, input")) return;
-    dragRef.current = { startY: event.clientY, startTop: windowTop };
+    dragRef.current = { startX: event.clientX, startY: event.clientY, startLeft: windowLeft, startTop: windowTop };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const onDragMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current) return;
-    const maxTop = Math.max(8, Math.min(120, window.innerHeight - 260));
+    const maxTop = Math.max(8, window.innerHeight - 180);
+    const maxLeft = Math.max(8, window.innerWidth - 360);
     setWindowTop(Math.max(8, Math.min(maxTop, dragRef.current.startTop + event.clientY - dragRef.current.startY)));
+    setWindowLeft(Math.max(8, Math.min(maxLeft, dragRef.current.startLeft + event.clientX - dragRef.current.startX)));
   };
   const onDragEnd = () => { dragRef.current = null; };
 
   return (
-    <div className="fixed inset-x-2 z-50 flex justify-center" style={{ top: windowTop, height: `min(88dvh, calc(100dvh - ${windowTop + 8}px))` }} onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
+    <div className="fixed z-50" style={{ top: windowTop, left: windowLeft, width: "min(1180px, calc(100vw - 16px))", height: `min(88dvh, calc(100dvh - ${windowTop + 8}px))` }} onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
     <ModuleWindow
       module="treinos"
-      className="h-full w-full max-w-[1180px] [&_header]:cursor-grab [&_header]:select-none [&_header]:touch-none"
+      className="h-full w-full [&_header]:cursor-move [&_header]:select-none [&_header]:touch-none"
       actions={
         student && (
           <>
