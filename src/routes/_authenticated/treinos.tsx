@@ -119,7 +119,7 @@ function ExerciseLibraryPicker({ onSelect }: { onSelect: (name: string) => void 
   return <section className="rounded-lg border border-border bg-muted/20 p-3">
     <div className="mb-2">
       <h3 className="text-sm font-bold text-foreground">Biblioteca de exercícios</h3>
-      <p className="text-xs text-muted-foreground">Adicione exercícios ao Treino {""}. A busca aceita nomes em português e inglês.</p>
+      <p className="text-xs text-muted-foreground">Pesquise e adicione exercícios ao treino selecionado. A busca aceita nomes em português e inglês.</p>
     </div>
     <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar: supino, agachamento, remada..." className="h-10 text-sm" />
     <p className="my-2 text-xs text-muted-foreground">{isLoading ? "Carregando exercícios..." : isError ? "Catálogo online indisponível; mostrando sugestões locais." : `${results.length + staticResults.length} resultado(s) relevantes · catálogo com ${exercises.length} exercícios`}</p>
