@@ -148,7 +148,7 @@ function MatriculasPage() {
       createBill: true,
       paidNow: !replaceEnrollmentId,
       method: "Dinheiro",
-      replaceEnrollmentId,
+      ...(replaceEnrollmentId ? { replaceEnrollmentId } : {}),
     });
   }
 

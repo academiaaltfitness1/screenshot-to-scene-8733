@@ -141,9 +141,9 @@ Liberacoes feitas pelo computador (teclado SKO 12, QR pela webcam, botao
 deve aparecer "Catraca confirmou a abertura (giro liberado)".
 
 TECLADO SMAK SKO-12 - COM11
-O agente procura a biblioteca oficial sk_access.dll na pasta C:\\Prosistemas,
-C:\\Program Files\\Prosistemas, C:\\Program Files (x86)\\Prosistemas ou
-na propria pasta do agente. Assim que o agente abre, ele ativa o SKO-12 sozinho
+O agente procura a biblioteca oficial sk_access.dll na propria pasta e nas
+pastas de instalacao SMAK/SCA Fit, inclusive C:\\Program Files (x86)\\Smak\\SKO,
+C:\\Prosistemas e C:\\SCA Fit. Assim que o agente abre, ele ativa o SKO-12 sozinho
 (LED verde e digitacao), sem precisar abrir a tela Catraca: fixa a interface COM11
 e chama Scroll_Enable_On, Update_Leds_On e Enable_Keyboard uma unica vez. Abrir a
 tela Catraca nao reinicia a ativacao; se o LED verde estiver apagado, use o botao
@@ -153,9 +153,12 @@ Get_Data_Rs pela mesma biblioteca; nao abra a COM11 em outro programa ao mesmo
 tempo. Parametros informados do dispositivo: 9600, 8 bits, paridade ODD,
 1 stop bit, sem controle de fluxo.
 
-Se o log mostrar "sk_access.dll nao encontrada", o agente nao conseguiu localizar
-a biblioteca que o SCA Fit utiliza. Nesse caso, mantenha a DLL SMAK na pasta
-C:\\Prosistemas ou junto dos arquivos do agente.
+Se o log mostrar "sk_access.dll nao encontrada", o HTTP 503 significa que a
+biblioteca do teclado nao esta disponivel; nao e uma falha da catraca Henry.
+Instale o driver SMAK fornecido com o teclado/SCA Fit ou copie a sk_access.dll
+oficial para a pasta do agente. Nao baixe DLL de sites desconhecidos. Depois
+execute iniciar-agente.bat ou clique em "Ativar teclado SKO 12". Quando a DLL
+esta ausente, o agente pausa as tentativas para nao repetir o erro no registro.
 
 TESTE RAPIDO
 Abra no navegador deste computador:  http://localhost:${c.porta_local}/status

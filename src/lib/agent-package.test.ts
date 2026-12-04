@@ -35,6 +35,19 @@ describe("pacote do Agente Local", () => {
     expect(config.porta_local).toBe(3001);
   });
 
+  it("inclui a pasta oficial Smak\\SKO na busca pela biblioteca do teclado", async () => {
+    const blob = await buildAgentZip({
+      system_url: AGENT_SYSTEM_URL,
+      token: "credencial-de-teste-sem-uso-real",
+      porta_local: 3001,
+      allowed_origins: agentAllowedOrigins(AGENT_SYSTEM_URL),
+    });
+    const zip = await JSZip.loadAsync(await readBlob(blob));
+    const source = await zip.file("agente-henry-altfitness/agente-henry.js")!.async("string");
+    expect(source).toContain("C:\\Program Files (x86)\\Smak");
+    expect(source).toContain("SKO12_DLL_AUSENTE:");
+  });
+
   it("não repete origens quando a tela já usa o endereço estável", () => {
     const origins = agentAllowedOrigins(AGENT_SYSTEM_URL);
     expect(origins.filter((origin) => origin === AGENT_SYSTEM_URL)).toHaveLength(1);

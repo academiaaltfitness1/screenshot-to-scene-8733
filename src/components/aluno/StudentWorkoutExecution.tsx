@@ -74,7 +74,7 @@ export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { 
     if (!safeVideoUrl) return null;
     try {
       const url = new URL(safeVideoUrl);
-      const id = url.hostname === "youtu.be" ? url.pathname.slice(1) : url.pathname === "/watch" ? url.searchParams.get("v") : url.pathname.match(/\\/(?:embed|shorts)\\/([^/?]+)/)?.[1];
+      const id = url.hostname === "youtu.be" ? url.pathname.slice(1) : url.pathname === "/watch" ? url.searchParams.get("v") : url.pathname.match(/\/(?:embed|shorts)\/([^/?]+)/)?.[1];
       return id ? `https://www.youtube-nocookie.com/embed/${id}` : null;
     } catch { return null; }
   })();

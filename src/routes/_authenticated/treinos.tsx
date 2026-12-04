@@ -54,7 +54,7 @@ const SUGGESTIONS = [
 
 function getTechnique(value: string) {
   const match = value.match(/^\[\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\]\]/);
-  return match ? { type: match[1], group: match[2], text: value.slice(match[0].length).replace(/^\s*\|\s*/, "").trim() } : { type: "", group: "", text: value };
+  return match ? { type: match[1] ?? "", group: match[2] ?? "", text: value.slice(match[0].length).replace(/^\s*\|\s*/, "").trim() } : { type: "", group: "", text: value };
 }
 function setTechniqueValue(value: string, type: string, group: string) {
   const parsed = getTechnique(value);

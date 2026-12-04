@@ -73,12 +73,12 @@ function Painel() {
       const [pay, rec, students, freq] = await Promise.all([
         can("pagar")
           ? supabase.from("payables").select("id, description, amount, due_date").is("paid_at", null).lte("due_date", limit).order("due_date")
-          : Promise.resolve({ data: [] as { id: string; description: string; amount: number; due_date: string }[] }),
+          : Promise.resolve({ data: [] as { id: string; description: string; amount: number; due_date: string }[], error: null }),
         supabase.from("receivables").select("id, amount, due_date, description, students(name, matricula)").is("paid_at", null).lt("due_date", today).order("due_date"),
         supabase.from("student_overview").select("id, name, matricula, status, valid_until, overdue_since").order("name"),
         can("frequencia")
           ? supabase.from("attendance").select("id, occurred_at, direction, allowed, source, credential, students(name, matricula)").eq("allowed", true).eq("direction", "entrada").gte("occurred_at", start).lt("occurred_at", end).order("occurred_at", { ascending: false })
-          : Promise.resolve({ data: null }),
+          : Promise.resolve({ data: null, error: null }),
       ]);
       if (pay.error) throw pay.error;
       if (rec.error) throw rec.error;

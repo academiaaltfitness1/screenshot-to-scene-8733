@@ -320,7 +320,7 @@ http.createServer(function (req, res) {
       var force = activationPayload.force === true;
       requestSko12Activation(force, function (activation) {
         if (!activation.ok) {
-          res.writeHead(activation.error === "com11_nao_conectada" ? 503 : 500);
+          res.writeHead(activation.error === "com11_nao_conectada" || activation.error === "sko12_dll_ausente" ? 503 : 500);
           return res.end(JSON.stringify({ ok: false, error: activation.error, message: activation.message }));
         }
         if (activation.alreadyActive) log("SKO-12: tela pediu ativacao; sessao SMAK ja ativa, mantida sem reiniciar.");
@@ -343,7 +343,7 @@ http.createServer(function (req, res) {
     return;
   }
   if (url === "/status") {
-    return res.end(JSON.stringify({ ok: true, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: { ready: sko12SerialReady, port: String(CONFIG.sko12_port || 'COM11'), baud: Number(CONFIG.sko12_baud_rate || 9600), data_bits: Number(CONFIG.sko12_data_bits || 8), parity: String(CONFIG.sko12_parity || 'Odd'), stop_bits: Number(CONFIG.sko12_stop_bits || 1), flow_control: 'none', error: sko12SerialError || null } }));
+    return res.end(JSON.stringify({ ok: true, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: { ready: sko12SerialReady, port: String(CONFIG.sko12_port || 'COM11'), baud: Number(CONFIG.sko12_baud_rate || 9600), data_bits: Number(CONFIG.sko12_data_bits || 8), parity: String(CONFIG.sko12_parity || 'Odd'), stop_bits: Number(CONFIG.sko12_stop_bits || 1), flow_control: 'none', error: sko12SerialError || null, error_code: sko12SerialErrorCode || null } }));
   }
   if (url === "/identificar" && req.method === "POST") {
     if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
@@ -410,6 +410,8 @@ http.createServer(function (req, res) {
 var sko12SerialProcess = null;
 var sko12SerialReady = false;
 var sko12SerialError = '';
+var sko12SerialErrorCode = '';
+var sko12DllMissing = false;
 var sko12SerialDigits = '';
 var sko12SerialFlushTimer = null;
 var sko12SerialRestartTimer = null;
@@ -459,7 +461,7 @@ function requestSko12Activation(force, callback) {
         callback({ ok: true });
       } else if (sko12SerialError && (!sko12SerialProcess || sko12SerialProcess.killed)) {
         finished=true; clearTimeout(timeout); clearInterval(poll);
-        callback({ ok: false, error: 'com11_nao_conectada', message: sko12SerialError });
+        callback({ ok: false, error: sko12SerialErrorCode || 'com11_nao_conectada', message: sko12SerialError });
       } else if (Date.now()-started >= 9500) {
         clearInterval(poll);
       }
@@ -498,6 +500,8 @@ function startSko12Serial() {
   if (sko12SerialRestartTimer) { clearTimeout(sko12SerialRestartTimer); sko12SerialRestartTimer = null; }
   sko12SerialReady = false;
   sko12SerialError = '';
+  sko12SerialErrorCode = '';
+  sko12DllMissing = false;
   var portName = String(CONFIG.sko12_port || 'COM11');
   var baud = Number(CONFIG.sko12_baud_rate || 9600);
   var dataBits = Number(CONFIG.sko12_data_bits || 8);
@@ -507,10 +511,10 @@ function startSko12Serial() {
   // proprietaria da COM11; nao abrir System.IO.Ports em paralelo.
   var ps = String.raw`$ErrorActionPreference='Stop';
 $port='COM11';
-$cwd=(Get-Location).Path; $roots=@('C:\Prosistemas', 'C:\Program Files\Prosistemas', 'C:\Program Files (x86)\Prosistemas', $cwd, (Join-Path $cwd 'Prosistemas'));
+$cwd=(Get-Location).Path; $roots=@($cwd, 'C:\Prosistemas', 'C:\Program Files\Prosistemas', 'C:\Program Files (x86)\Prosistemas', 'C:\Smak', 'C:\Program Files\Smak', 'C:\Program Files (x86)\Smak', 'C:\SCA Fit', 'C:\Program Files\SCA Fit', 'C:\Program Files (x86)\SCA Fit', (Join-Path $cwd 'Prosistemas'), (Join-Path $cwd 'Smak'));
 $dll=$null;
 foreach($root in $roots){ if(Test-Path -LiteralPath $root){ $hit=Get-ChildItem -LiteralPath $root -Filter 'sk_access.dll' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1; if($hit){$dll=$hit.FullName; break} } }
-if(-not $dll){ throw 'sk_access.dll nao encontrada. Biblioteca SMAK precisa estar na pasta Prosistemas/SCA Fit.' }
+if(-not $dll){ [Console]::Error.WriteLine('SKO12_DLL_AUSENTE: sk_access.dll nao encontrada. Instale o driver SMAK/SCA Fit ou copie a DLL oficial para a pasta do agente.'); [Console]::Error.Flush(); exit 2 }
 $env:PATH=(Split-Path -Parent $dll)+';'+$env:PATH;
 Add-Type -TypeDefinition @'
 using System;
@@ -555,18 +559,37 @@ while($true){ $buf=New-Object byte[] 128; $n=[SmakApi]::Get_Data_Rs($buf,$buf.Le
       }
     });
   });
-  sko12SerialProcess.stderr.on('data', function(chunk) { var m=chunk.toString('utf8').trim(); if(m) { sko12SerialError=m.slice(0,300); log('SKO-12 SMAK: '+sko12SerialError); } });
+  sko12SerialProcess.stderr.on('data', function(chunk) {
+    var m=chunk.toString('utf8').trim();
+    if(!m) return;
+    if(m.indexOf('SKO12_DLL_AUSENTE:') >= 0 || m.indexOf('sk_access.dll nao encontrada') >= 0) {
+      sko12DllMissing=true;
+      sko12SerialErrorCode='sko12_dll_ausente';
+      sko12SerialError='sk_access.dll nao encontrada. Instale o driver SMAK/SCA Fit ou copie a DLL oficial para a pasta do agente; depois clique em Ativar teclado SKO 12.';
+    } else {
+      sko12SerialError=m.slice(0,300);
+    }
+    log('SKO-12 SMAK: '+m.slice(0,500));
+  });
   var thisSmakProcess = sko12SerialProcess;
   sko12SerialProcess.on('error', function(e) { sko12SerialReady=false; sko12SerialError=e.message; log('Falha ao iniciar biblioteca SMAK:',e.message); if (sko12SerialProcess === thisSmakProcess) sko12SerialProcess=null; });
   sko12SerialProcess.on('exit', function(code) {
     if (sko12SerialProcess && sko12SerialProcess !== thisSmakProcess) return;
     sko12SerialReady=false;
-    if (!sko12SerialError) sko12SerialError='Processo SMAK encerrou com codigo '+code;
+    if (code === 2) {
+      sko12DllMissing=true;
+      sko12SerialErrorCode='sko12_dll_ausente';
+      sko12SerialError='sk_access.dll nao encontrada. Instale o driver SMAK/SCA Fit ou copie a DLL oficial para a pasta do agente; depois clique em Ativar teclado SKO 12.';
+    } else if (!sko12SerialError) sko12SerialError='Processo SMAK encerrou com codigo '+code;
     log('Comunicacao SMAK encerrou (codigo '+code+').');
     sko12SerialProcess=null;
-    if (sko12SerialRestartTimer) clearTimeout(sko12SerialRestartTimer);
+    if (sko12SerialRestartTimer) { clearTimeout(sko12SerialRestartTimer); sko12SerialRestartTimer=null; }
     if (sko12ManualRestart) {
       sko12ManualRestart=false;
+      return;
+    }
+    if (sko12DllMissing) {
+      log('SKO-12: tentativas automaticas pausadas porque a sk_access.dll nao foi encontrada. Corrija a instalacao e use Ativar teclado SKO 12.');
       return;
     }
     sko12SerialRestartTimer=setTimeout(startSko12Serial,5000);
@@ -599,7 +622,7 @@ if (sko12AutoStartEnabled()) {
   log('SKO-12: ativacao automatica na abertura do agente (LED verde e digitacao).');
   setTimeout(startSko12Serial, 1500);
   setInterval(function () {
-    if (!sko12SerialProcess && !sko12SerialRestartTimer && !sko12ManualRestart) {
+    if (!sko12SerialProcess && !sko12SerialRestartTimer && !sko12ManualRestart && !sko12DllMissing) {
       log('SKO-12: comunicacao SMAK parada; reativando automaticamente.');
       startSko12Serial();
     }
