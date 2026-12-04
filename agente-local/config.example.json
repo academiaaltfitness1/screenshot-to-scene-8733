@@ -1,0 +1,27 @@
+{
+  "system_url": "https://project--6058a297-1ce8-4b91-915f-3c03d4798d03.lovable.app",
+  "token": "COLOQUE_AQUI_UM_TOKEN_NOVO_GERADO_NO_ALT_FITNESS",
+  "porta_local": 3001,
+  "allowed_origins": [
+    "https://preview--screenshot-to-scene-8733.lovable.app",
+    "https://screenshot-to-scene-8733.lovable.app",
+    "https://project--6058a297-1ce8-4b91-915f-3c03d4798d03.lovable.app"
+  ],
+  "turnstile_ip": "192.168.0.229",
+  "turnstile_port": 3000,
+  "release_seconds": 5,
+  "codigo_liberar_entrada": "5",
+  "codigo_liberar_saida": "6",
+  "codigo_liberar": "6",
+  "codigo_liberar_computador": "4",
+  "codigo_bloquear": "30",
+  "segundos_aviso": 3,
+  "teclado_num_lock": true,
+  "sko12_serial_enabled": true,
+  "sko12_auto_ativar": true,
+  "sko12_port": "COM11",
+  "sko12_baud_rate": 9600,
+  "sko12_data_bits": 8,
+  "sko12_parity": "Odd",
+  "sko12_stop_bits": 1
+}
