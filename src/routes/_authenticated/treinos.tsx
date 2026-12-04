@@ -76,6 +76,16 @@ const METHOD_INFO: Record<Technique, string> = {
 const newEx = (): Ex => ({ exercise: "", sets: "3", reps: "12", load: "", rest: "60s", technique: "normal" });
 const db = supabase as any;
 
+function youtubeHref(value?: string | null) {
+  if (!value?.trim()) return null;
+  try {
+    const url = new URL(value.trim());
+    return ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtu.be"].includes(url.hostname) ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 function TreinosPage() {
   const qc = useQueryClient();
   const [student, setStudent] = useState<string | null>(null);
@@ -286,7 +296,10 @@ function TreinosPage() {
                           <tr key={e.id ?? k} className={`border-b border-border align-top ${e.technique_group_id ? "border-l-4 border-l-amber-500 bg-amber-50/50" : ""}`}>
                             <td className="px-1.5 py-1">
                               <div className="flex min-w-0 items-start gap-2">
-                                {img ? <img src={img} alt="" className="mt-0.5 h-12 w-12 shrink-0 rounded border bg-white object-contain" /> : <div className="mt-0.5 flex h-12 w-12 shrink-0 items-center justify-center rounded border bg-muted"><Dumbbell className="h-5 w-5 text-muted-foreground" /></div>}
+                                {img ? <div className="mt-0.5 flex shrink-0 gap-0.5">
+                                  <img src={img} alt="Posição inicial" title="Posição inicial" className="h-12 w-12 rounded border bg-white object-contain" />
+                                  {linked?.image_end_url && linked.image_end_url !== img && <img src={linked.image_end_url} alt="Posição final" title="Posição final" className="h-12 w-12 rounded border bg-white object-contain" />}
+                                </div> : <div className="mt-0.5 flex h-12 w-12 shrink-0 items-center justify-center rounded border bg-muted"><Dumbbell className="h-5 w-5 text-muted-foreground" /></div>}
                                 <div className="min-w-0 flex-1 space-y-1">
                                   <Input list="ex-suggest" className="h-8" value={e.exercise}
                                     onChange={(ev) => {
@@ -301,8 +314,11 @@ function TreinosPage() {
                                     {firstInGroup && <span className="rounded bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white">{METHOD_LABEL[method].toUpperCase()}</span>}
                                     <span className="text-[10px] text-muted-foreground">{METHOD_INFO[method]}</span>
                                   </div>
-                                  <Input className="h-7 text-xs" placeholder="Link do YouTube da academia (opcional)" value={e.video_url ?? ""}
-                                    onChange={(ev) => updEx(i, k, { video_url: ev.target.value })} />
+                                  <div className="flex items-center gap-2">
+                                    <Input className="h-7 min-w-0 text-xs" placeholder="Link do YouTube da academia (opcional)" value={e.video_url ?? ""}
+                                      onChange={(ev) => updEx(i, k, { video_url: ev.target.value })} />
+                                    {youtubeHref(e.video_url) && <a className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline" href={youtubeHref(e.video_url)!} target="_blank" rel="noreferrer"><Play className="h-3 w-3" /> Ver</a>}
+                                  </div>
                                 </div>
                               </div>
                             </td>
@@ -339,7 +355,10 @@ function TreinosPage() {
             <div className="max-h-[62vh] space-y-2 overflow-y-auto pr-1">
               {filteredCatalog.slice(0, 100).map((ex) => (
                 <div key={ex.id} className="flex items-center gap-2 rounded-md border border-border p-2">
-                  {ex.image_start_url && <img src={ex.image_start_url} alt="" loading="lazy" className="h-12 w-12 shrink-0 rounded bg-white object-contain" />}
+                  {ex.image_start_url && <div className="flex shrink-0 gap-0.5">
+                    <img src={ex.image_start_url} alt="Posição inicial" loading="lazy" className="h-12 w-12 rounded bg-white object-contain" />
+                    {ex.image_end_url && ex.image_end_url !== ex.image_start_url && <img src={ex.image_end_url} alt="Posição final" loading="lazy" className="h-12 w-12 rounded bg-white object-contain" />}
+                  </div>}
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold leading-tight">{ex.name_pt}</p>
                     <p className="mt-1 text-[10px] text-muted-foreground">{ex.primary_muscles_pt?.join(", ") || ex.body_part_pt} · {ex.equipment_pt || "Sem equipamento"}</p>
