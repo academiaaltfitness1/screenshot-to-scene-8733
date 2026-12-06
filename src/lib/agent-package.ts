@@ -42,6 +42,7 @@ export async function buildAgentZip(c: AgentConfig): Promise<Blob> {
         segundos_aviso: 3,
         teclado_num_lock: true,
         sko12_serial_enabled: true,
+        sko12_exe_path: "C:\\PROSISTEMAS\\SCA\\scaTeclado.exe",
         sko12_port: "COM11",
         sko12_baud_rate: 9600,
         sko12_data_bits: 8,
@@ -140,25 +141,22 @@ Liberacoes feitas pelo computador (teclado SKO 12, QR pela webcam, botao
 "Liberar catraca") usam o comando de abertura direta da Henry. No agente.log
 deve aparecer "Catraca confirmou a abertura (giro liberado)".
 
-TECLADO SMAK SKO-12 - COM11
-O agente procura a biblioteca oficial sk_access.dll na propria pasta e nas
-pastas de instalacao SMAK/SCA Fit, inclusive C:\\Program Files (x86)\\Smak\\SKO,
-C:\\Prosistemas e C:\\SCA Fit. Assim que o agente abre, ele ativa o SKO-12 sozinho
-(LED verde e digitacao), sem precisar abrir a tela Catraca: fixa a interface COM11
-e chama Scroll_Enable_On, Update_Leds_On e Enable_Keyboard uma unica vez. Abrir a
-tela Catraca nao reinicia a ativacao; se o LED verde estiver apagado, use o botao
-"Ativar teclado SKO 12". No agente.log deve aparecer "SKO-12 ativado pela SMAK".
-A leitura das teclas usa
-Get_Data_Rs pela mesma biblioteca; nao abra a COM11 em outro programa ao mesmo
-tempo. Parametros informados do dispositivo: 9600, 8 bits, paridade ODD,
-1 stop bit, sem controle de fluxo.
+TECLADO SMAK SKO-12
+O LED verde do SKO-12 e ligado pelo programa original do SCA:
+C:\\PROSISTEMAS\\SCA\\scaTeclado.exe
+Assim que o agente abre, ele confere se esse programa ja esta em execucao.
+Se ja estiver (aberto pelo SCA Fit, por exemplo), o agente nao mexe nele.
+Se nao estiver, o agente abre uma unica copia, a partir da pasta do SCA.
+O agente nunca fecha nem reinicia o scaTeclado.exe, nao usa sk_access.dll e
+nao abre a COM11 por conta propria. A cada 15 segundos e a cada acesso ele
+confere se o programa continua aberto.
 
-Se o log mostrar "sk_access.dll nao encontrada", o HTTP 503 significa que a
-biblioteca do teclado nao esta disponivel; nao e uma falha da catraca Henry.
-Instale o driver SMAK fornecido com o teclado/SCA Fit ou copie a sk_access.dll
-oficial para a pasta do agente. Nao baixe DLL de sites desconhecidos. Depois
-execute iniciar-agente.bat ou clique em "Ativar teclado SKO 12". Quando a DLL
-esta ausente, o agente pausa as tentativas para nao repetir o erro no registro.
+No agente.log deve aparecer uma destas linhas:
+- "scaTeclado.exe iniciado pelo agente"
+- "scaTeclado.exe ja estava aberto"
+Se aparecer "scaTeclado.exe nao encontrado", confira o caminho acima (ou ajuste
+"sko12_exe_path" no config.json). Se aparecer "Sem permissao", execute
+iniciar-agente.bat como administrador.
 
 TESTE RAPIDO
 Abra no navegador deste computador:  http://localhost:${c.porta_local}/status

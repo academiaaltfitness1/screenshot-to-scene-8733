@@ -35,7 +35,7 @@ describe("pacote do Agente Local", () => {
     expect(config.porta_local).toBe(3001);
   });
 
-  it("inclui a pasta oficial Smak\\SKO na busca pela biblioteca do teclado", async () => {
+  it("leva o agente que abre o scaTeclado.exe do SCA para o teclado SKO-12", async () => {
     const blob = await buildAgentZip({
       system_url: AGENT_SYSTEM_URL,
       token: "credencial-de-teste-sem-uso-real",
@@ -44,8 +44,10 @@ describe("pacote do Agente Local", () => {
     });
     const zip = await JSZip.loadAsync(await readBlob(blob));
     const source = await zip.file("agente-henry-altfitness/agente-henry.js")!.async("string");
-    expect(source).toContain("C:\\Program Files (x86)\\Smak");
-    expect(source).toContain("SKO12_DLL_AUSENTE:");
+    expect(source).toContain("C:\\\\PROSISTEMAS\\\\SCA\\\\scaTeclado.exe");
+    expect(source).not.toContain("DllImport");
+    const config = JSON.parse(await zip.file("agente-henry-altfitness/config.json")!.async("string"));
+    expect(config.sko12_exe_path).toBe("C:\\PROSISTEMAS\\SCA\\scaTeclado.exe");
   });
 
   it("não repete origens quando a tela já usa o endereço estável", () => {

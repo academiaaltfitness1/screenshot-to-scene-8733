@@ -60,8 +60,8 @@ function CatracaPage() {
     if (data) setF(data);
   }, [data]);
 
-  // O agente já ativa o SKO-12 sozinho ao abrir. Ao entrar na tela, só confere:
-  // se a sessão já estiver ativa, o agente a mantém sem reiniciar (o LED não apaga).
+  // O agente já abre o scaTeclado.exe do SCA sozinho ao iniciar. Ao entrar na tela, só confere:
+  // se o programa já estiver aberto, o agente o mantém como está (o LED não apaga).
   useEffect(() => {
     if (!data || data.allow_sko12 === false) return;
     const startedAt = performance.now();
@@ -75,13 +75,13 @@ function CatracaPage() {
         const result = (await response.json().catch(() => ({}))) as { ok?: boolean; message?: string; already_active?: boolean };
         const elapsedMs = Math.round(performance.now() - startedAt);
         if (!response.ok || !result.ok) {
-          toast.error(result.message || "Não foi possível ativar o teclado SKO-12 pela COM11.");
+          toast.error(result.message || "Não foi possível abrir o programa do teclado SKO-12 (scaTeclado.exe).");
           console.warn("ALT FITNESS: ativação do SKO-12 falhou após", elapsedMs, "ms.");
         } else if (result.already_active) {
-          console.info("ALT FITNESS: SKO-12 já estava ativo pelo agente; sessão mantida.");
+          console.info("ALT FITNESS: scaTeclado.exe já estava aberto; mantido como está.");
         } else {
           console.info("ALT FITNESS: solicitação de ativação SKO-12 concluída em", elapsedMs, "ms.");
-          toast.info(`SKO-12 inicializado pela COM11 em ${elapsedMs} ms. Confira o LED verde.`);
+          toast.info("Programa do teclado SKO-12 (scaTeclado.exe) aberto pelo agente. Confira o LED verde.");
         }
       })
       .catch(() => {
@@ -346,10 +346,12 @@ function CatracaPage() {
                   const result = await response.json().catch(() => ({}));
                   if (!response.ok || !result.ok) {
                     const detail = result.message || result.error || "resposta sem diagnóstico";
-                    throw new Error(`Agente local não conseguiu reativar o SKO-12 (HTTP ${response.status}): ${detail}. Confira se o agente atualizado está aberto na recepção.`);
+                    throw new Error(`Agente local não conseguiu ativar o SKO-12 (HTTP ${response.status}): ${detail}`);
                   }
                   keyboardInputRef.current?.focus();
-                  toast.info("Sequência de ativação SMAK reenviada pela COM11. Confira se o LED verde do SKO-12 acendeu.");
+                  toast.info(result.already_active
+                    ? "O programa do teclado (scaTeclado.exe) já está aberto e foi mantido. Confira o LED verde do SKO-12."
+                    : "Programa do teclado (scaTeclado.exe) aberto pelo agente. Confira o LED verde do SKO-12.");
                 } catch (error) {
                   toast.error(error instanceof Error ? error.message : "Não foi possível ativar o SKO-12. Confira se o Agente Local atualizado está aberto.");
                 }
@@ -362,7 +364,7 @@ function CatracaPage() {
             {cameraActive ? "Parar leitura da webcam" : "Abrir câmera para ler QR Code"}
           </Button>
           {cameraActive && <video ref={videoRef} className="max-h-72 w-full rounded-lg bg-black object-contain" muted playsInline />}
-          <p className="text-xs text-muted-foreground">O agente ativa o SKO-12 sozinho assim que é aberto na recepção (LED verde e digitação), sem precisar entrar nesta tela. Se o LED verde estiver apagado, clique em “Ativar teclado SKO 12” para repetir a ativação. A leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
+          <p className="text-xs text-muted-foreground">O agente abre sozinho o programa do teclado do SCA (scaTeclado.exe) assim que é iniciado na recepção, sem precisar entrar nesta tela, e não abre uma segunda cópia se ele já estiver aberto. Se o LED verde estiver apagado, clique em “Ativar teclado SKO 12” para o agente conferir e abrir o programa. A leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
         </section>
 
         <section className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-3">
