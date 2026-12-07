@@ -56,8 +56,16 @@ export async function buildAgentZip(c: AgentConfig): Promise<Blob> {
   dir.file(
     "iniciar-agente.bat",
     crlf(`@echo off
-title Agente Catraca - ALT FITNESS
 cd /d "%~dp0"
+rem Fecha copias antigas do agente ALT FITNESS (outra pasta ou inicio automatico),
+rem para que a versao desta pasta seja a unica aberta. Nao fecha nenhum outro programa.
+taskkill /f /im cmd.exe /fi "WINDOWTITLE eq Agente Catraca - ALT FITNESS*" >nul 2>nul
+taskkill /f /im cmd.exe /fi "WINDOWTITLE eq Administrador: Agente Catraca - ALT FITNESS*" >nul 2>nul
+taskkill /f /im cmd.exe /fi "WINDOWTITLE eq Administrator: Agente Catraca - ALT FITNESS*" >nul 2>nul
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr /c:"127.0.0.1:3001 " ^| findstr LISTENING') do (
+  tasklist /fi "PID eq %%p" | find /i "node.exe" >nul && taskkill /f /pid %%p >nul 2>nul
+)
+title Agente Catraca - ALT FITNESS
 where node >nul 2>nul
 if errorlevel 1 (
   echo.
@@ -104,10 +112,13 @@ pause
 PASSO A PASSO (computador da recepcao, Windows)
 
 SE O AGENTE JA ESTAVA INSTALADO
-1. Feche somente a janela "Agente Catraca - ALT FITNESS".
-2. Extraia este pacote na mesma pasta e substitua os arquivos do programa.
-3. Nao apague alunos-cache.json nem eventos-pendentes.json.
-4. Execute iniciar-agente.bat para abrir a versao atualizada.
+1. Extraia este pacote na MESMA pasta onde o agente ja esta instalado
+   (normalmente C:\\agente-henry-altfitness) e substitua os arquivos do programa.
+   Se extrair em outra pasta, o inicio automatico do Windows continua abrindo a versao antiga.
+2. Nao apague alunos-cache.json nem eventos-pendentes.json.
+3. Execute iniciar-agente.bat: ele fecha sozinho qualquer copia antiga do agente
+   e abre a versao atualizada. A primeira linha do agente.log mostra a versao.
+4. Se a tela Catraca avisar "agente antigo", a copia aberta ainda nao e esta.
 
 INSTALACAO NOVA
 1. Instale o Node.js (gratuito): https://nodejs.org  -> botao "LTS".
@@ -163,4 +174,17 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 `),
   );
   return zip.generateAsync({ type: "blob" });
+}
+
+/** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
+export const AGENT_BUILD = "sko12-exe-2";
+
+export const OUTDATED_AGENT_MESSAGE =
+  "O agente aberto na recepção é uma versão antiga (ainda procura a sk_access.dll, que não é mais usada). " +
+  "Clique em “Baixar Agente Local”, extraia na mesma pasta onde o agente está instalado, substituindo os arquivos, " +
+  "e abra o iniciar-agente.bat: ele fecha a cópia antiga sozinho.";
+
+/** Agentes anteriores ao scaTeclado.exe nao informam a versao nas respostas locais. */
+export function isOutdatedAgent(response: { build?: unknown }): boolean {
+  return response.build !== AGENT_BUILD;
 }

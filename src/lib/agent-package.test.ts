@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
-import { AGENT_SYSTEM_URL, agentAllowedOrigins, buildAgentZip } from "./agent-package";
+import { AGENT_BUILD, AGENT_SYSTEM_URL, agentAllowedOrigins, buildAgentZip, isOutdatedAgent } from "./agent-package";
 
 function readBlob(blob: Blob): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) => {
@@ -54,5 +54,45 @@ describe("pacote do Agente Local", () => {
     const origins = agentAllowedOrigins(AGENT_SYSTEM_URL);
     expect(origins.filter((origin) => origin === AGENT_SYSTEM_URL)).toHaveLength(1);
     expect(origins).toHaveLength(2);
+  });
+
+  it("avisa que o agente é antigo quando a resposta local não traz a versão atual", async () => {
+    // Resposta real do agente antigo (sem versão) que ainda procurava a DLL.
+    expect(isOutdatedAgent({ ok: false, error: "sko12_dll_ausente" } as { build?: unknown })).toBe(true);
+    expect(isOutdatedAgent({ build: AGENT_BUILD })).toBe(false);
+
+    const blob = await buildAgentZip({
+      system_url: AGENT_SYSTEM_URL,
+      token: "credencial-de-teste-sem-uso-real",
+      porta_local: 3001,
+      allowed_origins: agentAllowedOrigins(AGENT_SYSTEM_URL),
+    });
+    const zip = await JSZip.loadAsync(await readBlob(blob));
+    const source = await zip.file("agente-henry-altfitness/agente-henry.js")!.async("string");
+    expect(source).toContain(`var AGENT_BUILD = "${AGENT_BUILD}";`);
+    expect(source).toContain("EADDRINUSE");
+  });
+
+  it("o iniciar-agente.bat fecha cópias antigas do agente antes de abrir, sem tocar no scaTeclado.exe", async () => {
+    const blob = await buildAgentZip({
+      system_url: AGENT_SYSTEM_URL,
+      token: "credencial-de-teste-sem-uso-real",
+      porta_local: 3001,
+      allowed_origins: agentAllowedOrigins(AGENT_SYSTEM_URL),
+    });
+    const zip = await JSZip.loadAsync(await readBlob(blob));
+    const bat = await zip.file("agente-henry-altfitness/iniciar-agente.bat")!.async("string");
+    const lines = bat.split("\r\n");
+    const killWindow = lines.findIndex((line) => line.includes('WINDOWTITLE eq Agente Catraca - ALT FITNESS*'));
+    const setTitle = lines.findIndex((line) => line === "title Agente Catraca - ALT FITNESS");
+    const startNode = lines.findIndex((line) => line === "node agente-henry.js");
+    expect(killWindow).toBeGreaterThan(-1);
+    // O título só é definido depois, para a janela nova não fechar a si mesma.
+    expect(setTitle).toBeGreaterThan(killWindow);
+    expect(startNode).toBeGreaterThan(setTitle);
+    expect(bat).toContain(`netstat -ano ^| findstr /c:"127.0.0.1:3001 " ^| findstr LISTENING`);
+    expect(bat).toContain('find /i "node.exe"');
+    expect(bat.toLowerCase()).not.toContain("scateclado");
+    expect(bat.toLowerCase()).not.toContain("sca fit");
   });
 });

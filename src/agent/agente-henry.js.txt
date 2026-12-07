@@ -27,6 +27,8 @@ var CACHE_FILE = path.join(DIR, "alunos-cache.json");
 var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
+// Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
+var AGENT_BUILD = "sko12-exe-2";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -321,10 +323,11 @@ http.createServer(function (req, res) {
       ensureSko12Teclado(force, function (activation) {
         if (!activation.ok) {
           res.writeHead(activation.error === "sko12_indisponivel" ? 500 : 503);
-          return res.end(JSON.stringify({ ok: false, error: activation.error, message: activation.message, teclado: sko12Status() }));
+          return res.end(JSON.stringify({ ok: false, build: AGENT_BUILD, error: activation.error, message: activation.message, teclado: sko12Status() }));
         }
         return res.end(JSON.stringify({
           ok: true,
+          build: AGENT_BUILD,
           already_active: !!activation.alreadyActive,
           action: activation.alreadyActive ? "scateclado_mantido" : "scateclado_iniciado",
           teclado: sko12Status(),
@@ -341,7 +344,7 @@ http.createServer(function (req, res) {
     return;
   }
   if (url === "/status") {
-    return res.end(JSON.stringify({ ok: true, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: sko12Status() }));
+    return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: sko12Status() }));
   }
   if (url === "/identificar" && req.method === "POST") {
     if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
@@ -401,7 +404,14 @@ http.createServer(function (req, res) {
   res.writeHead(404);
   res.end(JSON.stringify({ ok: false }));
 }).listen(Number(CONFIG.porta_local || 3001), "127.0.0.1", function () {
-  log("Servidor local em http://localhost:" + (CONFIG.porta_local || 3001));
+  log("Agente ALT FITNESS versao " + AGENT_BUILD + ". Servidor local em http://localhost:" + (CONFIG.porta_local || 3001));
+}).on("error", function (err) {
+  if (err && err.code === "EADDRINUSE") {
+    log("OUTRA COPIA DO AGENTE JA ESTA ABERTA na porta " + (CONFIG.porta_local || 3001) + " (provavelmente uma versao antiga). Feche todas as janelas \"Agente Catraca - ALT FITNESS\" e abra o iniciar-agente.bat desta pasta de novo.");
+  } else {
+    log("Falha ao abrir o servidor local:", err && err.message);
+  }
+  process.exit(1);
 });
 
 /* ---------------- Teclado SMAK SKO-12 pelo scaTeclado.exe do SCA ----------------
