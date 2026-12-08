@@ -28,7 +28,8 @@ export async function buildAgentZip(c: AgentConfig): Promise<Blob> {
   dir.file("sko12-rawinput.ps1", crlf(`param([int]$Port=3001,[string]$DeviceId="VID_C0F4&PID_01F5",[string]$LogPath=(Join-Path $PSScriptRoot "sko12-rawinput.log"))
 $ErrorActionPreference="Stop"
 try {
- Add-Type -Path (Join-Path $PSScriptRoot "sko12-rawinput.cs") -ReferencedAssemblies "System.Windows.Forms.dll"
+ $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot "sko12-rawinput.cs") -Raw
+ Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies @("System.dll","System.Windows.Forms.dll")
  [Sko12RawInput]::Run($Port,$DeviceId,$LogPath)
 } catch {
  try { Add-Content -LiteralPath $LogPath -Value ("["+(Get-Date -Format s)+"] ERRO: "+$_.Exception.Message) } catch {}
@@ -193,7 +194,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-rawinput-3";
+export const AGENT_BUILD = "sko12-rawinput-4";
 
 export const OUTDATED_AGENT_MESSAGE =
   "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +
