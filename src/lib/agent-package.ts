@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import agentSource from "@/agent/agente-henry.js.txt?raw";
+import sko12RawInputSource from "@/agent/sko12-rawinput.cs?raw";
 
 export interface AgentConfig {
   system_url: string;
@@ -23,6 +24,16 @@ export async function buildAgentZip(c: AgentConfig): Promise<Blob> {
   const zip = new JSZip();
   const dir = zip.folder("agente-henry-altfitness")!;
   dir.file("agente-henry.js", agentSource);
+  dir.file("sko12-rawinput.cs", sko12RawInputSource);
+  dir.file("sko12-rawinput.ps1", crlf(`param([int]$Port=3001,[string]$DeviceId="VID_C0F4&PID_01F5",[string]$LogPath=(Join-Path $PSScriptRoot "sko12-rawinput.log"))
+$ErrorActionPreference="Stop"
+try {
+ Add-Type -Path (Join-Path $PSScriptRoot "sko12-rawinput.cs") -ReferencedAssemblies "System.Windows.Forms.dll"
+ [Sko12RawInput]::Run($Port,$DeviceId,$LogPath)
+} catch {
+ try { Add-Content -LiteralPath $LogPath -Value ("["+(Get-Date -Format s)+"] ERRO: "+$_.Exception.Message) } catch {}
+ exit 1
+}`));
   dir.file(
     "config.json",
     JSON.stringify(
@@ -153,6 +164,11 @@ Liberacoes feitas pelo computador (teclado SKO 12, QR pela webcam, botao
 deve aparecer "Catraca confirmou a abertura (giro liberado)".
 
 TECLADO SMAK SKO-12
+As matriculas sao capturadas em segundo plano pelo Windows Raw Input, filtrando
+o HID VID_C0F4&PID_01F5. A captura nao toma foco, nao bloqueia as teclas e nao
+abre/assume a COM11; o SCA Fit continua recebendo os eventos normalmente.
+Ao pressionar Enter, a matricula e enviada ao agente local e validada na lista
+sincronizada do ALT FITNESS.
 O LED verde do SKO-12 e ligado pelo programa original do SCA:
 C:\\PROSISTEMAS\\SCA\\scaTeclado.exe
 Assim que o agente abre, ele confere se esse programa ja esta em execucao.
@@ -177,10 +193,10 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-exe-2";
+export const AGENT_BUILD = "sko12-rawinput-3";
 
 export const OUTDATED_AGENT_MESSAGE =
-  "O agente aberto na recepção é uma versão antiga (ainda procura a sk_access.dll, que não é mais usada). " +
+  "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +
   "Clique em “Baixar Agente Local”, extraia na mesma pasta onde o agente está instalado, substituindo os arquivos, " +
   "e abra o iniciar-agente.bat: ele fecha a cópia antiga sozinho.";
 

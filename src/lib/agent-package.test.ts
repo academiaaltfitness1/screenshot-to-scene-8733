@@ -46,6 +46,13 @@ describe("pacote do Agente Local", () => {
     const source = await zip.file("agente-henry-altfitness/agente-henry.js")!.async("string");
     expect(source).toContain("C:\\\\PROSISTEMAS\\\\SCA\\\\scaTeclado.exe");
     expect(source).not.toContain("DllImport");
+    const rawInput = await zip.file("agente-henry-altfitness/sko12-rawinput.cs")!.async("string");
+    const ps1 = await zip.file("agente-henry-altfitness/sko12-rawinput.ps1")!.async("string");
+    expect(rawInput).toContain("RegisterRawInputDevices");
+    expect(rawInput).toContain("RIDEV_INPUTSINK");
+    expect(rawInput).toContain("VID_C0F4&PID_01F5");
+    expect(ps1).toContain("Add-Type");
+    expect(source).toContain("sko12-rawinput.ps1");
     const config = JSON.parse(await zip.file("agente-henry-altfitness/config.json")!.async("string"));
     expect(config.sko12_exe_path).toBe("C:\\PROSISTEMAS\\SCA\\scaTeclado.exe");
   });
@@ -70,6 +77,7 @@ describe("pacote do Agente Local", () => {
     const zip = await JSZip.loadAsync(await readBlob(blob));
     const source = await zip.file("agente-henry-altfitness/agente-henry.js")!.async("string");
     expect(source).toContain(`var AGENT_BUILD = "${AGENT_BUILD}";`);
+    expect(AGENT_BUILD).toBe("sko12-rawinput-3");
     expect(source).toContain("EADDRINUSE");
   });
 

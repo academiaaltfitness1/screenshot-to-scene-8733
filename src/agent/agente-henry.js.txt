@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-exe-2";
+var AGENT_BUILD = "sko12-rawinput-3";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -291,8 +291,10 @@ try {
   var systemOrigin = new URL(CONFIG.system_url).origin;
   if (allowedOrigins.indexOf(systemOrigin) < 0) allowedOrigins.push(systemOrigin);
 } catch (e) {}
-function originAllowed(origin) {
-  return !!origin && allowedOrigins.indexOf(origin) >= 0;
+function originAllowed(origin, req) {
+  if (origin) return allowedOrigins.indexOf(origin) >= 0;
+  var remote = req && req.socket ? String(req.socket.remoteAddress || "") : "";
+  return remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
 }
 http.createServer(function (req, res) {
   var origin = req.headers.origin || "";
@@ -305,12 +307,12 @@ http.createServer(function (req, res) {
   }
   res.setHeader("content-type", "application/json");
   if (req.method === "OPTIONS") {
-    if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
+    if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
     res.writeHead(204); return res.end();
   }
   var url = (req.url || "").split("?")[0];
   if (url === "/sko12/ativar" && req.method === "POST") {
-    if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false, error: "origem_nao_autorizada" })); }
+    if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false, error: "origem_nao_autorizada" })); }
     var activationBody = "";
     req.on("data", function (chunk) { activationBody += chunk; if (activationBody.length > 2048) req.destroy(); });
     req.on("end", function () {
@@ -347,15 +349,15 @@ http.createServer(function (req, res) {
     return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: sko12Status() }));
   }
   if (url === "/identificar" && req.method === "POST") {
-    if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
+    if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
     var body = "";
     req.on("data", function (chunk) { body += chunk; if (body.length > 2048) req.destroy(); });
     req.on("end", function () {
       try {
         var payload = JSON.parse(body || "{}");
         var credential = String(payload.credential || "").trim();
-        var source = payload.source === "qrcode" ? "qrcode" : payload.source === "facial" ? "facial" : "teclado";
-        if (source === "teclado" && cfg("allow_sko12", true) === false) {
+        var source = payload.source === "sko12" ? "sko12" : payload.source === "qrcode" ? "qrcode" : payload.source === "facial" ? "facial" : "teclado";
+        if ((source === "teclado" || source === "sko12") && cfg("allow_sko12", true) === false) {
           res.writeHead(403);
           return res.end(JSON.stringify({ ok: false, error: "teclado_desativado", message: "O teclado SKO 12 está desativado nas configurações." }));
         }
@@ -367,10 +369,14 @@ http.createServer(function (req, res) {
           res.writeHead(403);
           return res.end(JSON.stringify({ ok: false, error: "facial_desativado", message: "O reconhecimento facial está desativado nas configurações." }));
         }
-        if (!credential || credential.length > 80) { res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: "codigo_invalido" })); }
-        var found = source === "facial"
-          ? (cache.students || []).filter(function (s) { return String(s.matricula) === credential; }).map(function (s) { return { s: s, source: "facial" }; })[0] || null
-          : findStudent(credential);
+        if (!credential || credential.length > 20 || (source === "sko12" && !/^\d{1,20}$/.test(credential))) {
+          res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: "codigo_invalido" }));
+        }
+        var found = source === "sko12"
+          ? (cache.students || []).filter(function (s) { return String(s.matricula || "").trim() === credential; }).map(function (s) { return { s: s, source: "sko12" }; })[0] || null
+          : source === "facial"
+            ? (cache.students || []).filter(function (s) { return String(s.matricula) === credential; }).map(function (s) { return { s: s, source: "facial" }; })[0] || null
+            : findStudent(credential);
         if (!found) {
           res.writeHead(404);
           return res.end(JSON.stringify({ ok: false, error: "aluno_nao_encontrado" }));
@@ -396,7 +402,7 @@ http.createServer(function (req, res) {
     return;
   }
   if (url === "/liberar") {
-    if (!originAllowed(origin)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
+    if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
     var ok = releaseByComputer("Liberado pela recepcao");
     pushEvent({ student_id: null, credential: null, source: "remoto", allowed: true, reason: null, direction: "entrada", occurred_at: new Date().toISOString() });
     return res.end(JSON.stringify({ ok: ok }));
@@ -424,6 +430,9 @@ http.createServer(function (req, res) {
 var SKO12_EXE_PADRAO = 'C:\\PROSISTEMAS\\SCA\\scaTeclado.exe';
 var sko12 = { running: false, startedByAgent: false, alreadyOpen: false, pid: null, error: '', errorCode: '', lastCheck: null, startedAtMs: 0, quickExits: 0, paused: false };
 var sko12Child = null;
+var sko12InputChild = null;
+var sko12InputLastStart = 0;
+var sko12InputStatus = { running: false, error: null, device: "VID_C0F4&PID_01F5" };
 var sko12Checking = false;
 var sko12Waiters = [];
 var sko12LastNote = '';
@@ -447,7 +456,8 @@ function sko12Status() {
     auto_paused: sko12.paused,
     port: String(CONFIG.sko12_port || 'COM11'),
     error: sko12.error || null,
-    error_code: sko12.errorCode || null
+    error_code: sko12.errorCode || null,
+    raw_input: { running: sko12InputStatus.running, error: sko12InputStatus.error, device: sko12InputStatus.device }
   };
 }
 // Registra cada situacao uma unica vez, para o vigia nao encher o agente.log.
@@ -572,6 +582,8 @@ if (sko12AutoStartEnabled()) {
   log('SKO-12: conferindo o scaTeclado.exe na abertura do agente (' + sko12ExePath() + ').');
   setTimeout(function () { ensureSko12Teclado(false); }, 1500);
   setInterval(function () { ensureSko12Teclado(false); }, 15000);
+  ensureSko12InputCapture();
+  setInterval(ensureSko12InputCapture, 5000);
 }
 
 log("=== Agente ALT FITNESS iniciado ===  alunos na copia local: " + (cache.students || []).length);

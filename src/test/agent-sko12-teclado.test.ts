@@ -136,6 +136,12 @@ describe("teclado SKO-12 pelo scaTeclado.exe do SCA", () => {
     expect(AGENT_SOURCE).not.toContain("DllImport");
     expect(AGENT_SOURCE).not.toContain("Scroll_Enable_On");
     expect(AGENT_SOURCE).not.toContain("Set_Interface");
+    expect(AGENT_SOURCE).toContain("ensureSko12InputCapture");
+    expect(AGENT_SOURCE).toContain("VID_C0F4&PID_01F5");
+    expect(AGENT_SOURCE).toContain('payload.source === "sko12"');
+    expect(AGENT_SOURCE).toContain('String(s.matricula || "").trim() === credential');
+    expect(AGENT_SOURCE).toContain('remote === "127.0.0.1"');
+    expect(AGENT_SOURCE).not.toContain("serialport");
   });
 
   it("abre o scaTeclado.exe sozinho ao iniciar, uma única vez, na pasta do SCA", async () => {
