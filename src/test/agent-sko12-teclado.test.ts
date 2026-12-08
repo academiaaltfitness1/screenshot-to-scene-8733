@@ -16,6 +16,9 @@ const fs = require("fs");
 Object.defineProperty(process, "platform", { value: "win32" });
 const realSpawn = cp.spawn;
 cp.spawn = function (cmd, args, options) {
+  if (String(cmd).toLowerCase().indexOf("powershell.exe") >= 0) {
+    return realSpawn(process.execPath, ["-e", "setTimeout(function(){}, 20000)"], { stdio: "ignore" });
+  }
   fs.appendFileSync(process.env.SPAWN_LOG, JSON.stringify({ cmd: cmd, cwd: options && options.cwd, detached: options && options.detached }) + "\\n");
   return realSpawn(process.execPath, ["-e", "setTimeout(function(){}, 20000)"], { stdio: "ignore" });
 };
@@ -136,12 +139,16 @@ describe("teclado SKO-12 pelo scaTeclado.exe do SCA", () => {
     expect(AGENT_SOURCE).not.toContain("DllImport");
     expect(AGENT_SOURCE).not.toContain("Scroll_Enable_On");
     expect(AGENT_SOURCE).not.toContain("Set_Interface");
-    expect(AGENT_SOURCE).toContain("ensureSko12InputCapture");
+    expect(AGENT_SOURCE).toContain("function ensureSko12InputCapture()");
+    expect(AGENT_SOURCE).toContain('childProcess.spawn("powershell.exe", args');
     expect(AGENT_SOURCE).toContain("VID_C0F4&PID_01F5");
     expect(AGENT_SOURCE).toContain('payload.source === "sko12"');
     expect(AGENT_SOURCE).toContain('String(s.matricula || "").trim() === credential');
     expect(AGENT_SOURCE).toContain('remote === "127.0.0.1"');
     expect(AGENT_SOURCE).not.toContain("serialport");
+    const packageSource = readFileSync(path.resolve("src/lib/agent-package.ts"), "utf8");
+    expect(packageSource).toContain("Add-Type -TypeDefinition $source");
+    expect(packageSource).not.toContain('Add-Type -Path (Join-Path $PSScriptRoot "sko12-rawinput.cs")');
   });
 
   it("abre o scaTeclado.exe sozinho ao iniciar, uma única vez, na pasta do SCA", async () => {
