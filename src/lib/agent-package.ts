@@ -28,7 +28,8 @@ export async function buildAgentZip(c: AgentConfig): Promise<Blob> {
   dir.file("sko12-rawinput.ps1", crlf(`param([int]$Port=3001,[string]$DeviceId="VID_C0F4&PID_01F5",[string]$LogPath=(Join-Path $PSScriptRoot "sko12-rawinput.log"))
 $ErrorActionPreference="Stop"
 try {
- Add-Type -Path (Join-Path $PSScriptRoot "sko12-rawinput.cs") -ReferencedAssemblies "System.Windows.Forms.dll"
+ $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot "sko12-rawinput.cs") -Raw
+ Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies @("System.dll","System.Windows.Forms.dll")
  [Sko12RawInput]::Run($Port,$DeviceId,$LogPath)
 } catch {
  try { Add-Content -LiteralPath $LogPath -Value ("["+(Get-Date -Format s)+"] ERRO: "+$_.Exception.Message) } catch {}
