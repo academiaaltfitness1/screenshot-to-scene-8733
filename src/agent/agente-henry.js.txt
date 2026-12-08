@@ -558,6 +558,60 @@ function keepSko12TecladoAlive() {
   sko12LastKeepAlive = Date.now();
   ensureSko12Teclado(false);
 }
+/* ---------------- Captura HID do SKO-12 ----------------
+ * Inicia o helper PowerShell empacotado, que compila o codigo C# em memoria
+ * e recebe WM_INPUT. Nao abre COM11 nem encerra o scaTeclado.exe.
+ */
+function ensureSko12InputCapture() {
+  if (process.platform !== "win32" || CONFIG.sko12_input_capture === false) return;
+  if (sko12InputChild && sko12InputChild.exitCode === null && sko12InputChild.signalCode === null) return;
+  var now = Date.now();
+  if (now - sko12InputLastStart < 5000) return;
+  sko12InputLastStart = now;
+  var script = path.join(DIR, "sko12-rawinput.ps1");
+  if (!fs.existsSync(script)) {
+    sko12InputStatus.running = false;
+    sko12InputStatus.error = "Arquivo sko12-rawinput.ps1 nao encontrado em " + script;
+    log("SKO-12: " + sko12InputStatus.error);
+    return;
+  }
+  var args = [
+    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+    "-File", script,
+    "-Port", String(CONFIG.porta_local || 3001),
+    "-DeviceId", String(CONFIG.sko12_hid_device || "VID_C0F4&PID_01F5"),
+    "-LogPath", path.join(DIR, "sko12-rawinput.log")
+  ];
+  var child;
+  try {
+    child = childProcess.spawn("powershell.exe", args, { cwd: DIR, windowsHide: true, stdio: "ignore" });
+  } catch (e) {
+    sko12InputStatus.running = false;
+    sko12InputStatus.error = e.message;
+    log("SKO-12: falha ao iniciar capturador HID:", e.message);
+    return;
+  }
+  sko12InputChild = child;
+  child.once("error", function (e) {
+    if (sko12InputChild === child) sko12InputChild = null;
+    sko12InputStatus.running = false;
+    sko12InputStatus.error = e.message;
+    log("SKO-12: erro ao iniciar PowerShell do capturador HID:", e.message);
+  });
+  child.once("spawn", function () {
+    sko12InputStatus.running = true;
+    sko12InputStatus.error = null;
+    log("SKO-12: capturador HID iniciado em segundo plano; filtro " + String(CONFIG.sko12_hid_device || "VID_C0F4&PID_01F5") + ". COM11 permanece intocada.");
+  });
+  child.once("exit", function (code) {
+    if (sko12InputChild === child) sko12InputChild = null;
+    sko12InputStatus.running = false;
+    if (code !== 0) {
+      sko12InputStatus.error = "Capturador HID encerrou com codigo " + code;
+      log("SKO-12: " + sko12InputStatus.error + ". Nova tentativa automatica em 5 segundos.");
+    }
+  });
+}
 function ensureNumLock() {
   if (process.platform !== "win32" || CONFIG.teclado_num_lock === false) return;
   var script = "Add-Type -AssemblyName System.Windows.Forms; " +
