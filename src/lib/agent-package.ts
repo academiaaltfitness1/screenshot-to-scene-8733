@@ -54,6 +54,7 @@ try {
         segundos_aviso: 3,
         teclado_num_lock: true,
         sko12_serial_enabled: true,
+        sko12_hid_device: "VID_C0F4&PID_01F5;VID_03EB&PID_2421",
         sko12_exe_path: "C:\\PROSISTEMAS\\SCA\\scaTeclado.exe",
         sko12_port: "COM11",
         sko12_baud_rate: 9600,
@@ -194,7 +195,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-rawinput-4";
+export const AGENT_BUILD = "sko12-rawinput-5";
 
 export const OUTDATED_AGENT_MESSAGE =
   "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +
