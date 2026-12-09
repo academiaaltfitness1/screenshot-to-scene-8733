@@ -49,6 +49,8 @@ describe("pacote do Agente Local", () => {
     const rawInput = await zip.file("agente-henry-altfitness/sko12-rawinput.cs")!.async("string");
     const ps1 = await zip.file("agente-henry-altfitness/sko12-rawinput.ps1")!.async("string");
     expect(rawInput).toContain("RegisterRawInputDevices");
+    expect(rawInput).toContain("GetRawInputDeviceList");
+    expect(rawInput).toContain("LogInputDevices");
     expect(rawInput).toContain("RIDEV_INPUTSINK");
     expect(rawInput).toContain("VID_C0F4&PID_01F5");
     expect(rawInput).toContain("VID_03EB&PID_2421");
