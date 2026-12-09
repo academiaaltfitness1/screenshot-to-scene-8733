@@ -167,8 +167,11 @@ deve aparecer "Catraca confirmou a abertura (giro liberado)".
 
 TECLADO SMAK SKO-12
 As matriculas sao capturadas em segundo plano pelo Windows Raw Input, filtrando
-o HID VID_C0F4&PID_01F5. A captura nao toma foco, nao bloqueia as teclas e nao
-abre/assume a COM11; o SCA Fit continua recebendo os eventos normalmente.
+as interfaces HID VID_C0F4&PID_01F5 e VID_03EB&PID_2421. Na inicializacao,
+o arquivo sko12-rawinput.log registra os dispositivos Raw Input encontrados e
+marca os identificadores compativeis; cada leitura capturada tambem registra o
+identificador do dispositivo. A captura nao toma foco, nao bloqueia as teclas e
+nao abre/assume a COM11; o SCA Fit continua recebendo os eventos normalmente.
 Ao pressionar Enter, a matricula e enviada ao agente local e validada na lista
 sincronizada do ALT FITNESS.
 O LED verde do SKO-12 e ligado pelo programa original do SCA:
