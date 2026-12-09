@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-rawinput-4";
+var AGENT_BUILD = "sko12-rawinput-5";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -432,7 +432,7 @@ var sko12 = { running: false, startedByAgent: false, alreadyOpen: false, pid: nu
 var sko12Child = null;
 var sko12InputChild = null;
 var sko12InputLastStart = 0;
-var sko12InputStatus = { running: false, error: null, device: "VID_C0F4&PID_01F5" };
+var sko12InputStatus = { running: false, error: null, device: String(CONFIG.sko12_hid_device || "VID_C0F4&PID_01F5;VID_03EB&PID_2421") };
 var sko12Checking = false;
 var sko12Waiters = [];
 var sko12LastNote = '';
@@ -575,7 +575,7 @@ function ensureSko12InputCapture() {
     log("SKO-12: " + sko12InputStatus.error);
     return;
   }
-  var args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Port", String(CONFIG.porta_local || 3001), "-DeviceId", String(CONFIG.sko12_hid_device || "VID_C0F4&PID_01F5"), "-LogPath", path.join(DIR, "sko12-rawinput.log")];
+  var args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Port", String(CONFIG.porta_local || 3001), "-DeviceId", String(CONFIG.sko12_hid_device || "VID_C0F4&PID_01F5;VID_03EB&PID_2421"), "-LogPath", path.join(DIR, "sko12-rawinput.log")];
   var child;
   try { child = childProcess.spawn("powershell.exe", args, { cwd: DIR, windowsHide: true, stdio: "ignore" }); }
   catch (e) { sko12InputStatus.running = false; sko12InputStatus.error = e.message; log("SKO-12: falha ao iniciar capturador HID:", e.message); return; }
