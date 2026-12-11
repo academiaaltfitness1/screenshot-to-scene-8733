@@ -320,7 +320,7 @@ function CatracaPage() {
 
         <section className="grid gap-3 rounded-lg border border-primary/30 bg-card p-4">
           <h3 className="text-base font-bold">Identificação pelo computador da recepção</h3>
-          <p className="text-sm text-muted-foreground">O SKO-12 envia a digitação para o programa que estiver em primeiro plano. Com a janela ALT FITNESS ativa, a matrícula é validada exclusivamente no ALT; ao trazer o SCA Fit para primeiro plano, o teclado continua sendo recebido pelo SCA Fit. Ao retornar ao ALT, o campo de leitura recupera o foco automaticamente. Pressione Enter para confirmar. A webcam conectada à CPU lê o QR Code do aplicativo do aluno.</p>
+          <p className="text-sm text-muted-foreground">O SKO-12 é reconhecido pelos dois sistemas: o SCA Fit continua recebendo a digitação normalmente, sem nenhuma alteração, e o agente local captura a mesma matrícula em segundo plano para validar nos cadastros do ALT FITNESS, mesmo com o SCA Fit em primeiro plano ou fechado. Pressione Enter para confirmar. A webcam conectada à CPU lê o QR Code do aplicativo do aluno.</p>
           <div className="flex flex-wrap gap-2">
             <Badge variant="success">SKO 12 — teclado principal</Badge>
             <Badge variant="secondary">Webcam USB — QR Code</Badge>

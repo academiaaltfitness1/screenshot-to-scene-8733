@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-rawinput-5";
+var AGENT_BUILD = "sko12-rawinput-6";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -115,6 +115,31 @@ function findStudent(credential) {
     if (cfg("allow_card", true) !== false && s.card_number && (s.card_number === raw || s.card_number.replace(/^0+/, "") === c)) return { s: s, source: "cartao" };
   }
   return null;
+}
+
+/* SKO-12: a matricula digitada pode vir com ou sem zeros a esquerda
+ * (ex.: o SCA mostra 123 e o ALT FITNESS cadastrou 000123). A comparacao
+ * numerica reconhece a mesma matricula nos dois formatos, sem aceitar
+ * nenhuma outra credencial no teclado. */
+function normalizeMatricula(value) {
+  var s = String(value || "").trim();
+  return /^\d+$/.test(s) ? (s.replace(/^0+/, "") || "0") : s;
+}
+function findSko12Student(credential) {
+  var wanted = normalizeMatricula(credential);
+  var list = cache.students || [];
+  for (var i = 0; i < list.length; i++) {
+    if (normalizeMatricula(list[i].matricula) === wanted) return { s: list[i], source: "sko12" };
+  }
+  return null;
+}
+/* A mesma digitacao pode chegar duas vezes ao agente: pela captura em
+ * segundo plano (Raw Input/teclas injetadas pelo scaTeclado.exe) e pela
+ * tela Catraca em primeiro plano. Dentro de 3 segundos, a segunda via
+ * recebe a mesma resposta sem liberar a catraca nem registrar de novo. */
+var lastIdentify = { key: "", at: 0, response: null };
+function identifyKey(source, credential) {
+  return source === "sko12" || source === "teclado" ? normalizeMatricula(credential) : "";
 }
 
 /* ---------------- Comunicacao com a nuvem ---------------- */
@@ -372,12 +397,20 @@ http.createServer(function (req, res) {
         if (!credential || credential.length > 20 || (source === "sko12" && !/^\d{1,20}$/.test(credential))) {
           res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: "codigo_invalido" }));
         }
+        var dupKey = identifyKey(source, credential);
+        if (dupKey && lastIdentify.key === dupKey && Date.now() - lastIdentify.at < 3000 && lastIdentify.response) {
+          log("SKO-12: matricula " + credential + " repetida em menos de 3s (captura em segundo plano + tela Catraca); resposta repetida sem liberar de novo.");
+          return res.end(JSON.stringify(Object.assign({}, lastIdentify.response, { duplicate: true })));
+        }
         var found = source === "sko12"
-          ? (cache.students || []).filter(function (s) { return String(s.matricula || "").trim() === credential; }).map(function (s) { return { s: s, source: "sko12" }; })[0] || null
+          ? findSko12Student(credential)
           : source === "facial"
             ? (cache.students || []).filter(function (s) { return String(s.matricula) === credential; }).map(function (s) { return { s: s, source: "facial" }; })[0] || null
             : findStudent(credential);
         if (!found) {
+          if (source === "sko12" || source === "teclado") {
+            log("SKO-12: matricula " + credential + " nao encontrada no ALT FITNESS (" + (cache.students || []).length + " alunos na copia local). O SCA Fit nao foi alterado e continua com a leitura dele.");
+          }
           res.writeHead(404);
           return res.end(JSON.stringify({ ok: false, error: "aluno_nao_encontrado" }));
         }
@@ -392,7 +425,12 @@ http.createServer(function (req, res) {
         if (sent) {
           pushEvent({ student_id: student.id, credential: credential, source: source, allowed: result.allowed, reason: result.allowed ? null : result.message, direction: "entrada", occurred_at: new Date().toISOString() });
         }
-        res.end(JSON.stringify({ ok: sent, allowed: result.allowed, name: student.name, message: result.message }));
+        var identifyResponse = { ok: sent, allowed: result.allowed, name: student.name, message: result.message };
+        if (dupKey) lastIdentify = { key: dupKey, at: Date.now(), response: identifyResponse };
+        if (source === "sko12" || source === "teclado") {
+          log("SKO-12: matricula " + credential + " reconhecida no ALT FITNESS: " + student.name + " (" + (result.allowed ? "liberado" : "bloqueado: " + result.message) + ").");
+        }
+        res.end(JSON.stringify(identifyResponse));
       } catch (e) {
         log("Erro na identificacao por computador:", e.message);
         res.writeHead(400);

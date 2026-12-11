@@ -9,6 +9,7 @@ import net from "node:net";
 // o programa que acende o LED verde do SKO-12.
 const ORIGIN = "https://screenshot-to-scene-8733.lovable.app";
 const AGENT_SOURCE = readFileSync(path.resolve("src/agent/agente-henry.js.txt"), "utf8");
+const RAW_INPUT_SOURCE = readFileSync(path.resolve("src/agent/sko12-rawinput.cs"), "utf8");
 
 const PRELOAD = `
 const cp = require("child_process");
@@ -68,7 +69,7 @@ async function waitFor(check: () => Promise<boolean>, ms = 8000) {
   }
 }
 
-async function startAgent(options: { exeExists: boolean; alreadyRunning: boolean }): Promise<Running> {
+async function startAgent(options: { exeExists: boolean; alreadyRunning: boolean; students?: unknown[] }): Promise<Running> {
   const port = await freePort();
   const unusedPort = await freePort();
   const dir = mkdtempSync(path.join(tmpdir(), "agente-sko12-"));
@@ -79,6 +80,12 @@ async function startAgent(options: { exeExists: boolean; alreadyRunning: boolean
   }
   if (options.alreadyRunning) writeFileSync(path.join(dir, "running.flag"), "1");
   writeFileSync(path.join(dir, "agente-henry.js"), AGENT_SOURCE);
+  if (options.students) {
+    writeFileSync(
+      path.join(dir, "alunos-cache.json"),
+      JSON.stringify({ settings: { allow_sko12: true }, students: options.students }),
+    );
+  }
   writeFileSync(path.join(dir, "preload.cjs"), PRELOAD);
   writeFileSync(
     path.join(dir, "config.json"),
@@ -139,7 +146,14 @@ describe("teclado SKO-12 pelo scaTeclado.exe do SCA", () => {
     expect(AGENT_SOURCE).toContain("ensureSko12InputCapture");
     expect(AGENT_SOURCE).toContain("VID_C0F4&PID_01F5");
     expect(AGENT_SOURCE).toContain('payload.source === "sko12"');
-    expect(AGENT_SOURCE).toContain('String(s.matricula || "").trim() === credential');
+    expect(AGENT_SOURCE).toContain("findSko12Student(credential)");
+    expect(AGENT_SOURCE).toContain("normalizeMatricula");
+    // Captura dupla: HID fisico (Raw Input) + teclas injetadas pelo
+    // scaTeclado.exe no modo serial, sem bloquear nenhuma tecla.
+    expect(RAW_INPUT_SOURCE).toContain("RegisterRawInputDevices");
+    expect(RAW_INPUT_SOURCE).toContain("WH_KEYBOARD_LL");
+    expect(RAW_INPUT_SOURCE).toContain("LLKHF_INJECTED");
+    expect(RAW_INPUT_SOURCE).toContain("CallNextHookEx");
     expect(AGENT_SOURCE).toContain('remote === "127.0.0.1"');
     expect(AGENT_SOURCE).not.toContain("serialport");
   });
@@ -171,6 +185,39 @@ describe("teclado SKO-12 pelo scaTeclado.exe do SCA", () => {
     expect(button.status).toBe(200);
     expect(launches(r)).toHaveLength(0);
     expect(readFileSync(path.join(r.dir, "agente.log"), "utf8")).toContain("scaTeclado.exe ja estava aberto");
+  }, 20000);
+
+  it("reconhece a matricula do ALT FITNESS com ou sem zeros a esquerda e nao duplica a liberacao", async () => {
+    const r = await startAgent({
+      exeExists: true,
+      alreadyRunning: false,
+      students: [
+        { id: "aluno-1", matricula: "000123", name: "Aluno Teste", status: "ativo", valid_until: "2099-01-01" },
+      ],
+    });
+    await waitFor(async () => (await sko12(r)).running === true);
+    const identify = (credential: string, source: string) =>
+      fetch(`http://127.0.0.1:${r.port}/identificar`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN },
+        body: JSON.stringify({ credential, source }),
+      });
+
+    // Digitado no SKO-12 como 123; cadastro do ALT FITNESS e 000123.
+    const first = await identify("123", "sko12");
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ allowed: true, name: "Aluno Teste" });
+
+    // A mesma digitacao chegando pela tela Catraca nao libera de novo.
+    const second = await identify("000123", "teclado");
+    expect(second.status).toBe(200);
+    expect(await second.json()).toMatchObject({ allowed: true, name: "Aluno Teste", duplicate: true });
+
+    // Matricula que nao existe no ALT FITNESS continua nao encontrada
+    // (o SCA Fit segue com a leitura dele, sem interferencia).
+    const missing = await identify("999", "sko12");
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: "aluno_nao_encontrado" });
   }, 20000);
 
   it("informa caminho errado sem tentar abrir nada", async () => {

@@ -166,14 +166,22 @@ Liberacoes feitas pelo computador (teclado SKO 12, QR pela webcam, botao
 deve aparecer "Catraca confirmou a abertura (giro liberado)".
 
 TECLADO SMAK SKO-12
-As matriculas sao capturadas em segundo plano pelo Windows Raw Input, filtrando
-as interfaces HID VID_C0F4&PID_01F5 e VID_03EB&PID_2421. Na inicializacao,
-o arquivo sko12-rawinput.log registra os dispositivos Raw Input encontrados e
-marca os identificadores compativeis; cada leitura capturada tambem registra o
-identificador do dispositivo. A captura nao toma foco, nao bloqueia as teclas e
-nao abre/assume a COM11; o SCA Fit continua recebendo os eventos normalmente.
-Ao pressionar Enter, a matricula e enviada ao agente local e validada na lista
-sincronizada do ALT FITNESS.
+As matriculas sao capturadas em segundo plano de duas formas complementares:
+1. Windows Raw Input, filtrando as interfaces HID VID_C0F4&PID_01F5 e
+   VID_03EB&PID_2421 (teclado em modo HID);
+2. teclas injetadas pelo scaTeclado.exe (teclado serial/COM11: o programa do
+   SCA le a porta e digita no Windows). Um gancho de teclado apenas observa
+   essas teclas injetadas, sem bloquear nem alterar nenhuma tecla.
+Nos dois casos a captura nao toma foco, nao bloqueia as teclas e nao
+abre/assume a COM11; o SCA Fit continua recebendo os eventos normalmente,
+sem nenhuma alteracao nele. Ao pressionar Enter, a matricula e enviada ao
+agente local e validada na lista sincronizada do ALT FITNESS (com ou sem
+zeros a esquerda). Assim o mesmo teclado reconhece os cadastros do SCA Fit
+e os do ALT FITNESS. Se a mesma digitacao chegar tambem pela tela Catraca
+em primeiro plano, o agente responde sem liberar/registrar duas vezes.
+Na inicializacao, o arquivo sko12-rawinput.log registra os dispositivos Raw
+Input encontrados e marca os identificadores compativeis; cada leitura
+capturada tambem registra a origem (HID ou teclas injetadas).
 O LED verde do SKO-12 e ligado pelo programa original do SCA:
 C:\\PROSISTEMAS\\SCA\\scaTeclado.exe
 Assim que o agente abre, ele confere se esse programa ja esta em execucao.
@@ -198,7 +206,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-rawinput-5";
+export const AGENT_BUILD = "sko12-rawinput-6";
 
 export const OUTDATED_AGENT_MESSAGE =
   "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +
