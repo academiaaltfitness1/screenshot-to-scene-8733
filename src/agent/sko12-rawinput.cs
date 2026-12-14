@@ -85,7 +85,7 @@ public sealed class Sko12RawInput : NativeWindow
 
     public static void Run(int port, string filter, string log)
     {
-        deviceFilters = (filter ?? "VID_C0F4&PID_01F5;VID_03EB&PID_2421").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+        deviceFilters = (filter ?? "VID_03EB&PID_2421").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
         for (int i = 0; i < deviceFilters.Length; i++) deviceFilters[i] = deviceFilters[i].Trim().ToUpperInvariant();
         logPath = log;
         endpoint = "http://127.0.0.1:" + port + "/identificar";

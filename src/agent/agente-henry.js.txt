@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-rawinput-8";
+var AGENT_BUILD = "sko12-rawinput-9";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -475,7 +475,7 @@ var sko12 = { running: false, startedByAgent: false, alreadyOpen: false, pid: nu
 var sko12Child = null;
 var sko12InputChild = null;
 var sko12InputLastStart = 0;
-var sko12InputStatus = { running: false, error: null, device: String(CONFIG.sko12_hid_device || "VID_C0F4&PID_01F5;VID_03EB&PID_2421") };
+var sko12InputStatus = { running: false, error: null, device: String(CONFIG.sko12_hid_device || "VID_03EB&PID_2421") };
 var sko12Checking = false;
 var sko12Waiters = [];
 var sko12LastNote = '';
@@ -618,7 +618,7 @@ function ensureSko12InputCapture() {
     log("SKO-12: " + sko12InputStatus.error);
     return;
   }
-  var args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Port", String(CONFIG.porta_local || 3001), "-DeviceId", String(CONFIG.sko12_hid_device || "VID_C0F4&PID_01F5;VID_03EB&PID_2421"), "-LogPath", path.join(DIR, "sko12-rawinput.log")];
+  var args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Port", String(CONFIG.porta_local || 3001), "-DeviceId", String(CONFIG.sko12_hid_device || "VID_03EB&PID_2421"), "-LogPath", path.join(DIR, "sko12-rawinput.log")];
   var child;
   try { child = childProcess.spawn("powershell.exe", args, { cwd: DIR, windowsHide: true, stdio: "ignore" }); }
   catch (e) { sko12InputStatus.running = false; sko12InputStatus.error = e.message; log("SKO-12: falha ao iniciar capturador HID:", e.message); return; }
@@ -630,7 +630,7 @@ function ensureSko12InputCapture() {
   });
   child.once("spawn", function () {
     sko12InputStatus.running = true; sko12InputStatus.error = null;
-    log("SKO-12: capturador HID iniciado em segundo plano; filtro " + String(CONFIG.sko12_hid_device || "VID_C0F4&PID_01F5") + ". COM11 permanece intocada.");
+    log("SKO-12: capturador HID iniciado em segundo plano; filtro " + String(CONFIG.sko12_hid_device || "VID_03EB&PID_2421") + ". COM11 permanece intocada.");
   });
   child.once("exit", function (code) {
     if (sko12InputChild === child) sko12InputChild = null;
@@ -664,6 +664,46 @@ if (sko12AutoStartEnabled()) {
   setInterval(function () { ensureSko12Teclado(false); }, 15000);
   ensureSko12InputCapture();
   setInterval(ensureSko12InputCapture, 5000);
+}
+
+/* ---------------- Diagnostico somente leitura do caminho do SKO-12 ----------------
+ * O SKO-12 fisico e serial (COM11) e so conversa com o scaTeclado.exe do SCA;
+ * ele nao digita no Windows (confirmado no Bloco de Notas). Para descobrir como
+ * a matricula chega ao SCA Fit sem alterar nada nele, o agente apenas observa:
+ * conexoes de rede locais dos programas sca*, titulos das janelas deles e o
+ * horario/tamanho do banco dados.mdb. Nada e aberto, escrito ou encerrado.
+ */
+var scaDiagLast = "";
+function scaDiagnostico() {
+  if (process.platform !== "win32" || CONFIG.sko12_diagnostico_sca === false) return;
+  var scaDir = path.dirname(sko12ExePath());
+  var arquivos = ["dados.mdb", "dados.ldb"].map(function (nome) {
+    try {
+      var st = fs.statSync(path.join(scaDir, nome));
+      return nome + " modificado=" + st.mtime.toISOString() + " tamanho=" + st.size;
+    } catch (e) { return nome + " nao encontrado"; }
+  }).join(" | ");
+  var script = "$p = Get-Process | Where-Object { $_.ProcessName -like 'sca*' }; " +
+    "$p | ForEach-Object { 'PROC ' + $_.ProcessName + '.exe pid=' + $_.Id + ' janela=[' + $_.MainWindowTitle + ']' }; " +
+    "$ids = @($p | ForEach-Object { $_.Id }); " +
+    "Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } | " +
+    "ForEach-Object { 'TCP pid=' + $_.OwningProcess + ' ' + $_.LocalAddress + ':' + $_.LocalPort + ' -> ' + $_.RemoteAddress + ':' + $_.RemotePort + ' ' + $_.State }; " +
+    "Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } | " +
+    "ForEach-Object { 'UDP pid=' + $_.OwningProcess + ' ' + $_.LocalAddress + ':' + $_.LocalPort }";
+  childProcess.execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+    { windowsHide: true, timeout: 15000 }, function (err, stdout) {
+      var linhas = String(stdout || "").split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean).sort();
+      var atual = linhas.join("\n") + "\n" + arquivos;
+      if (atual === scaDiagLast) return;
+      scaDiagLast = atual;
+      log("Diagnostico SCA (somente leitura, nada alterado):");
+      linhas.forEach(function (l) { log("  " + l); });
+      log("  " + arquivos);
+    });
+}
+if (sko12AutoStartEnabled()) {
+  setTimeout(scaDiagnostico, 4000);
+  setInterval(scaDiagnostico, 3000);
 }
 
 log("=== Agente ALT FITNESS iniciado ===  alunos na copia local: " + (cache.students || []).length);

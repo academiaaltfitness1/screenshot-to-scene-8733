@@ -25,7 +25,7 @@ export async function buildAgentZip(c: AgentConfig): Promise<Blob> {
   const dir = zip.folder("agente-henry-altfitness")!;
   dir.file("agente-henry.js", agentSource);
   dir.file("sko12-rawinput.cs", sko12RawInputSource);
-  dir.file("sko12-rawinput.ps1", crlf(`param([int]$Port=3001,[string]$DeviceId="VID_C0F4&PID_01F5",[string]$LogPath=(Join-Path $PSScriptRoot "sko12-rawinput.log"))
+  dir.file("sko12-rawinput.ps1", crlf(`param([int]$Port=3001,[string]$DeviceId="VID_03EB&PID_2421",[string]$LogPath=(Join-Path $PSScriptRoot "sko12-rawinput.log"))
 $ErrorActionPreference="Stop"
 try {
  $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot "sko12-rawinput.cs") -Raw
@@ -54,7 +54,7 @@ try {
         segundos_aviso: 3,
         teclado_num_lock: true,
         sko12_serial_enabled: true,
-        sko12_hid_device: "VID_C0F4&PID_01F5;VID_03EB&PID_2421",
+        sko12_hid_device: "VID_03EB&PID_2421",
         sko12_exe_path: "C:\\PROSISTEMAS\\SCA\\scaTeclado.exe",
         sko12_port: "COM11",
         sko12_baud_rate: 9600,
@@ -172,8 +172,8 @@ deve aparecer "Catraca confirmou a abertura (giro liberado)".
 
 TECLADO SMAK SKO-12
 As matriculas sao capturadas em segundo plano de duas formas complementares:
-1. Windows Raw Input, filtrando as interfaces HID VID_C0F4&PID_01F5 e
-   VID_03EB&PID_2421 (teclado em modo HID);
+1. Windows Raw Input, filtrando somente a interface HID VID_03EB&PID_2421
+   (o teclado do computador nao entra na captura).
 2. teclas injetadas pelo scaTeclado.exe (teclado serial/COM11: o programa do
    SCA le a porta e digita no Windows). Um gancho de teclado apenas observa
    essas teclas injetadas, sem bloquear nem alterar nenhuma tecla.
@@ -211,7 +211,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-rawinput-8";
+export const AGENT_BUILD = "sko12-rawinput-9";
 
 export const OUTDATED_AGENT_MESSAGE =
   "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +
