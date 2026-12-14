@@ -477,7 +477,7 @@ function CatracaPage() {
             {cameraActive ? "Parar leitura da webcam" : "Abrir câmera para ler QR Code"}
           </Button>
           {cameraActive && <video ref={videoRef} className="max-h-72 w-full rounded-lg bg-black object-contain" muted playsInline />}
-          <p className="text-xs text-muted-foreground">O teclado de senhas SKO-12 trabalha com um sistema por vez. Com o SCA aberto, ele reconhece no SCA. Para usar no ALT FITNESS, feche o programa do teclado do SCA e clique em “Usar teclado no ALT”. Para voltar, clique em “Devolver teclado ao SCA”. O agente nunca fecha nada do SCA. A leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
+          <p className="text-xs text-muted-foreground">O teclado de senhas SKO-12 trabalha com um sistema por vez. Com o SCA aberto, ele reconhece no SCA. Para usar no ALT FITNESS, clique em “Usar teclado no ALT”: o agente fecha só o programa do teclado do SCA e assume o teclado. Para voltar, clique em “Devolver teclado ao SCA”. A leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
         </section>
 
         <section className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-3">

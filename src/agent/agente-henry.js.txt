@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-11";
+var AGENT_BUILD = "sko12-serial-12";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -713,45 +713,53 @@ function sko12TecladoScaAberto(callback) {
       callback(!err && String(stdout || "").toLowerCase().indexOf(image.toLowerCase()) >= 0);
     });
 }
-function sko12ModoAlt(callback) {
-  sko12TecladoScaAberto(function (aberto) {
-    if (aberto) {
-      return callback({ ok: false, error: "scateclado_aberto",
-        message: "Feche o programa do teclado do SCA (scaTeclado.exe) e clique de novo. O agente nao fecha nada do SCA." });
+function sko12IniciarSerial(callback) {
+  if (sko12SerialChild && sko12SerialChild.exitCode === null) {
+    return callback({ ok: true, modo: "alt", jaEstava: true });
+  }
+  var script = path.join(DIR, "sko12-serial.ps1");
+  if (!fs.existsSync(script)) {
+    return callback({ ok: false, error: "serial_script_ausente",
+      message: "Arquivo sko12-serial.ps1 nao encontrado. Baixe o Agente Local atualizado e extraia na mesma pasta." });
+  }
+  var args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
+    "-SerialPort", String(CONFIG.sko12_port || "COM11"),
+    "-Baud", String(CONFIG.sko12_baud_rate || 9600),
+    "-Parity", String(CONFIG.sko12_parity || "Odd"),
+    "-AgentPort", String(CONFIG.porta_local || 3001),
+    "-LogPath", path.join(DIR, "sko12-serial.log")];
+  var child;
+  try { child = childProcess.spawn("powershell.exe", args, { cwd: DIR, windowsHide: true, stdio: "ignore" }); }
+  catch (e) { return callback({ ok: false, error: "serial_falha", message: e.message }); }
+  sko12SerialChild = child;
+  sko12SerialError = null;
+  log("SKO-12 modo ALT: lendo o teclado de senhas direto na " + String(CONFIG.sko12_port || "COM11") +
+    " (" + String(CONFIG.sko12_baud_rate || 9600) + " bps).");
+  child.once("exit", function (code) {
+    if (sko12SerialChild === child) sko12SerialChild = null;
+    if (sko12Modo === "alt") {
+      sko12SerialError = "Leitor serial encerrou (codigo " + code + "). Confira o sko12-serial.log.";
+      log("SKO-12 modo ALT: " + sko12SerialError);
     }
-    if (sko12SerialChild && sko12SerialChild.exitCode === null) {
-      sko12Modo = "alt";
-      return callback({ ok: true, modo: "alt", jaEstava: true });
-    }
-    var script = path.join(DIR, "sko12-serial.ps1");
-    if (!fs.existsSync(script)) {
-      return callback({ ok: false, error: "serial_script_ausente",
-        message: "Arquivo sko12-serial.ps1 nao encontrado. Baixe o Agente Local atualizado e extraia na mesma pasta." });
-    }
-    var args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
-      "-SerialPort", String(CONFIG.sko12_port || "COM11"),
-      "-Baud", String(CONFIG.sko12_baud_rate || 9600),
-      "-Parity", String(CONFIG.sko12_parity || "Odd"),
-      "-AgentPort", String(CONFIG.porta_local || 3001),
-      "-LogPath", path.join(DIR, "sko12-serial.log")];
-    var child;
-    try { child = childProcess.spawn("powershell.exe", args, { cwd: DIR, windowsHide: true, stdio: "ignore" }); }
-    catch (e) { return callback({ ok: false, error: "serial_falha", message: e.message }); }
-    sko12SerialChild = child;
-    sko12Modo = "alt";
-    sko12SerialError = null;
-    log("SKO-12 modo ALT: lendo o teclado de senhas direto na " + String(CONFIG.sko12_port || "COM11") +
-      " (" + String(CONFIG.sko12_baud_rate || 9600) + " bps). O scaTeclado.exe nao sera reaberto neste modo.");
-    child.once("exit", function (code) {
-      if (sko12SerialChild === child) sko12SerialChild = null;
-      if (sko12Modo === "alt") {
-        sko12SerialError = "Leitor serial encerrou (codigo " + code + "). Confira o sko12-serial.log.";
-        log("SKO-12 modo ALT: " + sko12SerialError);
-      }
-    });
-    callback({ ok: true, modo: "alt" });
   });
+  callback({ ok: true, modo: "alt" });
 }
+function sko12ModoAlt(callback) {
+  sko12Modo = "alt";
+  var image = path.win32.basename(sko12ExePath());
+  childProcess.execFile("taskkill.exe", ["/F", "/IM", image],
+    { windowsHide: true, timeout: 8000 }, function () {
+      log("SKO-12 modo ALT: programa do teclado do SCA fechado pelo agente a pedido do usuario; assumindo o teclado.");
+      setTimeout(function () { sko12IniciarSerial(callback); }, 1200);
+    });
+}
+setInterval(function () {
+  if (sko12Modo !== "alt") return;
+  if (sko12SerialChild && sko12SerialChild.exitCode === null) return;
+  sko12IniciarSerial(function (result) {
+    if (result.ok) log("SKO-12 modo ALT: teclado assumido pelo ALT FITNESS.");
+  });
+}, 5000);
 function sko12ModoSca(callback) {
   sko12Modo = "sca";
   if (sko12SerialChild && sko12SerialChild.exitCode === null) {
