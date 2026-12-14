@@ -53,6 +53,7 @@ describe("pacote do Agente Local", () => {
     expect(rawInput).toContain("LogInputDevices");
     expect(rawInput).toContain("RIDEV_INPUTSINK");
     expect(rawInput).not.toContain("VID_C0F4&PID_01F5"); // teclado do computador, nao o SKO-12
+    expect(zip.file("agente-henry-altfitness/sko12-serial.ps1")).toBeTruthy();
     expect(rawInput).toContain("VID_03EB&PID_2421");
     // Modo serial: o scaTeclado.exe injeta as teclas; o gancho apenas observa
     // as injetadas e sempre repassa, sem bloquear o SCA Fit.
@@ -68,11 +69,9 @@ describe("pacote do Agente Local", () => {
     // para a tela Catraca mostrar, mesmo com o SCA Fit em primeiro plano.
     expect(source).toContain("ultimo_acesso_sko12");
     expect(source).toContain("lastSko12Access");
-    expect(source).toContain("Diagnostico SCA (somente leitura");
-    expect(source).toContain("Get-NetTCPConnection");
-    expect(source).toContain("ScaJanelas");
-    expect(source).toContain("Mode=Read");
-    expect(source).toContain("nenhum dado lido");
+    expect(source).toContain("/sko12/modo");
+    expect(source).toContain("sko12-serial.ps1");
+    expect(source).toContain("nunca encerra o scaTeclado.exe");
     expect(ps1).toContain("Add-Type");
     expect(source).toContain("sko12-rawinput.ps1");
     const config = JSON.parse(await zip.file("agente-henry-altfitness/config.json")!.async("string"));
@@ -99,7 +98,7 @@ describe("pacote do Agente Local", () => {
     const zip = await JSZip.loadAsync(await readBlob(blob));
     const source = await zip.file("agente-henry-altfitness/agente-henry.js")!.async("string");
     expect(source).toContain(`var AGENT_BUILD = "${AGENT_BUILD}";`);
-    expect(AGENT_BUILD).toBe("sko12-rawinput-10");
+    expect(AGENT_BUILD).toBe("sko12-serial-11");
     expect(source).toContain("EADDRINUSE");
   });
 

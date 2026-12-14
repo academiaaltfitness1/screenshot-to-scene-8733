@@ -427,12 +427,57 @@ function CatracaPage() {
             >
               Ativar teclado SKO 12
             </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              disabled={f.allow_sko12 === false}
+              onClick={async () => {
+                try {
+                  const response = await fetch("http://127.0.0.1:3001/sko12/modo", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ modo: "alt" }),
+                  });
+                  const result = await response.json().catch(() => ({}));
+                  if (isOutdatedAgent(result)) throw new Error(OUTDATED_AGENT_MESSAGE);
+                  if (!response.ok || !result.ok) throw new Error(result.message || "Não foi possível assumir o teclado.");
+                  toast.success("Teclado SKO-12 agora está no ALT FITNESS. Digite a matrícula no teclado de senhas.");
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Não foi possível assumir o teclado.");
+                }
+              }}
+            >
+              Usar teclado no ALT
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={f.allow_sko12 === false}
+              onClick={async () => {
+                try {
+                  const response = await fetch("http://127.0.0.1:3001/sko12/modo", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ modo: "sca" }),
+                  });
+                  const result = await response.json().catch(() => ({}));
+                  if (isOutdatedAgent(result)) throw new Error(OUTDATED_AGENT_MESSAGE);
+                  if (!response.ok || !result.ok) throw new Error(result.message || "Não foi possível devolver o teclado ao SCA.");
+                  toast.success("Teclado SKO-12 devolvido ao SCA. Confira o LED verde.");
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Não foi possível devolver o teclado ao SCA.");
+                }
+              }}
+            >
+              Devolver teclado ao SCA
+            </Button>
           </div>
           <Button variant="outline" disabled={f.allow_qrcode === false} onClick={() => setCameraActive((v) => !v)}>
             {cameraActive ? "Parar leitura da webcam" : "Abrir câmera para ler QR Code"}
           </Button>
           {cameraActive && <video ref={videoRef} className="max-h-72 w-full rounded-lg bg-black object-contain" muted playsInline />}
-          <p className="text-xs text-muted-foreground">O agente abre sozinho o programa do teclado do SCA (scaTeclado.exe) assim que é iniciado na recepção, sem precisar entrar nesta tela, e não abre uma segunda cópia se ele já estiver aberto. Se o LED verde estiver apagado, clique em “Ativar teclado SKO 12” para o agente conferir e abrir o programa. A leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
+          <p className="text-xs text-muted-foreground">O teclado de senhas SKO-12 trabalha com um sistema por vez. Com o SCA aberto, ele reconhece no SCA. Para usar no ALT FITNESS, feche o programa do teclado do SCA e clique em “Usar teclado no ALT”. Para voltar, clique em “Devolver teclado ao SCA”. O agente nunca fecha nada do SCA. A leitura pela webcam usa a câmera conectada ao mesmo computador.</p>
         </section>
 
         <section className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-3">

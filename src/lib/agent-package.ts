@@ -35,6 +35,51 @@ try {
  try { Add-Content -LiteralPath $LogPath -Value ("["+(Get-Date -Format s)+"] ERRO: "+$_.Exception.Message) } catch {}
  exit 1
 }`));
+dir.file("sko12-serial.ps1", crlf(`param([string]$SerialPort="COM11",[int]$Baud=9600,[string]$Parity="Odd",[int]$AgentPort=3001,[string]$LogPath=(Join-Path $PSScriptRoot "sko12-serial.log"))
+$ErrorActionPreference="Stop"
+function Registrar([string]$msg) {
+ try { Add-Content -LiteralPath $LogPath -Value ("["+(Get-Date -Format "dd/MM/yyyy, HH:mm:ss")+"] "+$msg) } catch {}
+}
+$porta = New-Object System.IO.Ports.SerialPort($SerialPort,$Baud,[System.IO.Ports.Parity]::$Parity,8,[System.IO.Ports.StopBits]::One)
+$porta.DtrEnable = $true
+$porta.RtsEnable = $true
+$porta.ReadTimeout = 500
+try {
+ $porta.Open()
+ Registrar ("SKO-12 serial aberto em "+$SerialPort+" "+$Baud+" bps paridade "+$Parity+". Aguardando digitacao no teclado de senhas.")
+ $buffer = ""
+ $ultimo = Get-Date
+ while ($true) {
+  try {
+   $b = $porta.ReadByte()
+  } catch [System.TimeoutException] {
+   if ($buffer.Length -gt 0 -and ((Get-Date)-$ultimo).TotalMilliseconds -gt 1500) {
+    Registrar ("Matricula por tempo esgotado: "+$buffer)
+    try { Invoke-RestMethod -Uri ("http://127.0.0.1:"+$AgentPort+"/identificar") -Method Post -ContentType "application/json" -Body (@{credential=$buffer;source="sko12-serial"} | ConvertTo-Json) | Out-Null } catch { Registrar ("Falha ao enviar ao agente: "+$_.Exception.Message) }
+    $buffer = ""
+   }
+   continue
+  }
+  $ultimo = Get-Date
+  $hex = "{0:X2}" -f $b
+  $chr = if ($b -ge 32 -and $b -le 126) { [char]$b } else { "." }
+  Registrar ("Byte recebido: 0x"+$hex+" ("+$b+") '"+$chr+"'")
+  if ($b -ge 48 -and $b -le 57) { $buffer += [char]$b }
+  elseif ($b -eq 13 -or $b -eq 10 -or $chr -eq "#" -or $chr -eq "E") {
+   if ($buffer.Length -gt 0) {
+    Registrar ("Matricula digitada: "+$buffer)
+    try { Invoke-RestMethod -Uri ("http://127.0.0.1:"+$AgentPort+"/identificar") -Method Post -ContentType "application/json" -Body (@{credential=$buffer;source="sko12-serial"} | ConvertTo-Json) | Out-Null } catch { Registrar ("Falha ao enviar ao agente: "+$_.Exception.Message) }
+    $buffer = ""
+   }
+  }
+  elseif ($chr -eq "*" -or $b -eq 8 -or $b -eq 27) { $buffer = ""; Registrar "Buffer limpo pela tecla de correcao." }
+ }
+} catch {
+ Registrar ("ERRO serial: "+$_.Exception.Message)
+ exit 1
+} finally {
+ try { if ($porta.IsOpen) { $porta.Close() } } catch {}
+}`));
   dir.file(
     "config.json",
     JSON.stringify(
@@ -211,7 +256,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-rawinput-10";
+export const AGENT_BUILD = "sko12-serial-11";
 
 export const OUTDATED_AGENT_MESSAGE =
   "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +

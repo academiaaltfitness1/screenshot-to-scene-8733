@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-rawinput-10";
+var AGENT_BUILD = "sko12-serial-11";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -373,8 +373,27 @@ http.createServer(function (req, res) {
     });
     return;
   }
+  if (url === "/sko12/modo" && req.method === "POST") {
+    if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false, error: "origem_nao_autorizada" })); }
+    var modoBody = "";
+    req.on("data", function (chunk) { modoBody += chunk; if (modoBody.length > 2048) req.destroy(); });
+    req.on("end", function () {
+      var modoPayload = {};
+      try { modoPayload = JSON.parse(modoBody || "{}") || {}; } catch (e) { modoPayload = {}; }
+      var responder = function (result) {
+        res.writeHead(result.ok ? 200 : 409);
+        return res.end(JSON.stringify({ ok: result.ok, build: AGENT_BUILD, modo: sko12Modo,
+          error: result.error || null, message: result.message || null, serial: sko12SerialStatus() }));
+      };
+      if (modoPayload.modo === "alt") return sko12ModoAlt(responder);
+      if (modoPayload.modo === "sca") return sko12ModoSca(responder);
+      res.writeHead(400);
+      return res.end(JSON.stringify({ ok: false, error: "modo_invalido" }));
+    });
+    return;
+  }
   if (url === "/status") {
-    return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: sko12Status(), ultimo_acesso_sko12: lastSko12Access }));
+    return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: sko12Status(), sko12_serial: sko12SerialStatus(), ultimo_acesso_sko12: lastSko12Access }));
   }
   if (url === "/identificar" && req.method === "POST") {
     if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
@@ -384,7 +403,7 @@ http.createServer(function (req, res) {
       try {
         var payload = JSON.parse(body || "{}");
         var credential = String(payload.credential || "").trim();
-        var source = payload.source === "sko12" ? "sko12" : payload.source === "qrcode" ? "qrcode" : payload.source === "facial" ? "facial" : "teclado";
+        var source = (payload.source === "sko12" || payload.source === "sko12-serial") ? "sko12" : payload.source === "qrcode" ? "qrcode" : payload.source === "facial" ? "facial" : "teclado";
         if ((source === "teclado" || source === "sko12") && cfg("allow_sko12", true) === false) {
           res.writeHead(403);
           return res.end(JSON.stringify({ ok: false, error: "teclado_desativado", message: "O teclado SKO 12 está desativado nas configurações." }));
@@ -596,6 +615,7 @@ function ensureSko12Teclado(manual, callback) {
 // Chamado a cada validacao/liberacao de acesso: confere, no maximo a cada 5 s,
 // se o programa do teclado continua aberto. Nao altera a comunicacao com a Henry.
 function keepSko12TecladoAlive() {
+  if (sko12Modo === "alt") return;
   if (!sko12Enabled() || CONFIG.sko12_auto_ativar === false) return;
   if (Date.now() - sko12LastKeepAlive < 5000) return;
   sko12LastKeepAlive = Date.now();
@@ -661,105 +681,89 @@ function sko12AutoStartEnabled() {
 if (sko12AutoStartEnabled()) {
   log('SKO-12: conferindo o scaTeclado.exe na abertura do agente (' + sko12ExePath() + ').');
   setTimeout(function () { ensureSko12Teclado(false); }, 1500);
-  setInterval(function () { ensureSko12Teclado(false); }, 15000);
+  setInterval(function () { if (sko12Modo !== "alt") ensureSko12Teclado(false); }, 15000);
   ensureSko12InputCapture();
   setInterval(ensureSko12InputCapture, 5000);
 }
 
-/* ---------------- Diagnostico somente leitura do caminho do SKO-12 ----------------
- * O SKO-12 fisico e serial (COM11) e so conversa com o scaTeclado.exe do SCA;
- * ele nao digita no Windows (confirmado no Bloco de Notas) e o scaTeclado.exe
- * nao usa rede local (confirmado no diagnostico anterior). Para descobrir como
- * a matricula chega ao SCA Fit sem alterar nada nele, o agente apenas observa:
- * janelas (inclusive escondidas) dos programas sca*, arquivos da pasta do SCA
- * que mudam, e os nomes das tabelas/colunas do dados.mdb (sem ler dados).
- * Nada e escrito, aberto para escrita ou encerrado no SCA.
+/* ---------------- Modo ALT: leitura serial direta do SKO-12 ----------------
+ * O SKO-12 fisico e serial (COM11). Com o scaTeclado.exe do SCA aberto, a
+ * porta fica com o SCA e o ALT nao recebe a digitacao. No modo ALT (botao
+ * "Usar teclado no ALT" na tela Catraca), com o programa do teclado do SCA
+ * fechado pelo usuario, o agente abre a COM11 e le a matricula direto do
+ * teclado de senhas. No modo SCA, o agente fecha a porta e reabre o
+ * scaTeclado.exe. O agente nunca encerra o scaTeclado.exe.
  */
-var scaDiagLast = "";
-var scaArquivosLast = null;
-function scaDiagnostico() {
-  if (process.platform !== "win32" || CONFIG.sko12_diagnostico_sca === false) return;
-  var script = "$p = Get-Process | Where-Object { $_.ProcessName -like 'sca*' }; " +
-    "$p | ForEach-Object { 'PROC ' + $_.ProcessName + '.exe pid=' + $_.Id + ' janela=[' + $_.MainWindowTitle + ']' }; " +
-    "$ids = @($p | ForEach-Object { $_.Id }); " +
-    "Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } | " +
-    "ForEach-Object { 'TCP pid=' + $_.OwningProcess + ' ' + $_.LocalAddress + ':' + $_.LocalPort + ' -> ' + $_.RemoteAddress + ':' + $_.RemotePort + ' ' + $_.State }; " +
-    "Add-Type -TypeDefinition @'\n" +
-    "using System; using System.Runtime.InteropServices; using System.Text;\n" +
-    "public class ScaJanelas {\n" +
-    "  public delegate bool EnumProc(IntPtr h, IntPtr l);\n" +
-    "  [DllImport(\"user32.dll\")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);\n" +
-    "  [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);\n" +
-    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);\n" +
-    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);\n" +
-    "  [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr h);\n" +
-    "  public static string Listar(int[] pids) {\n" +
-    "    var sb = new StringBuilder();\n" +
-    "    EnumWindows((h, l) => { uint pid; GetWindowThreadProcessId(h, out pid);\n" +
-    "      if (Array.IndexOf(pids, (int)pid) >= 0) {\n" +
-    "        var t = new StringBuilder(256); GetWindowText(h, t, 256);\n" +
-    "        var c = new StringBuilder(256); GetClassName(h, c, 256);\n" +
-    "        sb.AppendLine(\"JANELA pid=\" + pid + \" classe=[\" + c + \"] titulo=[\" + t + \"] visivel=\" + IsWindowVisible(h));\n" +
-    "      } return true; }, IntPtr.Zero);\n" +
-    "    return sb.ToString(); } }\n" +
-    "'@; [ScaJanelas]::Listar([int[]]$ids)";
-  childProcess.execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
-    { windowsHide: true, timeout: 20000 }, function (err, stdout) {
-      var linhas = String(stdout || "").split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean).sort();
-      var atual = linhas.join("\n");
-      if (!atual || atual === scaDiagLast) return;
-      scaDiagLast = atual;
-      log("Diagnostico SCA (somente leitura, nada alterado):");
-      linhas.forEach(function (l) { log("  " + l); });
-    });
-  scaArquivosDiagnostico();
+var sko12Modo = "sca";
+var sko12SerialChild = null;
+var sko12SerialError = null;
+function sko12SerialStatus() {
+  return {
+    modo: sko12Modo,
+    porta: String(CONFIG.sko12_port || "COM11"),
+    baud: Number(CONFIG.sko12_baud_rate || 9600),
+    lendo: !!sko12SerialChild && sko12SerialChild.exitCode === null,
+    erro: sko12SerialError
+  };
 }
-function scaArquivosDiagnostico() {
-  var scaDir = path.dirname(sko12ExePath());
-  var atual = {};
-  try {
-    fs.readdirSync(scaDir).forEach(function (nome) {
-      if (nome === "dados.mdb" || nome === "dados.ldb") return;
-      try {
-        var st = fs.statSync(path.join(scaDir, nome));
-        if (st.isFile()) atual[nome] = st.mtimeMs + ":" + st.size;
-      } catch (e) {}
+function sko12TecladoScaAberto(callback) {
+  var image = path.win32.basename(sko12ExePath());
+  childProcess.execFile("tasklist.exe", ["/FI", "IMAGENAME eq " + image, "/FO", "CSV", "/NH"],
+    { windowsHide: true, timeout: 8000 }, function (err, stdout) {
+      callback(!err && String(stdout || "").toLowerCase().indexOf(image.toLowerCase()) >= 0);
     });
-  } catch (e) { return; }
-  if (scaArquivosLast) {
-    Object.keys(atual).forEach(function (nome) {
-      if (scaArquivosLast[nome] !== atual[nome]) {
-        log("Diagnostico SCA arquivo mudou (somente leitura): " + nome + " " + atual[nome]);
+}
+function sko12ModoAlt(callback) {
+  sko12TecladoScaAberto(function (aberto) {
+    if (aberto) {
+      return callback({ ok: false, error: "scateclado_aberto",
+        message: "Feche o programa do teclado do SCA (scaTeclado.exe) e clique de novo. O agente nao fecha nada do SCA." });
+    }
+    if (sko12SerialChild && sko12SerialChild.exitCode === null) {
+      sko12Modo = "alt";
+      return callback({ ok: true, modo: "alt", jaEstava: true });
+    }
+    var script = path.join(DIR, "sko12-serial.ps1");
+    if (!fs.existsSync(script)) {
+      return callback({ ok: false, error: "serial_script_ausente",
+        message: "Arquivo sko12-serial.ps1 nao encontrado. Baixe o Agente Local atualizado e extraia na mesma pasta." });
+    }
+    var args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
+      "-SerialPort", String(CONFIG.sko12_port || "COM11"),
+      "-Baud", String(CONFIG.sko12_baud_rate || 9600),
+      "-Parity", String(CONFIG.sko12_parity || "Odd"),
+      "-AgentPort", String(CONFIG.porta_local || 3001),
+      "-LogPath", path.join(DIR, "sko12-serial.log")];
+    var child;
+    try { child = childProcess.spawn("powershell.exe", args, { cwd: DIR, windowsHide: true, stdio: "ignore" }); }
+    catch (e) { return callback({ ok: false, error: "serial_falha", message: e.message }); }
+    sko12SerialChild = child;
+    sko12Modo = "alt";
+    sko12SerialError = null;
+    log("SKO-12 modo ALT: lendo o teclado de senhas direto na " + String(CONFIG.sko12_port || "COM11") +
+      " (" + String(CONFIG.sko12_baud_rate || 9600) + " bps). O scaTeclado.exe nao sera reaberto neste modo.");
+    child.once("exit", function (code) {
+      if (sko12SerialChild === child) sko12SerialChild = null;
+      if (sko12Modo === "alt") {
+        sko12SerialError = "Leitor serial encerrou (codigo " + code + "). Confira o sko12-serial.log.";
+        log("SKO-12 modo ALT: " + sko12SerialError);
       }
     });
+    callback({ ok: true, modo: "alt" });
+  });
+}
+function sko12ModoSca(callback) {
+  sko12Modo = "sca";
+  if (sko12SerialChild && sko12SerialChild.exitCode === null) {
+    try { sko12SerialChild.kill(); } catch (e) {}
+    sko12SerialChild = null;
+    log("SKO-12 modo SCA: porta serial fechada pelo agente e devolvida ao SCA.");
   }
-  scaArquivosLast = atual;
-}
-function scaBancoDiagnostico() {
-  if (process.platform !== "win32" || CONFIG.sko12_diagnostico_sca === false) return;
-  var mdb = path.join(path.dirname(sko12ExePath()), "dados.mdb");
-  var ps32 = path.join(process.env.SystemRoot || "C:\\Windows", "SysWOW64", "WindowsPowerShell", "v1.0", "powershell.exe");
-  var script = "$ErrorActionPreference='Stop'; try { " +
-    "$c = New-Object -ComObject ADODB.Connection; " +
-    "$c.Open('Provider=Microsoft.Jet.OLEDB.4.0;Data Source=" + mdb.replace(/'/g, "''") + ";Mode=Read;'); " +
-    "$t = $c.OpenSchema(20); while (-not $t.EOF) { " +
-    "if ($t.Fields.Item('TABLE_TYPE').Value -eq 'TABLE') { 'TABELA ' + $t.Fields.Item('TABLE_NAME').Value }; $t.MoveNext() }; " +
-    "$col = $c.OpenSchema(4); while (-not $col.EOF) { " +
-    "'COLUNA ' + $col.Fields.Item('TABLE_NAME').Value + '.' + $col.Fields.Item('COLUMN_NAME').Value; $col.MoveNext() }; " +
-    "$c.Close() } catch { 'ERRO-BANCO ' + $_.Exception.Message }";
-  childProcess.execFile(fs.existsSync(ps32) ? ps32 : "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
-    { windowsHide: true, timeout: 30000 }, function (err, stdout) {
-      var linhas = String(stdout || "").split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
-      log("Diagnostico SCA banco dados.mdb (somente nomes de tabelas/colunas, nenhum dado lido):");
-      if (!linhas.length) log("  sem resposta" + (err ? ": " + err.message : ""));
-      linhas.forEach(function (l) { log("  " + l); });
+  setTimeout(function () {
+    ensureSko12Teclado(true, function (activation) {
+      callback({ ok: activation.ok, modo: "sca", message: activation.message || null });
     });
-}
-if (sko12AutoStartEnabled()) {
-  setTimeout(scaDiagnostico, 4000);
-  setInterval(scaDiagnostico, 3000);
-  setTimeout(scaBancoDiagnostico, 8000);
+  }, 800);
 }
 
 log("=== Agente ALT FITNESS iniciado ===  alunos na copia local: " + (cache.students || []).length);
