@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-rawinput-7";
+var AGENT_BUILD = "sko12-rawinput-8";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -138,6 +138,9 @@ function findSko12Student(credential) {
  * tela Catraca em primeiro plano. Dentro de 3 segundos, a segunda via
  * recebe a mesma resposta sem liberar a catraca nem registrar de novo. */
 var lastIdentify = { key: "", at: 0, response: null };
+// Ultimo reconhecimento pelo teclado fisico, para a tela Catraca mostrar na tela
+// mesmo quando a captura acontece em segundo plano com o SCA Fit em primeiro plano.
+var lastSko12Access = null;
 function identifyKey(source, credential) {
   return source === "sko12" || source === "teclado" ? normalizeMatricula(credential) : "";
 }
@@ -371,7 +374,7 @@ http.createServer(function (req, res) {
     return;
   }
   if (url === "/status") {
-    return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: sko12Status() }));
+    return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: sko12Status(), ultimo_acesso_sko12: lastSko12Access }));
   }
   if (url === "/identificar" && req.method === "POST") {
     if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
@@ -409,6 +412,7 @@ http.createServer(function (req, res) {
             : findStudent(credential);
         if (!found) {
           if (source === "sko12" || source === "teclado") {
+            lastSko12Access = { at: new Date().toISOString(), matricula: credential, name: null, allowed: false, message: "Matricula nao encontrada no ALT FITNESS" };
             log("SKO-12: matricula " + credential + " nao encontrada no ALT FITNESS (" + (cache.students || []).length + " alunos na copia local). O SCA Fit nao foi alterado e continua com a leitura dele.");
           }
           res.writeHead(404);
@@ -428,6 +432,7 @@ http.createServer(function (req, res) {
         var identifyResponse = { ok: sent, allowed: result.allowed, name: student.name, message: result.message };
         if (dupKey) lastIdentify = { key: dupKey, at: Date.now(), response: identifyResponse };
         if (source === "sko12" || source === "teclado") {
+          lastSko12Access = { at: new Date().toISOString(), matricula: credential, name: student.name, allowed: result.allowed, message: result.message };
           log("SKO-12: matricula " + credential + " reconhecida no ALT FITNESS: " + student.name + " (" + (result.allowed ? "liberado" : "bloqueado: " + result.message) + ").");
         }
         res.end(JSON.stringify(identifyResponse));

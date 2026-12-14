@@ -215,6 +215,11 @@ describe("teclado SKO-12 pelo scaTeclado.exe do SCA", () => {
 
     // Matricula que nao existe no ALT FITNESS continua nao encontrada
     // (o SCA Fit segue com a leitura dele, sem interferencia).
+    // A tela Catraca consulta /status para mostrar o reconhecimento do
+    // teclado fisico mesmo quando a captura foi em segundo plano.
+    const status = await (await fetch(`http://127.0.0.1:${r.port}/status`, { headers: { origin: ORIGIN } })).json();
+    expect(status.ultimo_acesso_sko12).toMatchObject({ matricula: "123", name: "Aluno Teste", allowed: true });
+
     const missing = await identify("999", "sko12");
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: "aluno_nao_encontrado" });

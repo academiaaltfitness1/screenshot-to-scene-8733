@@ -64,6 +64,10 @@ describe("pacote do Agente Local", () => {
     expect(rawInput).toContain("Diagnostico tecla SKO12 HID");
     expect(rawInput).toContain("Diagnostico tecla injetada");
     expect(rawInput).toContain("descartado por pausa maior que 8s");
+    // rawinput-8: o agente guarda o ultimo reconhecimento do teclado fisico
+    // para a tela Catraca mostrar, mesmo com o SCA Fit em primeiro plano.
+    expect(source).toContain("ultimo_acesso_sko12");
+    expect(source).toContain("lastSko12Access");
     expect(ps1).toContain("Add-Type");
     expect(source).toContain("sko12-rawinput.ps1");
     const config = JSON.parse(await zip.file("agente-henry-altfitness/config.json")!.async("string"));
@@ -90,7 +94,7 @@ describe("pacote do Agente Local", () => {
     const zip = await JSZip.loadAsync(await readBlob(blob));
     const source = await zip.file("agente-henry-altfitness/agente-henry.js")!.async("string");
     expect(source).toContain(`var AGENT_BUILD = "${AGENT_BUILD}";`);
-    expect(AGENT_BUILD).toBe("sko12-rawinput-7");
+    expect(AGENT_BUILD).toBe("sko12-rawinput-8");
     expect(source).toContain("EADDRINUSE");
   });
 

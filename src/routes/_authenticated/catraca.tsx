@@ -54,6 +54,13 @@ function CatracaPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const keyboardBuffer = useRef("");
   const lastKeyAt = useRef(0);
+  // Ultimo reconhecimento do teclado fisico informado pelo agente local.
+  // A captura em segundo plano libera a catraca mesmo com o SCA Fit na frente;
+  // este aviso mostra na tela do ALT que o aluno foi reconhecido aqui tambem.
+  const [lastSko12Access, setLastSko12Access] = useState<{
+    at: string; matricula: string; name: string | null; allowed: boolean; message: string;
+  } | null>(null);
+  const lastSko12SeenAt = useRef<string | null>(null);
 
 
   useEffect(() => {
@@ -76,6 +83,34 @@ function CatracaPage() {
       document.removeEventListener("visibilitychange", focusAltReader);
     };
   }, [f.allow_sko12]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function checkLastSko12Access() {
+      try {
+        const response = await fetch("http://127.0.0.1:3001/status", { cache: "no-store" });
+        const result = await response.json().catch(() => ({}));
+        const access = result?.ultimo_acesso_sko12;
+        if (cancelled || !access?.at || access.at === lastSko12SeenAt.current) return;
+        const firstCheck = lastSko12SeenAt.current === null;
+        lastSko12SeenAt.current = access.at;
+        setLastSko12Access(access);
+        // Na abertura da tela so mostra o cartao, sem aviso repetido de acesso antigo.
+        if (!firstCheck && Date.now() - new Date(access.at).getTime() < 60_000) {
+          if (access.allowed && access.name) {
+            toast.success("SKO-12 reconhecido no ALT FITNESS: " + access.name + " (matrícula " + access.matricula + "). Catraca liberada.", { duration: 10000 });
+          } else if (access.name) {
+            toast.error("SKO-12 reconhecido no ALT FITNESS: " + access.name + " (matrícula " + access.matricula + "). " + access.message, { duration: 10000 });
+          } else {
+            toast.error("SKO-12: matrícula " + access.matricula + " não encontrada no ALT FITNESS.", { duration: 10000 });
+          }
+        }
+      } catch { /* agente fechado: o selo de conexao ja avisa */ }
+    }
+    void checkLastSko12Access();
+    const timer = window.setInterval(checkLastSko12Access, 2000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, []);
 
   // O agente já abre o scaTeclado.exe do SCA sozinho ao iniciar. Ao entrar na tela, só confere:
   // se o programa já estiver aberto, o agente o mantém como está (o LED não apaga).
@@ -315,6 +350,19 @@ function CatracaPage() {
             </Button>
           </div>
         </section>
+
+        {lastSko12Access && (
+          <section className={"grid gap-1 rounded-lg border p-4 " + (lastSko12Access.allowed ? "border-green-500/50 bg-green-500/10" : "border-red-500/50 bg-red-500/10")}>
+            <h3 className="text-base font-bold">
+              {lastSko12Access.name
+                ? "Teclado SKO-12 reconhecido no ALT FITNESS: " + lastSko12Access.name
+                : "Teclado SKO-12: matrícula não encontrada no ALT FITNESS"}
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              Matrícula {lastSko12Access.matricula} · {fmtDateTime(lastSko12Access.at)} · {lastSko12Access.allowed ? "Catraca liberada pelo ALT FITNESS." : lastSko12Access.message}
+            </p>
+          </section>
+        )}
 
         <DynamicQrControl isAdmin={!!staff?.isAdmin} />
 
