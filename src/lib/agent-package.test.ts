@@ -59,6 +59,11 @@ describe("pacote do Agente Local", () => {
     expect(rawInput).toContain("WH_KEYBOARD_LL");
     expect(rawInput).toContain("LLKHF_INJECTED");
     expect(rawInput).toContain("CallNextHookEx");
+    // Diagnóstico rawinput-7: cada tecla fica no log, mesmo a que não vira
+    // dígito, para identificar código inesperado em um único teste físico.
+    expect(rawInput).toContain("Diagnostico tecla SKO12 HID");
+    expect(rawInput).toContain("Diagnostico tecla injetada");
+    expect(rawInput).toContain("descartado por pausa maior que 8s");
     expect(ps1).toContain("Add-Type");
     expect(source).toContain("sko12-rawinput.ps1");
     const config = JSON.parse(await zip.file("agente-henry-altfitness/config.json")!.async("string"));
@@ -85,7 +90,7 @@ describe("pacote do Agente Local", () => {
     const zip = await JSZip.loadAsync(await readBlob(blob));
     const source = await zip.file("agente-henry-altfitness/agente-henry.js")!.async("string");
     expect(source).toContain(`var AGENT_BUILD = "${AGENT_BUILD}";`);
-    expect(AGENT_BUILD).toBe("sko12-rawinput-6");
+    expect(AGENT_BUILD).toBe("sko12-rawinput-7");
     expect(source).toContain("EADDRINUSE");
   });
 
@@ -108,6 +113,10 @@ describe("pacote do Agente Local", () => {
     expect(startNode).toBeGreaterThan(setTitle);
     expect(bat).toContain(`netstat -ano ^| findstr /c:"127.0.0.1:3001 " ^| findstr LISTENING`);
     expect(bat).toContain('find /i "node.exe"');
+    // Capturadores órfãos do ALT são encerrados, com filtro restrito ao
+    // sko12-rawinput.ps1, sem fechar nenhum outro programa.
+    expect(bat).toContain("sko12-rawinput.ps1");
+    expect(bat).toContain("Get-CimInstance Win32_Process");
     expect(bat.toLowerCase()).not.toContain("scateclado");
     expect(bat.toLowerCase()).not.toContain("sca fit");
   });

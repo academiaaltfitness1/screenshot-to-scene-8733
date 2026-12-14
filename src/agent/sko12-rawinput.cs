@@ -118,7 +118,14 @@ public sealed class Sko12RawInput : NativeWindow
             {
                 KBDLLHOOKSTRUCT k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
                 bool injected = (k.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0;
-                if (injected) ProcessKey((int)k.vkCode, injectedDigits, ref injectedLastKey, "teclas injetadas pelo scaTeclado.exe (serial)");
+                if (injected)
+                {
+                    // Diagnostico (rawinput-7): registra cada tecla injetada,
+                    // mesmo as que nao viram digito, para identificar codigos
+                    // inesperados (ex.: o "0" do SKO-12) em um unico teste.
+                    WriteLog("Diagnostico tecla injetada: vk=" + k.vkCode + " scan=" + k.scanCode + " flags=" + k.flags + ".");
+                    ProcessKey((int)k.vkCode, injectedDigits, ref injectedLastKey, "teclas injetadas pelo scaTeclado.exe (serial)");
+                }
             }
         }
         catch (Exception ex) { WriteLog("Erro no observador de teclas injetadas: " + ex.Message); }
@@ -191,7 +198,13 @@ public sealed class Sko12RawInput : NativeWindow
         {
             lock (bufferLock)
             {
-                if ((DateTime.UtcNow - last).TotalSeconds > 8) buffer.Length = 0;
+                if ((DateTime.UtcNow - last).TotalSeconds > 8)
+                {
+                    // Diagnostico (rawinput-7): o descarte por pausa maior
+                    // que 8s entre digitos era silencioso; agora fica no log.
+                    if (buffer.Length > 0) WriteLog("Diagnostico: buffer \"" + buffer.ToString() + "\" descartado por pausa maior que 8s entre digitos (" + origin + ").");
+                    buffer.Length = 0;
+                }
                 if (buffer.Length < 20) buffer.Append(d);
                 last = DateTime.UtcNow;
             }
@@ -238,6 +251,10 @@ public sealed class Sko12RawInput : NativeWindow
             if ((k.Flags & RI_KEY_BREAK) != 0) return;
             if (MatchesDevice(deviceName))
             {
+                // Diagnostico (rawinput-7): registra cada tecla do SKO-12,
+                // mesmo as que nao viram digito, para identificar codigos
+                // inesperados (ex.: o "0" do SKO-12) em um unico teste.
+                WriteLog("Diagnostico tecla SKO12 HID: vk=" + k.VKey + " make=" + k.MakeCode + " flags=" + k.Flags + ".");
                 ProcessKey(k.VKey, digits, ref lastKey, "HID " + deviceName);
             }
             else

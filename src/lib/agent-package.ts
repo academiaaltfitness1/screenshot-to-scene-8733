@@ -78,6 +78,11 @@ taskkill /f /im cmd.exe /fi "WINDOWTITLE eq Administrator: Agente Catraca - ALT 
 for /f "tokens=5" %%p in ('netstat -ano ^| findstr /c:"127.0.0.1:3001 " ^| findstr LISTENING') do (
   tasklist /fi "PID eq %%p" | find /i "node.exe" >nul && taskkill /f /pid %%p >nul 2>nul
 )
+rem Fecha capturadores SKO-12 orfaos de aberturas anteriores do agente.
+rem O capturador roda em powershell.exe e sobrevivia ao fechamento do agente,
+rem acumulando copias a cada reinicio. Filtro restrito ao sko12-rawinput.ps1
+rem do ALT FITNESS: nenhum outro programa e fechado.
+powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like '*sko12-rawinput.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>nul
 title Agente Catraca - ALT FITNESS
 where node >nul 2>nul
 if errorlevel 1 (
@@ -206,7 +211,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-rawinput-6";
+export const AGENT_BUILD = "sko12-rawinput-7";
 
 export const OUTDATED_AGENT_MESSAGE =
   "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +
