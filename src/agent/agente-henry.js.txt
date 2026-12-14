@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-rawinput-9";
+var AGENT_BUILD = "sko12-rawinput-10";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -668,42 +668,98 @@ if (sko12AutoStartEnabled()) {
 
 /* ---------------- Diagnostico somente leitura do caminho do SKO-12 ----------------
  * O SKO-12 fisico e serial (COM11) e so conversa com o scaTeclado.exe do SCA;
- * ele nao digita no Windows (confirmado no Bloco de Notas). Para descobrir como
+ * ele nao digita no Windows (confirmado no Bloco de Notas) e o scaTeclado.exe
+ * nao usa rede local (confirmado no diagnostico anterior). Para descobrir como
  * a matricula chega ao SCA Fit sem alterar nada nele, o agente apenas observa:
- * conexoes de rede locais dos programas sca*, titulos das janelas deles e o
- * horario/tamanho do banco dados.mdb. Nada e aberto, escrito ou encerrado.
+ * janelas (inclusive escondidas) dos programas sca*, arquivos da pasta do SCA
+ * que mudam, e os nomes das tabelas/colunas do dados.mdb (sem ler dados).
+ * Nada e escrito, aberto para escrita ou encerrado no SCA.
  */
 var scaDiagLast = "";
+var scaArquivosLast = null;
 function scaDiagnostico() {
   if (process.platform !== "win32" || CONFIG.sko12_diagnostico_sca === false) return;
-  var scaDir = path.dirname(sko12ExePath());
-  var arquivos = ["dados.mdb", "dados.ldb"].map(function (nome) {
-    try {
-      var st = fs.statSync(path.join(scaDir, nome));
-      return nome + " modificado=" + st.mtime.toISOString() + " tamanho=" + st.size;
-    } catch (e) { return nome + " nao encontrado"; }
-  }).join(" | ");
   var script = "$p = Get-Process | Where-Object { $_.ProcessName -like 'sca*' }; " +
     "$p | ForEach-Object { 'PROC ' + $_.ProcessName + '.exe pid=' + $_.Id + ' janela=[' + $_.MainWindowTitle + ']' }; " +
     "$ids = @($p | ForEach-Object { $_.Id }); " +
     "Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } | " +
     "ForEach-Object { 'TCP pid=' + $_.OwningProcess + ' ' + $_.LocalAddress + ':' + $_.LocalPort + ' -> ' + $_.RemoteAddress + ':' + $_.RemotePort + ' ' + $_.State }; " +
-    "Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } | " +
-    "ForEach-Object { 'UDP pid=' + $_.OwningProcess + ' ' + $_.LocalAddress + ':' + $_.LocalPort }";
+    "Add-Type -TypeDefinition @'\n" +
+    "using System; using System.Runtime.InteropServices; using System.Text;\n" +
+    "public class ScaJanelas {\n" +
+    "  public delegate bool EnumProc(IntPtr h, IntPtr l);\n" +
+    "  [DllImport(\"user32.dll\")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);\n" +
+    "  [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);\n" +
+    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);\n" +
+    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);\n" +
+    "  [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr h);\n" +
+    "  public static string Listar(int[] pids) {\n" +
+    "    var sb = new StringBuilder();\n" +
+    "    EnumWindows((h, l) => { uint pid; GetWindowThreadProcessId(h, out pid);\n" +
+    "      if (Array.IndexOf(pids, (int)pid) >= 0) {\n" +
+    "        var t = new StringBuilder(256); GetWindowText(h, t, 256);\n" +
+    "        var c = new StringBuilder(256); GetClassName(h, c, 256);\n" +
+    "        sb.AppendLine(\"JANELA pid=\" + pid + \" classe=[\" + c + \"] titulo=[\" + t + \"] visivel=\" + IsWindowVisible(h));\n" +
+    "      } return true; }, IntPtr.Zero);\n" +
+    "    return sb.ToString(); } }\n" +
+    "'@; [ScaJanelas]::Listar([int[]]$ids)";
   childProcess.execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
-    { windowsHide: true, timeout: 15000 }, function (err, stdout) {
+    { windowsHide: true, timeout: 20000 }, function (err, stdout) {
       var linhas = String(stdout || "").split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean).sort();
-      var atual = linhas.join("\n") + "\n" + arquivos;
-      if (atual === scaDiagLast) return;
+      var atual = linhas.join("\n");
+      if (!atual || atual === scaDiagLast) return;
       scaDiagLast = atual;
       log("Diagnostico SCA (somente leitura, nada alterado):");
       linhas.forEach(function (l) { log("  " + l); });
-      log("  " + arquivos);
+    });
+  scaArquivosDiagnostico();
+}
+function scaArquivosDiagnostico() {
+  var scaDir = path.dirname(sko12ExePath());
+  var atual = {};
+  try {
+    fs.readdirSync(scaDir).forEach(function (nome) {
+      if (nome === "dados.mdb" || nome === "dados.ldb") return;
+      try {
+        var st = fs.statSync(path.join(scaDir, nome));
+        if (st.isFile()) atual[nome] = st.mtimeMs + ":" + st.size;
+      } catch (e) {}
+    });
+  } catch (e) { return; }
+  if (scaArquivosLast) {
+    Object.keys(atual).forEach(function (nome) {
+      if (scaArquivosLast[nome] !== atual[nome]) {
+        log("Diagnostico SCA arquivo mudou (somente leitura): " + nome + " " + atual[nome]);
+      }
+    });
+  }
+  scaArquivosLast = atual;
+}
+function scaBancoDiagnostico() {
+  if (process.platform !== "win32" || CONFIG.sko12_diagnostico_sca === false) return;
+  var mdb = path.join(path.dirname(sko12ExePath()), "dados.mdb");
+  var ps32 = path.join(process.env.SystemRoot || "C:\\Windows", "SysWOW64", "WindowsPowerShell", "v1.0", "powershell.exe");
+  var script = "$ErrorActionPreference='Stop'; try { " +
+    "$c = New-Object -ComObject ADODB.Connection; " +
+    "$c.Open('Provider=Microsoft.Jet.OLEDB.4.0;Data Source=" + mdb.replace(/'/g, "''") + ";Mode=Read;'); " +
+    "$t = $c.OpenSchema(20); while (-not $t.EOF) { " +
+    "if ($t.Fields.Item('TABLE_TYPE').Value -eq 'TABLE') { 'TABELA ' + $t.Fields.Item('TABLE_NAME').Value }; $t.MoveNext() }; " +
+    "$col = $c.OpenSchema(4); while (-not $col.EOF) { " +
+    "'COLUNA ' + $col.Fields.Item('TABLE_NAME').Value + '.' + $col.Fields.Item('COLUMN_NAME').Value; $col.MoveNext() }; " +
+    "$c.Close() } catch { 'ERRO-BANCO ' + $_.Exception.Message }";
+  childProcess.execFile(fs.existsSync(ps32) ? ps32 : "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+    { windowsHide: true, timeout: 30000 }, function (err, stdout) {
+      var linhas = String(stdout || "").split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+      log("Diagnostico SCA banco dados.mdb (somente nomes de tabelas/colunas, nenhum dado lido):");
+      if (!linhas.length) log("  sem resposta" + (err ? ": " + err.message : ""));
+      linhas.forEach(function (l) { log("  " + l); });
     });
 }
 if (sko12AutoStartEnabled()) {
   setTimeout(scaDiagnostico, 4000);
   setInterval(scaDiagnostico, 3000);
+  setTimeout(scaBancoDiagnostico, 8000);
 }
 
 log("=== Agente ALT FITNESS iniciado ===  alunos na copia local: " + (cache.students || []).length);

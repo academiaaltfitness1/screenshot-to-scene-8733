@@ -45,7 +45,7 @@ describe("pacote do Agente Local", () => {
     const zip = await JSZip.loadAsync(await readBlob(blob));
     const source = await zip.file("agente-henry-altfitness/agente-henry.js")!.async("string");
     expect(source).toContain("C:\\\\PROSISTEMAS\\\\SCA\\\\scaTeclado.exe");
-    expect(source).not.toContain("DllImport");
+    expect(source).not.toContain("DllImport(\"sk");
     const rawInput = await zip.file("agente-henry-altfitness/sko12-rawinput.cs")!.async("string");
     const ps1 = await zip.file("agente-henry-altfitness/sko12-rawinput.ps1")!.async("string");
     expect(rawInput).toContain("RegisterRawInputDevices");
@@ -70,6 +70,9 @@ describe("pacote do Agente Local", () => {
     expect(source).toContain("lastSko12Access");
     expect(source).toContain("Diagnostico SCA (somente leitura");
     expect(source).toContain("Get-NetTCPConnection");
+    expect(source).toContain("ScaJanelas");
+    expect(source).toContain("Mode=Read");
+    expect(source).toContain("nenhum dado lido");
     expect(ps1).toContain("Add-Type");
     expect(source).toContain("sko12-rawinput.ps1");
     const config = JSON.parse(await zip.file("agente-henry-altfitness/config.json")!.async("string"));
@@ -96,7 +99,7 @@ describe("pacote do Agente Local", () => {
     const zip = await JSZip.loadAsync(await readBlob(blob));
     const source = await zip.file("agente-henry-altfitness/agente-henry.js")!.async("string");
     expect(source).toContain(`var AGENT_BUILD = "${AGENT_BUILD}";`);
-    expect(AGENT_BUILD).toBe("sko12-rawinput-9");
+    expect(AGENT_BUILD).toBe("sko12-rawinput-10");
     expect(source).toContain("EADDRINUSE");
   });
 

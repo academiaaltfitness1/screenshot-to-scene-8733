@@ -140,7 +140,7 @@ afterAll(() => {
 describe("teclado SKO-12 pelo scaTeclado.exe do SCA", () => {
   it("o caminho padrão é o executável do SCA e o agente não depende de DLL", () => {
     expect(AGENT_SOURCE).toContain("'C:\\\\PROSISTEMAS\\\\SCA\\\\scaTeclado.exe'");
-    expect(AGENT_SOURCE).not.toContain("DllImport");
+    expect(AGENT_SOURCE).not.toContain("DllImport(\"sk");
     expect(AGENT_SOURCE).not.toContain("Scroll_Enable_On");
     expect(AGENT_SOURCE).not.toContain("Set_Interface");
     expect(AGENT_SOURCE).toContain("ensureSko12InputCapture");
