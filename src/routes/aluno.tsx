@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Dumbbell, Wallet, LogOut, ShieldCheck } from "lucide-react";
+import { Dumbbell, Wallet, LogOut, ShieldCheck, Home, ClipboardList, LayoutGrid, QrCode, Trophy } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { StudentLogin } from "@/components/aluno/StudentLogin";
 import { ExerciseIllustration, StudentWorkoutExecution } from "@/components/aluno/StudentWorkoutExecution";
@@ -25,6 +25,8 @@ function StudentPortal() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [signedIn, setSignedIn] = useState(false);
+  const [tab, setTab] = useState<"home" | "pagamentos" | "treino" | "avaliacao" | "mais">("home");
+  const [showQr, setShowQr] = useState(false);
   const { data: profile } = useQuery({
     queryKey: ["student-portal-profile"],
     enabled: signedIn,
@@ -58,6 +60,26 @@ function StudentPortal() {
     refetchInterval: 30000,
   });
 
+  const { data: doneSessions = [] } = useQuery({
+    queryKey: ["student-done-sessions", profile?.id],
+    enabled: signedIn && !!profile?.id,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("workout_sessions")
+        .select("id,letter,status,finished_at").eq("status", "concluido")
+        .order("finished_at", { ascending: false }).limit(60);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const nextWorkout = (() => {
+    if (!workouts.length) return null;
+    const lastLetter = doneSessions[0]?.letter;
+    const idx = workouts.findIndex((w) => w.letter === lastLetter);
+    return workouts[(idx + 1) % workouts.length] ?? workouts[0];
+  })();
+  const openBills = bills.filter((b) => !b.paid_at);
+  const openTotal = openBills.reduce((sum, b) => sum + Number(b.amount || 0), 0);
+
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => {
       if (data.user?.app_metadata?.["kind"] === "student") setSignedIn(true);
@@ -77,35 +99,133 @@ function StudentPortal() {
     </main>
   );
 
+  const tabs = [
+    { id: "home" as const, label: "Home", icon: Home },
+    { id: "pagamentos" as const, label: "Pagamentos", icon: Wallet },
+    { id: "treino" as const, label: "Treino", icon: Dumbbell },
+    { id: "avaliacao" as const, label: "Avaliação", icon: ClipboardList },
+    { id: "mais" as const, label: "Mais", icon: LayoutGrid },
+  ];
+
   return (
-    <main className="min-h-screen bg-[#080808] px-4 py-6 text-white">
-      <div className="mx-auto max-w-3xl space-y-5">
-        <header className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#151515] p-4">
-          <div className="flex items-center gap-3"><img src={shark} alt="Mascote ALT FITNESS" className="h-16 w-16 object-contain"/><div><p className="text-xs font-bold tracking-[.25em] text-[#facc15]">ALT FITNESS</p><h1 className="text-2xl font-black">Olá, {profile?.name?.split(" ")[0] ?? "aluno"}!</h1><p className="text-xs text-zinc-400">Sua área do aluno</p></div></div>
-          <button onClick={logout} className="rounded-lg border border-white/15 p-2 text-zinc-300" aria-label="Sair"><LogOut size={19}/></button>
-        </header>
-        <section className="grid gap-3 sm:grid-cols-2">
-          <article className="rounded-xl border border-white/10 bg-[#151515] p-4"><p className="text-xs text-zinc-400">MATRÍCULA</p><p className="mt-1 text-xl font-bold">{profile?.matricula ?? "—"}</p><p className="mt-2 text-sm text-zinc-400">Situação: {profile?.status ?? "—"}</p></article>
-          <article className="rounded-xl border border-white/10 bg-[#151515] p-4"><p className="text-xs text-zinc-400">VALIDADE</p><p className="mt-1 text-xl font-bold">{profile?.valid_until ? new Date(profile.valid_until+"T12:00:00").toLocaleDateString("pt-BR") : "Consulte a recepção"}</p></article>
-        </section>
-        <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
-          <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Dumbbell className="text-[#facc15]"/> Meus treinos</h2>
-          {workouts.length ? <div className="space-y-3">{workouts.map(w=><article key={w.id} className="rounded-lg border border-white/10 bg-black p-3"><div className="flex items-center gap-2"><span className="rounded bg-[#facc15] px-2 py-1 font-black text-black">{w.letter}</span><h3 className="font-bold">{w.name}</h3></div>{w.notes && <p className="mt-2 text-sm text-zinc-400">{w.notes}</p>}<ul className="mt-3 space-y-2">{[...(w.workout_exercises??[])].sort((a,b)=>a.sort_order-b.sort_order).map(ex=><li key={ex.id} className="border-b border-white/5 pb-3 text-sm">
-  <div className="flex justify-between gap-3"><span className="min-w-0 flex-1 whitespace-normal break-words font-semibold">{ex.exercise}</span><span className="shrink-0 text-zinc-400">{ex.sets} × {ex.reps}</span></div>
-  <ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} />
-</li>)}</ul></article>)}</div> : <p className="text-sm text-zinc-400">Nenhuma ficha ativa cadastrada ainda.</p>}
-        </section>
-        <StudentMembershipQr />
-        <StudentWorkoutExecution workouts={workouts as any} />
-        {profile?.id && <StudentGoalProgress studentId={profile.id} />}
-        <StudentAttendanceHistory />
-        <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
-          <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Wallet className="text-[#facc15]"/> Minhas mensalidades</h2>
-          {bills.length ? <div className="space-y-2">{bills.map(b=><div key={b.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-black p-3 text-sm"><span>{b.description}<small className="block text-zinc-500">Vencimento: {new Date(b.due_date+"T12:00:00").toLocaleDateString("pt-BR")}</small></span><span className="text-right font-bold">R$ {Number(b.amount).toFixed(2).replace(".",",")}<small className={"block "+(b.paid_at?"text-emerald-400":"text-amber-300")}>{b.paid_at?"Pago":"Em aberto"}</small></span></div>)}</div> : <p className="text-sm text-zinc-400">Nenhum lançamento financeiro disponível.</p>}
-        </section>
-        {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} />}
-        <p className="flex items-center justify-center gap-2 text-center text-xs text-zinc-500"><ShieldCheck size={14}/> Seus dados são privados e visíveis apenas na sua conta.</p>
+    <main className="min-h-screen bg-[#080808] pb-24 text-white">
+      <header className="bg-[#111] px-4 pb-4 pt-5">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <img src={shark} alt="Mascote ALT FITNESS" className="h-14 w-14 object-contain" />
+            <div>
+              <p className="text-lg font-black leading-tight">{profile?.name ?? "Aluno"}</p>
+              <p className="text-xs text-zinc-400">Matrícula {profile?.matricula ?? "—"} · {profile?.status ?? ""}</p>
+            </div>
+          </div>
+          <button onClick={() => setTab("pagamentos")} className="text-right">
+            <span className="block text-[11px] text-zinc-400">Faturas pendentes</span>
+            <span className={"text-base font-black " + (openTotal > 0 ? "text-amber-300" : "text-emerald-400")}>
+              R$ {openTotal.toFixed(2).replace(".", ",")}
+            </span>
+          </button>
+        </div>
+      </header>
+
+      <div className="mx-auto max-w-3xl space-y-4 px-4 py-4">
+        {tab === "home" && (<>
+          <button onClick={() => setShowQr((v) => !v)} className="flex w-full items-center justify-between rounded-xl bg-[#facc15] p-4 font-black text-black">
+            <span>✓ Liberar Acesso por QR Code</span><QrCode />
+          </button>
+          {showQr && <StudentMembershipQr />}
+          <section className="overflow-hidden rounded-xl border border-white/10 bg-[#151515] text-center">
+            <img src={shark} alt="ALT FITNESS" className="mx-auto h-44 object-contain py-3" />
+            <p className="bg-[#facc15] py-2 font-black text-black">Seja bem-vindo, {profile?.name?.split(" ")[0] ?? "aluno"}!</p>
+          </section>
+          <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
+            <p className="flex items-center gap-2 font-bold"><Trophy className="text-[#facc15]" size={18} /> Sessões realizadas</p>
+            <p className="mt-1 text-3xl font-black text-[#facc15]">{doneSessions.length}<span className="text-lg text-zinc-400">/30</span></p>
+            <button onClick={() => setTab("treino")} className="mt-3 w-full rounded-lg border border-white/15 p-3 font-bold">
+              Próximo treino <span className="text-xl font-black text-[#facc15]">{nextWorkout?.letter ?? "—"}</span>
+              {nextWorkout?.name ? " · " + nextWorkout.name : ""}
+            </button>
+            {openBills[0] && <p className="mt-3 text-sm text-amber-300">Próximo vencimento: {new Date(openBills[openBills.length - 1].due_date + "T12:00:00").toLocaleDateString("pt-BR")}</p>}
+          </section>
+          {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} />}
+        </>)}
+
+        {tab === "pagamentos" && (<>
+          <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
+            <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Wallet className="text-[#facc15]" /> Pagamentos</h2>
+            {bills.length ? <div className="space-y-2">{bills.map((b) => (
+              <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-black p-3 text-sm">
+                <span>{b.description}<small className="block text-zinc-500">Vencimento: {new Date(b.due_date + "T12:00:00").toLocaleDateString("pt-BR")}</small></span>
+                <span className="text-right font-bold">R$ {Number(b.amount).toFixed(2).replace(".", ",")}
+                  <small className={"block " + (b.paid_at ? "text-emerald-400" : "text-amber-300")}>{b.paid_at ? "Pago" : "Em aberto"}</small></span>
+              </div>))}</div>
+            : <p className="text-sm text-zinc-400">Nenhum pagamento em aberto.</p>}
+          </section>
+          {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} />}
+        </>)}
+
+        {tab === "treino" && (<>
+          <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
+            <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Dumbbell className="text-[#facc15]" /> Treinos</h2>
+            {workouts.length ? <div className="space-y-3">{workouts.map((w) => (
+              <article key={w.id} className="rounded-lg border border-white/10 bg-black p-3">
+                <div className="flex items-center gap-2">
+                  <span className="rounded bg-[#facc15] px-2 py-1 font-black text-black">{w.letter}</span>
+                  <h3 className="font-bold">{w.name}</h3>
+                  <span className="ml-auto text-xs text-zinc-400">{(w.workout_exercises ?? []).length} exercícios</span>
+                </div>
+                {w.notes && <p className="mt-2 text-sm text-zinc-400">{w.notes}</p>}
+                <ul className="mt-3 space-y-2">{[...(w.workout_exercises ?? [])].sort((a, b) => a.sort_order - b.sort_order).map((ex) => (
+                  <li key={ex.id} className="border-b border-white/5 pb-3 text-sm">
+                    <div className="flex justify-between gap-3">
+                      <span className="min-w-0 flex-1 font-semibold">{ex.exercise}</span>
+                      <span className="shrink-0 text-zinc-400">{ex.sets} × {ex.reps}</span>
+                    </div>
+                    <ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} />
+                  </li>))}</ul>
+              </article>))}</div>
+            : <p className="text-sm text-zinc-400">Nenhuma ficha ativa cadastrada ainda.</p>}
+          </section>
+          <StudentWorkoutExecution workouts={workouts as any} />
+        </>)}
+
+        {tab === "avaliacao" && (<>
+          {profile?.id && <StudentGoalProgress studentId={profile.id} />}
+          <StudentAttendanceHistory />
+        </>)}
+
+        {tab === "mais" && (
+          <section className="space-y-2">
+            {[
+              ["Perfil", profile?.name ?? "—"],
+              ["Matrícula", String(profile?.matricula ?? "—")],
+              ["Situação", profile?.status ?? "—"],
+              ["Validade", profile?.valid_until ? new Date(profile.valid_until + "T12:00:00").toLocaleDateString("pt-BR") : "Consulte a recepção"],
+              ["Sessões realizadas", doneSessions.length + "/30"],
+            ].map(([label, value]) => (
+              <div key={label} className="flex items-center justify-between rounded-xl border border-white/10 bg-[#151515] p-4">
+                <span className="font-bold">{label}</span><span className="text-zinc-300">{value}</span>
+              </div>
+            ))}
+            <button onClick={logout} className="flex w-full items-center gap-2 rounded-xl border border-white/15 bg-[#151515] p-4 font-bold text-zinc-200">
+              <LogOut size={18} /> Deslogar
+            </button>
+            <p className="flex items-center justify-center gap-2 pt-2 text-center text-xs text-zinc-500">
+              <ShieldCheck size={14} /> Seus dados são privados e visíveis apenas na sua conta.
+            </p>
+          </section>
+        )}
       </div>
+
+      <nav className="fixed inset-x-0 bottom-0 border-t border-white/10 bg-[#111]">
+        <div className="mx-auto grid max-w-3xl grid-cols-5">
+          {tabs.map(({ id, label, icon: Icon }) => (
+            <button key={id} onClick={() => setTab(id)}
+              className={"flex flex-col items-center gap-1 py-3 text-[11px] font-bold " + (tab === id ? "text-[#facc15]" : "text-zinc-400")}>
+              <Icon size={21} />{label}
+            </button>
+          ))}
+        </div>
+      </nav>
     </main>
   );
 }
