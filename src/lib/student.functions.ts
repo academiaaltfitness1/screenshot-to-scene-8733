@@ -141,7 +141,7 @@ export const beginStudentActivation = createServerFn({ method: "POST" })
       return { ok: false as const, error: "Esta matrícula já possui acesso. Procure a recepção para redefinir a senha." };
     }
 
-    const internalEmail = student.id + "@students.altfitness.invalid";
+    const internalEmail = student.id + "@students.altfitness.com.br";
     const pinSalt = randomBytes(16);
     const pinHash = scryptSync(data.password, pinSalt, 64);
     const technicalPassword = randomBytes(48).toString("base64url");

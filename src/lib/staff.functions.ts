@@ -75,7 +75,7 @@ export const createEmployee = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertAdmin(context as never);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const email = data.email || `equipe-${crypto.randomUUID().slice(0, 8)}@altfitness.local`;
+    const email = data.email || `equipe-${crypto.randomUUID().slice(0, 8)}@equipe.altfitness.com.br`;
     const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
       email,
       password: data.password,
