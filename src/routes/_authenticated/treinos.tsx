@@ -15,6 +15,8 @@ import { errMsg } from "@/lib/format";
 import { StudentGoalManager } from "@/components/aluno/StudentGoalManager";
 import { StudentWorkoutHistoryReview } from "@/components/aluno/StudentWorkoutHistoryReview";
 import { ExerciseIllustration } from "@/components/aluno/StudentWorkoutExecution";
+import { useServerFn } from "@tanstack/react-start";
+import { searchYoutubeVideos } from "@/lib/youtube.functions";
 
 export const Route = createFileRoute("/_authenticated/treinos")({
   validateSearch: z.object({ studentId: z.string().optional() }),
@@ -223,6 +225,9 @@ function TreinosPage() {
   const [selectedRow, setSelectedRow] = useState(0);
   const [showDetails, setShowDetails] = useState(false);
   const [methodType, setMethodType] = useState<string | null>(null);
+  const [ytResults, setYtResults] = useState<{ id: string; title: string; channel: string; thumb: string }[]>([]);
+  const [ytBusy, setYtBusy] = useState(false);
+  const searchVideos = useServerFn(searchYoutubeVideos);
   const [saving, setSaving] = useState(false);
   const [templateKey, setTemplateKey] = useState("");
   const [copySource, setCopySource] = useState<string | null>(null);
@@ -533,9 +538,21 @@ function TreinosPage() {
                     {w.exercises[sel] && <div className="grid gap-1 rounded border border-border bg-card p-2 text-xs md:grid-cols-3">
                       <label>Descanso<input value={w.exercises[sel]!.rest} onChange={ev => updEx(i, sel, { rest: ev.target.value })} className="mt-0.5 h-8 w-full rounded border border-border bg-background px-2" /></label>
                       <label>Observação do exercício<input value={getTechnique(w.exercises[sel]!.method ?? "").text} onChange={ev => { const parsed = getTechnique(w.exercises[sel]!.method ?? ""); const marker = parsed.type ? `[[ALT_TECHNIQUE:${parsed.type}:${parsed.group}]]` : ""; updEx(i, sel, { method: [marker, ev.target.value].filter(Boolean).join(" | ") }); }} className="mt-0.5 h-8 w-full rounded border border-border bg-background px-2" placeholder="Opcional" /></label>
-                      <label>Link do YouTube<input value={w.exercises[sel]!.video_url ?? ""} onChange={ev => updEx(i, sel, { video_url: ev.target.value })} className="mt-0.5 h-8 w-full rounded border border-border bg-background px-2" placeholder="Opcional" /></label>
+                      <label>Vídeo do YouTube
+                        <span className="mt-0.5 flex gap-1">
+                          <input value={w.exercises[sel]!.video_url ?? ""} onChange={ev => updEx(i, sel, { video_url: ev.target.value })} className="h-8 min-w-0 flex-1 rounded border border-border bg-background px-2" placeholder="Cole o link ou busque →" />
+                          <Button type="button" size="sm" variant="accent" disabled={ytBusy || !w.exercises[sel]!.exercise.trim()} onClick={async () => { setYtBusy(true); try { setYtResults(await searchVideos({ data: { query: w.exercises[sel]!.exercise } })); } catch (e) { toast.error(errMsg(e)); } finally { setYtBusy(false); } }}>{ytBusy ? "Buscando..." : "Buscar vídeo"}</Button>
+                        </span>
+                      </label>
                     </div>}
 
+                    {ytResults.length > 0 && <div className="grid grid-cols-2 gap-1 rounded border border-border bg-card p-1 md:grid-cols-4">
+                      {ytResults.map(v => <button key={v.id} type="button" className="text-left hover:opacity-80" onClick={() => { updEx(i, sel, { video_url: "https://www.youtube.com/watch?v=" + v.id }); setYtResults([]); toast.success("Vídeo escolhido para este exercício. Salve a ficha para guardar."); }}>
+                        <img src={v.thumb} alt={v.title} className="aspect-video w-full rounded object-cover" />
+                        <span className="mt-0.5 line-clamp-2 block text-[10px] font-semibold leading-tight">{v.title}</span>
+                        <span className="block text-[10px] text-muted-foreground">{v.channel}</span>
+                      </button>)}
+                    </div>}
                     <div className="flex flex-wrap items-center gap-1">
                       <Button size="sm" variant="outline" onClick={() => { const next = [...w.exercises, newEx()]; upd(i, { exercises: next }); setSelectedRow(next.length - 1); }}><Plus /> Exercício</Button>
                       <Button size="sm" variant="accent" onClick={() => setMethodType(getTechnique(w.exercises[sel]?.method ?? "").type || "bi-set")}>Método</Button>
