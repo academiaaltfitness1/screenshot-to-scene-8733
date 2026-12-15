@@ -21,6 +21,25 @@ function publicClient() {
   });
 }
 
+
+async function hashPin(pin: string) {
+  const { randomBytes, scryptSync } = await import("node:crypto");
+  const salt = randomBytes(16);
+  return salt.toString("hex") + ":" + scryptSync(pin, salt, 64).toString("hex");
+}
+async function verifyPin(pin: string, stored: string) {
+  const { scryptSync, timingSafeEqual } = await import("node:crypto");
+  const [saltHex, hashHex] = stored.split(":");
+  if (!saltHex || !hashHex) return false;
+  const expected = Buffer.from(hashHex, "hex");
+  const actual = scryptSync(pin, Buffer.from(saltHex, "hex"), 64);
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+async function technicalPassword() {
+  const { randomBytes } = await import("node:crypto");
+  return randomBytes(48).toString("base64url");
+}
+
 /** Login by choosing a name from the team list: the e-mail never leaves the server. */
 export const staffSignIn = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) =>
@@ -42,6 +61,16 @@ export const staffSignIn = createServerFn({ method: "POST" })
     if (userError) return { ok: false as const, error: "Usuário não encontrado." };
     const email = u.user?.email;
     if (!email) return { ok: false as const, error: "Usuário não encontrado." };
+    const pinHash = (u.user?.app_metadata as { pin_hash?: string } | undefined)?.pin_hash;
+    if (pinHash) {
+      if (!(await verifyPin(data.password, pinHash))) return { ok: false as const, error: "Senha incorreta." };
+      const { data: link, error: linkError } = await supabaseAdmin.auth.admin.generateLink({ type: "magiclink", email });
+      const tokenHash = link.properties?.hashed_token;
+      if (!tokenHash || linkError) return { ok: false as const, error: "Não foi possível entrar agora. Tente novamente." };
+      const { data: s, error } = await publicClient().auth.verifyOtp({ token_hash: tokenHash, type: "magiclink" });
+      if (error || !s.session) return { ok: false as const, error: "Não foi possível entrar agora. Tente novamente." };
+      return { ok: true as const, access_token: s.session.access_token, refresh_token: s.session.refresh_token };
+    }
     const { data: s, error } = await publicClient().auth.signInWithPassword({ email, password: data.password });
     if (error || !s.session) return { ok: false as const, error: "Senha incorreta." };
     return { ok: true as const, access_token: s.session.access_token, refresh_token: s.session.refresh_token };
@@ -78,9 +107,9 @@ export const createEmployee = createServerFn({ method: "POST" })
     const email = data.email || `equipe-${crypto.randomUUID().slice(0, 8)}@equipe.altfitness.com.br`;
     const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
       email,
-      password: data.password,
+      password: await technicalPassword(),
       email_confirm: true,
-      app_metadata: { kind: "staff" },
+      app_metadata: { kind: "staff", pin_hash: await hashPin(data.password) },
       user_metadata: { full_name: data.full_name, cargo: data.cargo },
     });
     if (error || !created.user) throw new Error(error?.message.includes("already") ? "Este e-mail já está cadastrado." : error?.message ?? "Erro ao criar");
@@ -136,7 +165,11 @@ export const updateEmployee = createServerFn({ method: "POST" })
     }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     if (data.password) {
-      const { error } = await supabaseAdmin.auth.admin.updateUserById(data.userId, { password: data.password });
+      const { data: current } = await supabaseAdmin.auth.admin.getUserById(data.userId);
+      const { error } = await supabaseAdmin.auth.admin.updateUserById(data.userId, {
+        password: await technicalPassword(),
+        app_metadata: { ...(current.user?.app_metadata ?? {}), kind: "staff", pin_hash: await hashPin(data.password) },
+      });
       if (error) throw new Error(error.message);
     }
     const { error: profileError } = await supabaseAdmin.from("profiles")
