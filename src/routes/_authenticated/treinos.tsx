@@ -3,7 +3,7 @@ import { z } from "zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState, type PointerEvent } from "react";
 import { toast } from "sonner";
-import { Plus, Save, Trash2, X, Printer, Copy, ClipboardList } from "lucide-react";
+import { Plus, Save, Trash2, X, Printer, Copy, ClipboardList, ArrowUp, ArrowDown } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { ModuleBar } from "@/components/app/common";
@@ -109,8 +109,22 @@ function normalizeExerciseSearch(value: string) {
 function exerciseDisplayName(item: CatalogExercise) {
   return PT_LABELS[item.id] ?? item.name_en;
 }
+const MUSCLE_GROUPS: { label: string; terms: string[] }[] = [
+  { label: "TODOS", terms: [] },
+  { label: "ABDOME", terms: ["abs", "abdominal", "core", "oblique"] },
+  { label: "ANTEBRAÇO", terms: ["forearm", "wrist"] },
+  { label: "BÍCEPS", terms: ["biceps", "brachialis"] },
+  { label: "CORPO", terms: ["full body", "cardio"] },
+  { label: "COSTAS", terms: ["back", "lat", "trap", "rhomboid", "erector"] },
+  { label: "GLÚTEO", terms: ["glute"] },
+  { label: "OMBRO", terms: ["shoulder", "delt"] },
+  { label: "PEITO", terms: ["chest", "pec"] },
+  { label: "PERNA", terms: ["quad", "hamstring", "calf", "calves", "adductor", "abductor", "leg"] },
+  { label: "TRÍCEPS", terms: ["triceps"] },
+];
 function ExerciseLibraryPicker({ onSelect }: { onSelect: (name: string) => void }) {
   const [query, setQuery] = useState("");
+  const [group, setGroup] = useState("TODOS");
   const { data: exercises = [], isLoading, isError } = useQuery<CatalogExercise[]>({
     queryKey: ["repdb-exercise-illustrations"],
     queryFn: async () => {
@@ -126,7 +140,12 @@ function ExerciseLibraryPicker({ onSelect }: { onSelect: (name: string) => void 
   const aliases = Object.entries(PT_LIBRARY_TERMS)
     .filter(([pt]) => normalizedQuery && normalizeExerciseSearch(pt).includes(normalizedQuery))
     .flatMap(([, terms]) => terms.map(normalizeExerciseSearch));
+  const groupTerms = MUSCLE_GROUPS.find(g => g.label === group)?.terms ?? [];
   const matches = exercises.filter(item => {
+    if (groupTerms.length) {
+      const muscles = normalizeExerciseSearch([...(item.primary_muscles ?? []), item.body_part ?? "", item.category ?? ""].join(" "));
+      if (!groupTerms.some(term => muscles.includes(term))) return false;
+    }
     if (!normalizedQuery) return true;
     const haystack = normalizeExerciseSearch([
       item.name_en, item.name_es, exerciseDisplayName(item), item.equipment, item.body_part,
@@ -137,6 +156,7 @@ function ExerciseLibraryPicker({ onSelect }: { onSelect: (name: string) => void 
   const equipmentLabel = (value?: string) => value ? value.replace(/_/g, " ") : "Peso corporal";
   return <section className="rounded-lg border border-border bg-muted/20 p-3">
     <div className="mb-2"><h3 className="text-sm font-bold text-foreground">Biblioteca de exercícios · RepDB</h3><p className="text-xs text-muted-foreground">Os mesmos 708 exercícios usados nas ilustrações. Busque em português, inglês, músculo ou equipamento.</p></div>
+    <div className="mb-2 flex flex-wrap gap-1">{MUSCLE_GROUPS.map(g => <button key={g.label} type="button" onClick={() => setGroup(g.label)} className={"rounded border px-2 py-1 text-[11px] font-bold " + (group === g.label ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-accent")}>{g.label}</button>)}</div>
     <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Ex.: tríceps testa, barra W, halteres, peito..." className="h-10 text-sm" />
     <p className="my-2 text-xs text-muted-foreground">{isLoading ? "Carregando biblioteca..." : isError ? "Não foi possível carregar o catálogo. Verifique a conexão." : query.trim() ? matches.length + " resultado(s) de " + exercises.length + " exercícios" : exercises.length + " exercícios disponíveis"}</p>
     <div className="max-h-64 space-y-1 overflow-y-auto">
@@ -435,6 +455,10 @@ function TreinosPage() {
                             <span className="text-xs text-muted-foreground">{e.sets} × {e.reps}</span>{getTechnique(e.method ?? "").type && <span className="rounded bg-[#facc15]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#a16207]">{getTechnique(e.method ?? "").type.toUpperCase()}</span>}
                             <span className="text-xs text-muted-foreground">{opened ? "Recolher" : "Abrir"}</span>
                           </button>
+                          <div className="flex items-center justify-end gap-1 border-t border-border bg-muted/20 px-2 py-1">
+                            <Button type="button" size="sm" variant="ghost" disabled={k === 0} aria-label="Subir exercício" onClick={() => { const next=[...w.exercises]; [next[k-1],next[k]]=[next[k]!,next[k-1]!]; upd(i,{exercises:next}); setExpandedExercise(opened ? `${i}-${k-1}` : expandedExercise); }}><ArrowUp size={15} /> Subir</Button>
+                            <Button type="button" size="sm" variant="ghost" disabled={k === w.exercises.length - 1} aria-label="Descer exercício" onClick={() => { const next=[...w.exercises]; [next[k+1],next[k]]=[next[k]!,next[k+1]!]; upd(i,{exercises:next}); setExpandedExercise(opened ? `${i}-${k+1}` : expandedExercise); }}><ArrowDown size={15} /> Descer</Button>
+                          </div>
                           {opened && <div className="grid max-h-[min(54dvh,520px)] gap-3 overflow-y-auto border-t border-border p-3 lg:grid-cols-[minmax(0,1fr)_minmax(260px,340px)]">
                             <div className="grid min-w-0 grid-cols-2 gap-2">
                               <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Exercício</label><Input value={e.exercise} onChange={ev => updEx(i,k,{exercise:ev.target.value})} placeholder="Nome do exercício" /></div>
