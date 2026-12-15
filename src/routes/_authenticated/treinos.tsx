@@ -154,16 +154,13 @@ function ExerciseLibraryPicker({ onSelect }: { onSelect: (name: string) => void 
     return haystack.includes(normalizedQuery) || aliases.some(term => haystack.includes(term));
   });
   const equipmentLabel = (value?: string) => value ? value.replace(/_/g, " ") : "Peso corporal";
-  return <section className="rounded-lg border border-border bg-muted/20 p-3">
-    <div className="mb-2"><h3 className="text-sm font-bold text-foreground">Biblioteca de exercícios · RepDB</h3><p className="text-xs text-muted-foreground">Os mesmos 708 exercícios usados nas ilustrações. Busque em português, inglês, músculo ou equipamento.</p></div>
-    <div className="mb-2 flex flex-wrap gap-1">{MUSCLE_GROUPS.map(g => <button key={g.label} type="button" onClick={() => setGroup(g.label)} className={"rounded border px-2 py-1 text-[11px] font-bold " + (group === g.label ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-accent")}>{g.label}</button>)}</div>
-    <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Ex.: tríceps testa, barra W, halteres, peito..." className="h-10 text-sm" />
-    <p className="my-2 text-xs text-muted-foreground">{isLoading ? "Carregando biblioteca..." : isError ? "Não foi possível carregar o catálogo. Verifique a conexão." : query.trim() ? matches.length + " resultado(s) de " + exercises.length + " exercícios" : exercises.length + " exercícios disponíveis"}</p>
-    <div className="max-h-64 space-y-1 overflow-y-auto">
-      {matches.map(item => <button type="button" key={item.id} onClick={() => onSelect(exerciseDisplayName(item))} className="flex w-full flex-col rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent"><span className="whitespace-normal break-words text-sm font-semibold leading-snug">{exerciseDisplayName(item)}</span><span className="mt-0.5 text-xs text-muted-foreground">{(item.primary_muscles ?? []).join(", ").replace(/_/g, " ") || item.body_part || item.category} · {equipmentLabel(item.equipment)}</span></button>)}
-      {!isLoading && !matches.length && <p className="p-3 text-sm text-muted-foreground">Nenhum resultado. Tente pesquisar pelo músculo, equipamento ou nome em inglês.</p>}
-    </div>
-    <p className="mt-2 text-[10px] text-muted-foreground">Dados: <a className="underline" href="https://repdb.co" target="_blank" rel="noreferrer">Exercise data by RepDB</a>.</p>
+  return <section className="rounded border border-border bg-muted/20 p-2">
+    <div className="mb-1 flex flex-wrap gap-1">{MUSCLE_GROUPS.map(g => <button key={g.label} type="button" onClick={() => setGroup(g.label)} className={"rounded border px-1.5 py-0.5 text-[10px] font-bold " + (group === g.label ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-accent")}>{g.label}</button>)}</div>
+    <select aria-label="Escolher exercício" className="h-8 w-full rounded border border-border bg-background px-2 text-xs font-semibold" value="" onChange={e => { if (e.target.value) onSelect(e.target.value); }}>
+      <option value="">{isLoading ? "Carregando exercícios..." : isError ? "Não foi possível carregar" : `Escolher exercício (${matches.length}) — clique para abrir`}</option>
+      {matches.slice(0, 400).map(item => <option key={item.id} value={exerciseDisplayName(item)}>{exerciseDisplayName(item)}</option>)}
+    </select>
+    <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar exercício..." className="mt-1 h-7 text-xs" />
   </section>;
 }
 
@@ -419,7 +416,7 @@ function TreinosPage() {
           </>
         )}
       </ModuleBar>
-      {student && <div className="px-3 pt-3"><StudentGoalManager studentId={student} /><StudentWorkoutHistoryReview studentId={student} /></div>}
+      {student && showDetails && <div className="max-h-40 overflow-auto px-3 pt-2"><StudentGoalManager studentId={student} /><StudentWorkoutHistoryReview studentId={student} /></div>}
       <datalist id="ex-suggest">
         {SUGGESTIONS.map((s) => (
           <option key={s} value={s} />
@@ -428,7 +425,7 @@ function TreinosPage() {
       {!student ? (
         <p className="p-8 text-center text-muted-foreground">Selecione um aluno para montar a ficha de treino.</p>
       ) : (
-        <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-2 text-sm">
+        <div className="flex h-full min-h-0 flex-col gap-1 overflow-hidden p-2 text-sm">
           {plan.length === 0 ? <p className="text-muted-foreground">Nenhum treino. Clique em “Adicionar treino A”.</p> : (
             <>
               <div className="flex flex-wrap items-center gap-1 border-b border-border pb-1">
@@ -464,7 +461,7 @@ function TreinosPage() {
                 };
                 return <div className="grid min-h-0 gap-2 xl:grid-cols-[minmax(0,1fr)_300px]">
                   <section className="min-w-0 space-y-2">
-                    <div className="overflow-x-auto rounded border border-border">
+                    <div className="max-h-[42dvh] overflow-auto rounded border border-border">
                       <table className="w-full border-collapse text-xs">
                         <thead><tr className="bg-muted text-left">
                           <th className="border-b border-border px-2 py-1 w-12">Ordem</th>
@@ -536,7 +533,7 @@ function TreinosPage() {
                     </div>
                   </section>
                   <aside className="min-w-0 space-y-2">
-                    {w.exercises[sel]?.exercise.trim() && <div className="rounded border border-border bg-card p-2"><p className="mb-1 text-[11px] font-bold uppercase text-muted-foreground">Ilustração · {w.exercises[sel]!.exercise}</p><ExerciseIllustration exercise={w.exercises[sel]!.exercise} videoUrl={w.exercises[sel]!.video_url ?? null} /></div>}
+                    {w.exercises[sel]?.exercise.trim() && <div className="rounded border border-border bg-card p-1 [&_img]:mx-auto [&_img]:max-h-28 [&_img]:object-contain"><p className="mb-0.5 truncate text-[10px] font-bold uppercase text-muted-foreground">Ilustração · {w.exercises[sel]!.exercise}</p><ExerciseIllustration exercise={w.exercises[sel]!.exercise} videoUrl={w.exercises[sel]!.video_url ?? null} compact /></div>}
                     <ExerciseLibraryPicker onSelect={name => { const next = [...w.exercises, { ...newEx(), exercise: name }]; upd(i, { exercises: next }); setSelectedRow(next.length - 1); }} />
                   </aside>
                 </div>;
