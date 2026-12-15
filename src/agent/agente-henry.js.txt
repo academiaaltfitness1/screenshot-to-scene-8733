@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-12";
+var AGENT_BUILD = "sko12-serial-13";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -233,7 +233,16 @@ function send(text) {
 function clean(msg) {
   return String(msg).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\]\[+]/g, " ").slice(0, 32);
 }
+function somAcesso(liberado) {
+  if (process.platform !== "win32" || CONFIG.som_liberacao === false) return;
+  var script = liberado
+    ? "[console]::Beep(1400,220); [console]::Beep(1400,220); [console]::Beep(1800,350)"
+    : "[console]::Beep(500,450); [console]::Beep(500,450)";
+  childProcess.execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+    { windowsHide: true, timeout: 8000 }, function () {});
+}
 function release(message, index) {
+  somAcesso(true);
   var secs = Number(cfg("release_seconds", 5));
   // Preserva o quadro de comando original do agente; nao presumir codigos de sentido.
   return send((index || "01") + "+REON+00+" + CONFIG.codigo_liberar + "]" + secs + "]" + clean(message) + "]2");
@@ -244,11 +253,13 @@ function nextIndex() {
   return String(computerIndex).padStart(2, "0");
 }
 function releaseByComputer(message) {
+  somAcesso(true);
   var secs = Number(cfg("release_seconds", 5));
   var code = String(CONFIG.codigo_liberar_computador || "4");
   return send(nextIndex() + "+REON+00+" + code + "]" + secs + "]" + clean(message) + "]}1");
 }
 function deny(message, index) {
+  somAcesso(false);
   return send((index || "01") + "+REON+00+" + CONFIG.codigo_bloquear + "]" + CONFIG.segundos_aviso + "]" + clean(message) + "]1");
 }
 function handleMessage(text) {
@@ -350,6 +361,11 @@ http.createServer(function (req, res) {
       // O botao "Ativar teclado SKO 12" envia force=true: libera uma nova tentativa
       // depois de um erro. Nunca encerra nem reinicia um scaTeclado.exe ja aberto.
       var force = activationPayload.force === true;
+      if (sko12Modo === "alt" && !force) {
+        return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, already_active: true,
+          action: "teclado_no_alt", teclado: sko12Status(), serial: sko12SerialStatus() }));
+      }
+      if (force) sko12Modo = "sca";
       ensureSko12Teclado(force, function (activation) {
         if (!activation.ok) {
           res.writeHead(activation.error === "sko12_indisponivel" ? 500 : 503);

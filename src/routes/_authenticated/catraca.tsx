@@ -49,6 +49,8 @@ function CatracaPage() {
   const { data, isLoading } = useQuery({ ...settingsQuery, refetchInterval: 10_000 });
   const [f, setF] = useState<Partial<Settings>>({});
   const [cameraActive, setCameraActive] = useState(false);
+  const [monitorAluno, setMonitorAluno] = useState(false);
+  const [relogio, setRelogio] = useState(() => new Date());
   const [keyboardCode, setKeyboardCode] = useState("");
   const keyboardInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -66,6 +68,11 @@ function CatracaPage() {
   useEffect(() => {
     if (data) setF(data);
   }, [data]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setRelogio(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // O SKO-12/teclado wedge entrega as teclas à janela em primeiro plano.
   // Ao voltar para a janela ALT, recuperamos o foco do campo de leitura;
@@ -348,6 +355,9 @@ function CatracaPage() {
             <Button size="sm" onClick={() => release.mutate()} disabled={release.isPending}>
               <Unlock /> Liberar catraca remotamente
             </Button>
+            <Button size="sm" variant="outline" onClick={() => setMonitorAluno(true)}>
+              Tela do aluno (2º monitor)
+            </Button>
           </div>
         </section>
 
@@ -362,6 +372,33 @@ function CatracaPage() {
               Matrícula {lastSko12Access.matricula} · {fmtDateTime(lastSko12Access.at)} · {lastSko12Access.allowed ? "Catraca liberada pelo ALT FITNESS." : lastSko12Access.message}
             </p>
           </section>
+        )}
+
+
+        {monitorAluno && (
+          <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-black p-10 text-center text-white">
+            <p className="text-3xl font-black tracking-widest text-emerald-400">ALT FITNESS</p>
+            <p className="text-2xl text-white/70">
+              {relogio.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} · {relogio.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+            </p>
+            {lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 60_000 ? (
+              <>
+                <p className={"text-7xl font-black " + (lastSko12Access.allowed ? "text-emerald-400" : "text-red-400")}>
+                  {lastSko12Access.allowed ? "LIBERADO" : "ATENÇÃO"}
+                </p>
+                <p className="text-6xl font-bold">{lastSko12Access.name ?? "Matrícula " + lastSko12Access.matricula}</p>
+                <p className="max-w-3xl text-3xl text-white/80">
+                  {lastSko12Access.allowed ? "Bom treino! Pode passar na catraca." : lastSko12Access.message}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-6xl font-black">Bem-vindo!</p>
+                <p className="max-w-3xl text-3xl text-white/80">Digite sua matrícula no teclado de senhas para liberar a catraca.</p>
+              </>
+            )}
+            <Button variant="outline" onClick={() => setMonitorAluno(false)}>Fechar tela do aluno</Button>
+          </div>
         )}
 
         <DynamicQrControl isAdmin={!!staff?.isAdmin} />
