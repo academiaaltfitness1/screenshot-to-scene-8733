@@ -110,7 +110,7 @@ export const createEmployee = createServerFn({ method: "POST" })
       password: await technicalPassword(),
       email_confirm: true,
       app_metadata: { kind: "staff", pin_hash: await hashPin(data.password) },
-      user_metadata: { full_name: data.full_name, cargo: data.cargo },
+      user_metadata: { kind: "staff", full_name: data.full_name, cargo: data.cargo },
     });
     if (error || !created.user) throw new Error(error?.message.includes("already") ? "Este e-mail já está cadastrado." : error?.message ?? "Erro ao criar");
     const id = created.user.id;

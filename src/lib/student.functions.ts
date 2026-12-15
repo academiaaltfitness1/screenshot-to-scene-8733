@@ -150,7 +150,7 @@ export const beginStudentActivation = createServerFn({ method: "POST" })
       password: technicalPassword,
       email_confirm: true,
       app_metadata: { kind: "student" },
-      user_metadata: { student_id: student.id },
+      user_metadata: { kind: "student", student_id: student.id },
     });
     if (createError || !created.user) {
       console.error("[ALT ALUNO] Falha ao criar usuário de primeiro acesso:", createError?.message ?? "Usuário não retornado");
