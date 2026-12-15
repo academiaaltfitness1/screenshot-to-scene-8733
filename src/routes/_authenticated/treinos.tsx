@@ -209,6 +209,9 @@ function TreinosPage() {
   const [plan, setPlan] = useState<Workout[]>([]);
   const [activeWorkoutIndex, setActiveWorkoutIndex] = useState(0);
   const [expandedExercise, setExpandedExercise] = useState<string | null>(null);
+  const [selectedRow, setSelectedRow] = useState(0);
+  const [showDetails, setShowDetails] = useState(false);
+  const [methodType, setMethodType] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [templateKey, setTemplateKey] = useState("");
   const [copySource, setCopySource] = useState<string | null>(null);
@@ -425,80 +428,116 @@ function TreinosPage() {
       {!student ? (
         <p className="p-8 text-center text-muted-foreground">Selecione um aluno para montar a ficha de treino.</p>
       ) : (
-        <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-2 md:p-3">
+        <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-2 text-sm">
           {plan.length === 0 ? <p className="text-muted-foreground">Nenhum treino. Clique em “Adicionar treino A”.</p> : (
             <>
-              <div className="flex flex-wrap gap-2 border-b border-border pb-2">
-                {plan.map((w, i) => <button key={i} type="button" onClick={() => { setActiveWorkoutIndex(i); setExpandedExercise(null); }} className={`rounded-md border px-4 py-2 text-sm font-bold ${activeWorkoutIndex === i ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-accent"}`}>
-                  Treino {w.letter} <span className="ml-1 text-xs opacity-75">({w.exercises.filter(e => e.exercise.trim()).length})</span>
+              <div className="flex flex-wrap items-center gap-1 border-b border-border pb-1">
+                <button type="button" onClick={() => setShowDetails(true)} className={`rounded-t border px-3 py-1 text-xs font-bold ${showDetails ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card"}`}>Detalhes</button>
+                {plan.map((w, i) => <button key={i} type="button" onClick={() => { setShowDetails(false); setActiveWorkoutIndex(i); setSelectedRow(0); setMethodType(null); }} className={`rounded-t border px-3 py-1 text-xs font-bold ${!showDetails && activeWorkoutIndex === i ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-accent"}`}>
+                  Treino {w.letter} ({w.exercises.filter(e => e.exercise.trim()).length})
                 </button>)}
               </div>
-              {plan[activeWorkoutIndex] && (() => {
+              {showDetails ? (
+                <section className="space-y-2 rounded border border-border bg-card p-3">
+                  <h3 className="text-xs font-bold">Detalhes / observações para o aluno</h3>
+                  {plan.map((w, i) => <div key={i} className="grid gap-2 md:grid-cols-[180px_1fr]">
+                    <Input aria-label={"Nome do treino " + w.letter} className="h-8 text-xs font-semibold" value={w.name} onChange={e => upd(i, { name: e.target.value })} />
+                    <Input aria-label={"Observações do treino " + w.letter} className="h-8 text-xs" value={w.notes} onChange={e => upd(i, { notes: e.target.value })} placeholder={"Observações do treino " + w.letter} />
+                  </div>)}
+                </section>
+              ) : plan[activeWorkoutIndex] && (() => {
                 const w = plan[activeWorkoutIndex]!;
                 const i = activeWorkoutIndex;
-                return <div className="grid min-h-0 gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
-                  <section className="min-w-0 space-y-3">
-                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
-                      <span className="flex h-8 w-8 items-center justify-center rounded bg-accent font-bold text-accent-foreground">{w.letter}</span>
-                      <Input aria-label="Nome do treino" className="min-w-0 flex-1 font-semibold" value={w.name} onChange={e => upd(i, { name: e.target.value })} />
-                      <Button size="sm" variant="ghost" className="text-destructive" onClick={() => { const next=plan.filter((_,j)=>j!==i); setPlan(next); setActiveWorkoutIndex(Math.max(0,Math.min(i,next.length-1))); setExpandedExercise(null); }}><Trash2 /> Remover treino</Button>
+                const sel = Math.min(selectedRow, Math.max(0, w.exercises.length - 1));
+                const methodCount = methodType === "tri-set" ? 3 : methodType === "bi-set" || methodType === "super-set" ? 2 : 1;
+                const applyMethod = () => {
+                  if (!methodType) return;
+                  const next = [...w.exercises];
+                  while (next.length < sel + methodCount) next.push(newEx());
+                  const group = "alt" + Date.now().toString(36);
+                  for (let o = 0; o < methodCount; o++) {
+                    const t = next[sel + o]!;
+                    next[sel + o] = { ...t, method: methodType === "none" ? setTechniqueValue(t.method ?? "", "", "") : setTechniqueValue(t.method ?? "", methodType, group) };
+                  }
+                  upd(i, { exercises: next });
+                  toast.success(methodType === "none" ? "Método removido." : "Método aplicado aos exercícios selecionados.");
+                };
+                return <div className="grid min-h-0 gap-2 xl:grid-cols-[minmax(0,1fr)_300px]">
+                  <section className="min-w-0 space-y-2">
+                    <div className="overflow-x-auto rounded border border-border">
+                      <table className="w-full border-collapse text-xs">
+                        <thead><tr className="bg-muted text-left">
+                          <th className="border-b border-border px-2 py-1 w-12">Ordem</th>
+                          <th className="border-b border-border px-2 py-1">Exercício</th>
+                          <th className="border-b border-border px-2 py-1 w-16">Série</th>
+                          <th className="border-b border-border px-2 py-1 w-24">Repetições</th>
+                          <th className="border-b border-border px-2 py-1 w-24">Carga(s)</th>
+                          <th className="border-b border-border px-2 py-1 w-24">Método</th>
+                        </tr></thead>
+                        <tbody>
+                          {w.exercises.map((e, k) => {
+                            const tech = getTechnique(e.method ?? "").type;
+                            return <tr key={k} onClick={() => setSelectedRow(k)} className={k === sel ? "bg-primary/15" : "hover:bg-accent/40"}>
+                              <td className="border-b border-border px-2 py-0.5 font-bold">{k + 1}</td>
+                              <td className="border-b border-border px-1 py-0.5"><input list="ex-suggest" value={e.exercise} onFocus={() => setSelectedRow(k)} onChange={ev => updEx(i, k, { exercise: ev.target.value })} placeholder="Nome do exercício" className="h-7 w-full min-w-44 rounded bg-transparent px-1 font-semibold uppercase outline-none focus:bg-background" /></td>
+                              <td className="border-b border-border px-1 py-0.5"><input value={e.sets} onChange={ev => updEx(i, k, { sets: ev.target.value })} className="h-7 w-12 rounded bg-transparent px-1 text-center outline-none focus:bg-background" /></td>
+                              <td className="border-b border-border px-1 py-0.5"><input value={e.reps} onChange={ev => updEx(i, k, { reps: ev.target.value })} className="h-7 w-20 rounded bg-transparent px-1 text-center outline-none focus:bg-background" /></td>
+                              <td className="border-b border-border px-1 py-0.5"><input value={e.load} onChange={ev => updEx(i, k, { load: ev.target.value })} className="h-7 w-20 rounded bg-transparent px-1 outline-none focus:bg-background" /></td>
+                              <td className="border-b border-border px-2 py-0.5 font-bold text-[#a16207]">{tech ? tech.replace("-set", "-set").toUpperCase() : ""}</td>
+                            </tr>;
+                          })}
+                          {!w.exercises.length && <tr><td colSpan={6} className="px-3 py-4 text-center text-muted-foreground">Nenhum exercício. Clique no + ou escolha na biblioteca ao lado.</td></tr>}
+                        </tbody>
+                      </table>
                     </div>
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between"><h3 className="text-sm font-bold">Exercícios do treino {w.letter}</h3><span className="text-xs text-muted-foreground">{w.exercises.length} exercício(s)</span></div>
-                      {w.exercises.map((e,k) => {
-                        const key = `${i}-${k}`;
-                        const opened = expandedExercise === key;
-                        return <div key={key} className="overflow-hidden rounded-lg border border-border bg-card">
-                          <button type="button" onClick={() => setExpandedExercise(opened ? null : key)} className="flex w-full items-center gap-2 px-3 py-3 text-left hover:bg-accent/50">
-                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-muted text-xs font-bold">{k+1}</span>
-                            <span className="min-w-0 flex-1 truncate text-sm font-semibold">{e.exercise.trim() || "Novo exercício — informe o nome"}</span>
-                            <span className="text-xs text-muted-foreground">{e.sets} × {e.reps}</span>{getTechnique(e.method ?? "").type && <span className="rounded bg-[#facc15]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#a16207]">{getTechnique(e.method ?? "").type.toUpperCase()}</span>}
-                            <span className="text-xs text-muted-foreground">{opened ? "Recolher" : "Abrir"}</span>
-                          </button>
-                          <div className="flex items-center justify-end gap-1 border-t border-border bg-muted/20 px-2 py-1">
-                            <Button type="button" size="sm" variant="ghost" disabled={k === 0} aria-label="Subir exercício" onClick={() => { const next=[...w.exercises]; [next[k-1],next[k]]=[next[k]!,next[k-1]!]; upd(i,{exercises:next}); setExpandedExercise(opened ? `${i}-${k-1}` : expandedExercise); }}><ArrowUp size={15} /> Subir</Button>
-                            <Button type="button" size="sm" variant="ghost" disabled={k === w.exercises.length - 1} aria-label="Descer exercício" onClick={() => { const next=[...w.exercises]; [next[k+1],next[k]]=[next[k]!,next[k+1]!]; upd(i,{exercises:next}); setExpandedExercise(opened ? `${i}-${k+1}` : expandedExercise); }}><ArrowDown size={15} /> Descer</Button>
-                          </div>
-                          {opened && <div className="grid max-h-[min(54dvh,520px)] gap-3 overflow-y-auto border-t border-border p-3 lg:grid-cols-[minmax(0,1fr)_minmax(260px,340px)]">
-                            <div className="grid min-w-0 grid-cols-2 gap-2">
-                              <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Exercício</label><Input value={e.exercise} onChange={ev => updEx(i,k,{exercise:ev.target.value})} placeholder="Nome do exercício" /></div>
-                              {([["sets","Séries"],["reps","Repetições"],["load","Carga"],["rest","Descanso"]] as const).map(([field,label]) => <div key={field}><label className="mb-1 block text-xs font-semibold text-muted-foreground">{label}</label><Input value={e[field]} onChange={ev => updEx(i,k,{[field]:ev.target.value})} /></div>)}
-                              <div className="col-span-2"><label className="mb-2 block text-xs font-semibold text-muted-foreground">Técnicas avançadas · selecione uma opção</label><div className="flex flex-wrap gap-2">{TECHNIQUE_OPTIONS.map(option => { const selected = (getTechnique(e.method ?? "").type || "none") === option.value; return <Button key={option.value} type="button" size="sm" variant={selected ? "accent" : "outline"} aria-pressed={selected} className={selected ? "ring-2 ring-primary ring-offset-1" : ""} onClick={() => {
-                                const type = option.value;
-                                const count = type === "tri-set" ? 3 : type === "bi-set" || type === "super-set" ? 2 : 1;
-                                const nextExercises = [...w.exercises];
-                                if (type !== "none") while (nextExercises.length < k + count) nextExercises.push(newEx());
-                                const affected = Array.from({ length: type === "none" ? 1 : count }, (_, offset) => k + offset);
-                                const oldGroups = new Set(affected.map(index => getTechnique(nextExercises[index]?.method ?? "").group).filter(Boolean));
-                                if (oldGroups.size) {
-                                  for (let index = 0; index < nextExercises.length; index++) {
-                                    const parsed = getTechnique(nextExercises[index]!.method ?? "");
-                                    if (parsed.group && oldGroups.has(parsed.group)) nextExercises[index] = { ...nextExercises[index]!, method: setTechniqueValue(nextExercises[index]!.method ?? "", "", "") };
-                                  }
-                                }
-                                if (type !== "none") {
-                                  const group = count > 1 ? "alt" + Date.now().toString(36) : "single" + Date.now().toString(36);
-                                  for (let offset = 0; offset < count; offset++) {
-                                    const target = nextExercises[k + offset]!;
-                                    nextExercises[k + offset] = { ...target, method: setTechniqueValue(target.method ?? "", type, group) };
-                                  }
-                                }
-                                upd(i, { exercises: nextExercises });
-                              }}>{option.label}</Button>; })}</div><p className="mt-1 text-[11px] text-muted-foreground">Bi-set e super set vinculam 2 exercícios; tri-set vincula 3; drop set e cluster set são aplicados a 1 exercício.</p></div>
-                              <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Observações do exercício</label><Input value={getTechnique(e.method ?? "").text} onChange={ev => { const parsed = getTechnique(e.method ?? ""); const marker = parsed.type ? `[[ALT_TECHNIQUE:${parsed.type}:${parsed.group}]]` : ""; updEx(i,k,{method:[marker,ev.target.value].filter(Boolean).join(" | ")}); }} placeholder="Orientações adicionais (opcional)" /></div>
-                              <div className="col-span-2"><label className="mb-1 block text-xs font-semibold text-muted-foreground">Link do YouTube (opcional)</label><Input type="url" value={e.video_url ?? ""} onChange={ev => updEx(i,k,{video_url:ev.target.value})} placeholder="Cole aqui o link do vídeo" />{e.video_url?.trim() && <p className={`mt-1 text-[11px] ${isAllowedYoutubeUrl(e.video_url.trim()) ? "text-emerald-600" : "text-destructive"}`}>{isAllowedYoutubeUrl(e.video_url.trim()) ? "Link válido do YouTube." : "Link inválido. Use youtube.com ou youtu.be."}</p>}</div>
-                              <div className="col-span-2 flex flex-wrap items-center justify-between gap-2"><Button type="button" size="sm" variant="ghost" onClick={() => upd(i,{exercises:[...w.exercises,newEx()]})}><Plus /> Adicionar manualmente</Button><div className="flex gap-2"><Button type="button" size="sm" variant="accent" onClick={() => setExpandedExercise(k + 1 < w.exercises.length ? `${i}-${k+1}` : null)}>OK · {k + 1 < w.exercises.length ? "Próximo exercício" : "Finalizar lista"}</Button><Button type="button" size="sm" variant="ghost" className="text-destructive" onClick={() => { upd(i,{exercises:w.exercises.filter((_,j)=>j!==k)}); setExpandedExercise(null); }}><X /> Remover</Button></div></div>
-                            </div>
-                            <div className="min-w-0"><p className="mb-2 text-xs font-bold uppercase text-muted-foreground">Demonstração do exercício</p>{e.exercise.trim() ? <ExerciseIllustration exercise={e.exercise} videoUrl={e.video_url ?? null} /> : <div className="flex min-h-64 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground">Informe o nome para carregar a ilustração.</div>}</div>
-                          </div>}
-                        </div>;
-                      })}
-                      <Button size="sm" variant="outline" onClick={() => { const next=[...w.exercises,newEx()]; upd(i,{exercises:next}); setExpandedExercise(`${i}-${next.length-1}`); }}><Plus /> Adicionar exercício vazio</Button>
+
+                    {methodType !== null && <section className="rounded border-2 border-primary/50 bg-card p-2">
+                      <p className="mb-1 text-xs font-black">Método — escolha e confira os exercícios</p>
+                      <div className="mb-2 flex flex-wrap gap-3 text-xs font-bold">
+                        {[["none", "Único"], ["bi-set", "Bi-set"], ["tri-set", "Tri-set"], ["super-set", "Super-set"], ["drop-set", "Drop-set"], ["cluster-set", "Cluster-set"]].map(([value, label]) => (
+                          <label key={value} className="flex cursor-pointer items-center gap-1">
+                            <input type="radio" name="metodo" checked={methodType === value} onChange={() => setMethodType(value)} /> {label}
+                          </label>
+                        ))}
+                      </div>
+                      <div className="space-y-1">
+                        {Array.from({ length: methodCount }, (_, o) => {
+                          const k = sel + o;
+                          const e = w.exercises[k] ?? newEx();
+                          return <div key={o} className="grid grid-cols-[28px_1fr_56px_84px_84px] items-center gap-1 text-xs">
+                            <span className="font-black">{o + 1}º</span>
+                            <input list="ex-suggest" value={e.exercise} placeholder={"Exercício " + (o + 1)} onChange={ev => { const next = [...w.exercises]; while (next.length <= k) next.push(newEx()); next[k] = { ...next[k]!, exercise: ev.target.value }; upd(i, { exercises: next }); }} className="h-8 min-w-0 rounded border border-border bg-background px-2 font-semibold uppercase" />
+                            <input value={e.sets} aria-label="Séries" onChange={ev => { const next = [...w.exercises]; while (next.length <= k) next.push(newEx()); next[k] = { ...next[k]!, sets: ev.target.value }; upd(i, { exercises: next }); }} className="h-8 rounded border border-border bg-background px-1 text-center" />
+                            <input value={e.reps} aria-label="Repetições" onChange={ev => { const next = [...w.exercises]; while (next.length <= k) next.push(newEx()); next[k] = { ...next[k]!, reps: ev.target.value }; upd(i, { exercises: next }); }} className="h-8 rounded border border-border bg-background px-1 text-center" />
+                            <input value={e.load} aria-label="Carga" placeholder="Carga" onChange={ev => { const next = [...w.exercises]; while (next.length <= k) next.push(newEx()); next[k] = { ...next[k]!, load: ev.target.value }; upd(i, { exercises: next }); }} className="h-8 rounded border border-border bg-background px-1" />
+                          </div>;
+                        })}
+                      </div>
+                      <div className="mt-2 flex justify-end gap-2">
+                        <Button size="sm" variant="accent" onClick={applyMethod}>✓ Incluir método</Button>
+                        <Button size="sm" variant="outline" onClick={() => setMethodType(null)}>Fechar</Button>
+                      </div>
+                    </section>}
+
+                    {w.exercises[sel] && <div className="grid gap-1 rounded border border-border bg-card p-2 text-xs md:grid-cols-3">
+                      <label>Descanso<input value={w.exercises[sel]!.rest} onChange={ev => updEx(i, sel, { rest: ev.target.value })} className="mt-0.5 h-8 w-full rounded border border-border bg-background px-2" /></label>
+                      <label>Observação do exercício<input value={getTechnique(w.exercises[sel]!.method ?? "").text} onChange={ev => { const parsed = getTechnique(w.exercises[sel]!.method ?? ""); const marker = parsed.type ? `[[ALT_TECHNIQUE:${parsed.type}:${parsed.group}]]` : ""; updEx(i, sel, { method: [marker, ev.target.value].filter(Boolean).join(" | ") }); }} className="mt-0.5 h-8 w-full rounded border border-border bg-background px-2" placeholder="Opcional" /></label>
+                      <label>Link do YouTube<input value={w.exercises[sel]!.video_url ?? ""} onChange={ev => updEx(i, sel, { video_url: ev.target.value })} className="mt-0.5 h-8 w-full rounded border border-border bg-background px-2" placeholder="Opcional" /></label>
+                    </div>}
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Button size="sm" variant="outline" onClick={() => { const next = [...w.exercises, newEx()]; upd(i, { exercises: next }); setSelectedRow(next.length - 1); }}><Plus /> Exercício</Button>
+                      <Button size="sm" variant="accent" onClick={() => setMethodType(getTechnique(w.exercises[sel]?.method ?? "").type || "bi-set")}>Método</Button>
+                      <Button size="sm" variant="outline" disabled={sel === 0} onClick={() => { const next = [...w.exercises]; [next[sel - 1], next[sel]] = [next[sel]!, next[sel - 1]!]; upd(i, { exercises: next }); setSelectedRow(sel - 1); }}><ArrowUp size={15} /></Button>
+                      <Button size="sm" variant="outline" disabled={sel >= w.exercises.length - 1} onClick={() => { const next = [...w.exercises]; [next[sel + 1], next[sel]] = [next[sel]!, next[sel + 1]!]; upd(i, { exercises: next }); setSelectedRow(sel + 1); }}><ArrowDown size={15} /></Button>
+                      <Button size="sm" variant="ghost" className="text-destructive" disabled={!w.exercises.length} onClick={() => { upd(i, { exercises: w.exercises.filter((_, j) => j !== sel) }); setSelectedRow(Math.max(0, sel - 1)); }}><X /> Apagar</Button>
+                      <Button size="sm" variant="outline" onClick={() => window.print()}><Printer /> Impressão da Ficha</Button>
+                      <Button size="sm" variant="ghost" className="ml-auto text-destructive" onClick={() => { const next = plan.filter((_, j) => j !== i); setPlan(next); setActiveWorkoutIndex(Math.max(0, Math.min(i, next.length - 1))); }}><Trash2 /> Remover treino {w.letter}</Button>
                     </div>
-                    <div><label className="mb-1 block text-xs font-semibold text-muted-foreground">Observações do treino {w.letter}</label><Input value={w.notes} onChange={e => upd(i,{notes:e.target.value})} placeholder="Observações gerais deste treino" /></div>
                   </section>
                   <aside className="min-w-0 space-y-2">
-                    <ExerciseLibraryPicker onSelect={name => { const next=[...w.exercises,{...newEx(),exercise:name}]; upd(i,{exercises:next}); setExpandedExercise(`${i}-${next.length-1}`); }} />
+                    {w.exercises[sel]?.exercise.trim() && <div className="rounded border border-border bg-card p-2"><p className="mb-1 text-[11px] font-bold uppercase text-muted-foreground">Ilustração · {w.exercises[sel]!.exercise}</p><ExerciseIllustration exercise={w.exercises[sel]!.exercise} videoUrl={w.exercises[sel]!.video_url ?? null} /></div>}
+                    <ExerciseLibraryPicker onSelect={name => { const next = [...w.exercises, { ...newEx(), exercise: name }]; upd(i, { exercises: next }); setSelectedRow(next.length - 1); }} />
                   </aside>
                 </div>;
               })()}
