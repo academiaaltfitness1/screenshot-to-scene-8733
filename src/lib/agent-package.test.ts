@@ -100,7 +100,7 @@ describe("pacote do Agente Local", () => {
     const zip = await JSZip.loadAsync(await readBlob(blob));
     const source = await zip.file("agente-henry-altfitness/agente-henry.js")!.async("string");
     expect(source).toContain(`var AGENT_BUILD = "${AGENT_BUILD}";`);
-    expect(AGENT_BUILD).toBe("sko12-serial-14");
+    expect(AGENT_BUILD).toBe("sko12-serial-15");
     expect(source).toContain("EADDRINUSE");
   });
 
