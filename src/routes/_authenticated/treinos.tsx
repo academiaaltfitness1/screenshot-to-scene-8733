@@ -69,7 +69,21 @@ const TECHNIQUE_OPTIONS = [
 
 const newEx = (): Ex => ({ exercise: "", sets: "3", reps: "12", load: "", rest: "60s", video_url: "", method: "" });
 
-function isAllowedYoutubeUrl(value: string) { try { const url = new URL(value); return url.protocol === "https:" && ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com"].includes(url.hostname); } catch { return false; } }
+function normalizeYoutubeUrl(value: string) {
+  const raw = value.trim();
+  if (!raw) return "";
+  const withProtocol = /^https?:\/\//i.test(raw) ? raw : "https://" + raw.replace(/^www\./i, "www.");
+  try {
+    const url = new URL(withProtocol);
+    if (!["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com"].includes(url.hostname)) return "";
+    let id = "";
+    if (url.hostname === "youtu.be") id = url.pathname.split("/").filter(Boolean)[0] ?? "";
+    else if (url.pathname.startsWith("/shorts/") || url.pathname.startsWith("/live/") || url.pathname.startsWith("/embed/")) id = url.pathname.split("/").filter(Boolean)[1] ?? "";
+    else id = url.searchParams.get("v") ?? "";
+    return id ? "https://www.youtube.com/watch?v=" + id : "";
+  } catch { return ""; }
+}
+function isAllowedYoutubeUrl(value: string) { return !!normalizeYoutubeUrl(value); }
 
 type CatalogExercise = {
   id: string; name_en: string; name_es?: string; equipment?: string;
@@ -326,7 +340,7 @@ function TreinosPage() {
             reps: e.reps,
             load: e.load,
             rest: e.rest,
-            video_url: (e.video_url ?? "").trim() || null,
+            video_url: normalizeYoutubeUrl(e.video_url ?? "") || null,
             notes: (e.method ?? "").trim() || null,
             workout_id: nw.id,
             sort_order: k,
