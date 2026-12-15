@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-13";
+var AGENT_BUILD = "sko12-serial-14";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -235,10 +235,31 @@ function clean(msg) {
 }
 function somAcesso(liberado) {
   if (process.platform !== "win32" || CONFIG.som_liberacao === false) return;
-  var script = liberado
-    ? "[console]::Beep(1400,220); [console]::Beep(1400,220); [console]::Beep(1800,350)"
-    : "[console]::Beep(500,450); [console]::Beep(500,450)";
-  childProcess.execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+  // Liberado: toque profissional alto em duas notas. Bloqueado: nota unica,
+  // baixa e curta, para nao expor o aluno na academia.
+  var notas = liberado ? [[880, 180], [1318, 320]] : [[392, 220]];
+  var taxa = 44100, total = 0, i, j;
+  for (i = 0; i < notas.length; i++) total += Math.floor(taxa * notas[i][1] / 1000);
+  var dados = Buffer.alloc(44 + total * 2);
+  dados.write("RIFF", 0); dados.writeUInt32LE(36 + total * 2, 4); dados.write("WAVEfmt ", 8);
+  dados.writeUInt32LE(16, 16); dados.writeUInt16LE(1, 20); dados.writeUInt16LE(1, 22);
+  dados.writeUInt32LE(taxa, 24); dados.writeUInt32LE(taxa * 2, 28);
+  dados.writeUInt16LE(2, 32); dados.writeUInt16LE(16, 34);
+  dados.write("data", 36); dados.writeUInt32LE(total * 2, 40);
+  var pos = 44, volume = liberado ? 0.95 : 0.35;
+  for (i = 0; i < notas.length; i++) {
+    var freq = notas[i][0], amostras = Math.floor(taxa * notas[i][1] / 1000);
+    for (j = 0; j < amostras; j++) {
+      var envelope = Math.min(1, j / 800) * Math.min(1, (amostras - j) / 4000);
+      var valor = Math.round(Math.sin(2 * Math.PI * freq * j / taxa) * 32767 * volume * envelope);
+      dados.writeInt16LE(valor, pos); pos += 2;
+    }
+  }
+  var arquivo = path.join(DIR, liberado ? "som-liberado.wav" : "som-bloqueado.wav");
+  try { fs.writeFileSync(arquivo, dados); } catch (e) { return; }
+  childProcess.execFile("powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
+     "(New-Object System.Media.SoundPlayer '" + arquivo.replace(/'/g, "''") + "').PlaySync()"],
     { windowsHide: true, timeout: 8000 }, function () {});
 }
 function release(message, index) {
