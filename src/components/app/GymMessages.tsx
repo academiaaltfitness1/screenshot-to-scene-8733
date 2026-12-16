@@ -162,7 +162,9 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const [config, setConfig] = useState<Config>(() => loadConfig());
   const [customText, setCustomText] = useState("");
   const [birthdayName, setBirthdayName] = useState("");
-  const lastAutoAt = useRef(0);
+  const lastAutoAt = useRef<number>(
+    Number(localStorage.getItem("alt-gym-messages-last-auto") || Date.now()),
+  );
   const lastDailyKey = useRef("");
   const autoIndex = useRef(0);
   const autoBag = useRef<string[]>([]);
@@ -211,6 +213,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       const intervalMs = Math.max(5, config.intervalMinutes) * 60_000;
       if (Date.now() - lastAutoAt.current < intervalMs) return;
       lastAutoAt.current = Date.now();
+      localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current));
       let preset: Preset;
       if (config.randomMode) {
         // Aleatório sem repetir: sorteia todas as marcadas uma vez antes de recomeçar.
@@ -305,7 +308,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
 
           <div className="flex flex-wrap items-center gap-3 rounded border border-border p-2 text-sm">
             <label className="flex items-center gap-1 font-semibold">
-              <input type="checkbox" checked={config.autoEnabled} onChange={(e) => { lastAutoAt.current = Date.now(); setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
+              <input type="checkbox" checked={config.autoEnabled} onChange={(e) => { lastAutoAt.current = Date.now(); localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
               Anúncio automático a cada
             </label>
             <Input type="number" min={5} step={5} className="h-8 w-20" value={config.intervalMinutes} onChange={(e) => setConfig((c) => ({ ...c, intervalMinutes: Number(e.target.value) || 60 }))} />
