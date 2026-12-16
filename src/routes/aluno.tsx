@@ -29,7 +29,7 @@ function StudentPortal() {
   const queryClient = useQueryClient();
   const [signedIn, setSignedIn] = useState(false);
   const [splash, setSplash] = useState(true);
-  useEffect(() => { const t = setTimeout(() => setSplash(false), 3000); return () => clearTimeout(t); }, []);
+  useEffect(() => { const t = setTimeout(() => setSplash(false), 5000); return () => clearTimeout(t); }, []);
   const [tab, setTab] = useState<"home" | "pagamentos" | "treino" | "avaliacao" | "mais">("home");
   const [showQr, setShowQr] = useState(false);
   const { data: profile } = useQuery({
@@ -40,7 +40,7 @@ function StudentPortal() {
       if (error) throw error;
       return Array.isArray(data) ? data[0] ?? null : data;
     },
-    refetchInterval: 30000,
+    refetchInterval: 50000,
   });
   const { data: workouts = [] } = useQuery({
     queryKey: ["student-portal-workouts", profile?.id],
@@ -62,7 +62,7 @@ function StudentPortal() {
       if (error) throw error;
       return data ?? [];
     },
-    refetchInterval: 30000,
+    refetchInterval: 50000,
   });
 
   const { data: doneSessions = [] } = useQuery({
