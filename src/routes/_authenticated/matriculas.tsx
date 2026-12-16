@@ -543,18 +543,12 @@ function PlansTab({ plans }: { plans: Plan[] }) {
               </Field>
               <div className="grid grid-cols-3 gap-3">
                 <Field label="Modalidade">
-                  <Select value={edit.modality ?? "Musculação"} onValueChange={(v) => setEdit({ ...edit, modality: v })}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {["Musculação", "Muay Thai", "Kickboxing", "1 modalidade", "2 modalidades", "Todas as modalidades", "Outra"].map((m) => (
-                        <SelectItem key={m} value={m}>
-                          {m}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Input list="modalidades-alt" value={edit.modality ?? ""} onChange={(e) => setEdit({ ...edit, modality: e.target.value })} placeholder="Digite ou escolha" />
+                  <datalist id="modalidades-alt">
+                    {["Musculação", "Muay Thai", "1 modalidade", "2 modalidades", "Todas as modalidades"].map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
                 </Field>
                 <Field label="Meses">
                   <Input type="number" min={1} value={edit.months ?? 1} onChange={(e) => setEdit({ ...edit, months: Number(e.target.value) })} />
