@@ -55,11 +55,17 @@ function AuthPage() {
     },
   });
 
-  // A entrada da equipe exige senha novamente ao abrir a tela de login.
-  // A sessão anterior é encerrada para impedir entrada automática no Desktop.
+  // Se já existe sessão válida neste navegador, entra direto sem pedir
+  // a senha de novo (expandir/recarregar a tela não desloga).
   useEffect(() => {
-    lockDesktopSession();
-    void supabase.auth.signOut();
+    void (async () => {
+      const { data } = await supabase.auth.getSession();
+      if (data.session?.user && data.session.user.app_metadata?.["kind"] !== "student") {
+        unlockDesktopSession();
+        navigate({ to: "/painel", replace: true });
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function run(fn: () => Promise<void>) {

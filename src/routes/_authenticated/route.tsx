@@ -6,13 +6,8 @@ import { isDesktopSessionUnlocked, lockDesktopSession } from "@/lib/desktop-sess
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
   beforeLoad: async () => {
-    // A sessão do Supabase pode permanecer salva entre aberturas do PWA.
-    // Só liberamos o Desktop depois de uma senha digitada nesta abertura.
-    if (typeof window !== "undefined" && !isDesktopSessionUnlocked()) {
-      lockDesktopSession();
-      await supabase.auth.signOut();
-      throw redirect({ to: "/auth" });
-    }
+    // Sessão válida já entra direto: expandir/recarregar a tela não pede
+    // a senha de novo. Sair pelo botão Sair encerra a sessão.
     const { data } = await supabase.auth.getUser();
     if (!data.user) {
       lockDesktopSession();
