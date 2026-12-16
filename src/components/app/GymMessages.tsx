@@ -13,6 +13,7 @@ type Config = {
   intervalMinutes: number;
   randomMode: boolean;
   birthdayText: string;
+  volume: number;
 };
 
 const DEFAULTS: Config = {
@@ -40,6 +41,7 @@ const DEFAULTS: Config = {
     },
   ],
   autoEnabled: false,
+  volume: 100,
   intervalMinutes: 60,
   randomMode: true,
   birthdayText:
@@ -60,7 +62,7 @@ function loadConfig(): Config {
 }
 
 /** Voz 1 escolhida por Ademar: feminina, calma e acolhedora (pt-BR do computador). */
-export function speakGymMessage(text: string) {
+export function speakGymMessage(text: string, volumePercent = 100) {
   const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti");
   if (!("speechSynthesis" in window)) {
     toast.error("Este navegador não tem voz para anunciar. Abra no Chrome do computador da recepção.");
@@ -73,7 +75,7 @@ export function speakGymMessage(text: string) {
     utterance.lang = "pt-BR";
     utterance.rate = 0.95;
     utterance.pitch = 1.05;
-    utterance.volume = 1;
+    utterance.volume = Math.min(1, Math.max(0, volumePercent / 100));
     const voices = window.speechSynthesis.getVoices();
     const pt = voices.filter((v) => v.lang.toLowerCase().startsWith("pt"));
     const female = pt.find((v) => /maria|francisca|luciana|fernanda|camila|vitoria|vitória|female|feminina/i.test(v.name));
@@ -119,7 +121,7 @@ export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) 
     refetchInterval: 60_000,
   });
 
-  const speakPreset = (preset: Preset) => speakGymMessage(preset.text);
+  const speakPreset = (preset: Preset) => speakGymMessage(preset.text, config.volume);
 
   // Anúncio automático por intervalo + horários fixos diários.
   useEffect(() => {
@@ -180,6 +182,16 @@ export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) 
 
       {open && (
         <div className="grid gap-4">
+          <div className="flex flex-wrap items-center gap-3 rounded border border-primary/40 p-2 text-sm">
+            <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>
+            <input type="range" min={10} max={100} step={5} value={config.volume} className="w-56 accent-yellow-400"
+              onChange={(e) => setConfig((c) => ({ ...c, volume: Number(e.target.value) }))} />
+            <Button size="sm" variant="accent" onClick={() => speakGymMessage("Olá, pessoal da álti fitness! Teste de volume. Bom treino!", config.volume)}>
+              <Play /> Testar volume
+            </Button>
+            <span className="text-xs text-muted-foreground">Se ainda ficar baixo em 100%, aumente também o volume do Windows e do alto-falante da academia.</span>
+          </div>
+
           <div className="grid gap-2">
             {config.presets.map((preset) => (
               <div key={preset.id} className="grid gap-1 rounded border border-border p-2">
@@ -220,7 +232,7 @@ export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) 
           <div className="grid gap-1 rounded border border-border p-2">
             <p className="text-sm font-bold">Mensagem avulsa agora</p>
             <textarea className="min-h-14 rounded border border-border bg-background p-2 text-sm" value={customText} onChange={(e) => setCustomText(e.target.value)} placeholder="Escreva o aviso que a voz vai falar para todos..." />
-            <Button size="sm" variant="accent" className="w-fit" disabled={!customText.trim()} onClick={() => speakGymMessage(customText)}>
+            <Button size="sm" variant="accent" className="w-fit" disabled={!customText.trim()} onClick={() => speakGymMessage(customText, config.volume)}>
               <Play /> Falar mensagem avulsa
             </Button>
           </div>
@@ -241,7 +253,7 @@ export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) 
             <Input className="h-8 max-w-64" value={birthdayName} onChange={(e) => setBirthdayName(e.target.value)} placeholder="Nome do aniversariante" />
             <textarea className="min-h-16 rounded border border-border bg-background p-2 text-sm" value={config.birthdayText} onChange={(e) => setConfig((c) => ({ ...c, birthdayText: e.target.value }))} />
             <p className="text-xs text-muted-foreground">Use {"{nome}"} onde a voz deve falar o nome. Prévia: {birthdayMessage}</p>
-            <Button size="sm" variant="accent" className="w-fit" onClick={() => speakGymMessage(birthdayMessage)}>
+            <Button size="sm" variant="accent" className="w-fit" onClick={() => speakGymMessage(birthdayMessage, config.volume)}>
               <Play /> Falar feliz aniversário
             </Button>
           </div>
