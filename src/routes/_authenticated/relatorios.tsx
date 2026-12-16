@@ -91,7 +91,7 @@ function VencimentosReport() {
     setSelectedIds(allSelectableSelected ? [] : selectableRows.map((row) => row.id));
     setMessageIndex(0);
   };
-  const messageFor = (row: (typeof rows)[number]) => {
+  const messageTextFor = (row: (typeof rows)[number]) => {
     const name = row.students?.name ?? "aluno";
     const templateKey: keyof MessageTemplates = row.paid_at ? "recebidos" : row.due_date < today ? "vencidos" : row.due_date === today ? "hoje" : "a_vencer";
     const message = templates[templateKey]
@@ -101,8 +101,11 @@ function VencimentosReport() {
       .replaceAll("{vencimento}", fmtDate(row.due_date))
       .replaceAll("{chave_pix}", settings?.pix_key ?? "")
       .replaceAll("{pix}", settings?.pix_key ? ` Chave Pix: ${settings.pix_key}` : "");
+    return message;
+  };
+  const messageFor = (row: (typeof rows)[number]) => {
     const phone = phoneDigits(row.students?.whatsapp);
-    return `https://wa.me/${phone.length <= 11 ? "55" + phone : phone}?text=${encodeURIComponent(message)}`;
+    return `https://wa.me/${phone.length <= 11 ? "55" + phone : phone}?text=${encodeURIComponent(messageTextFor(row))}`;
   };
   const saveTemplates = async () => {
     setSavingTemplates(true);
@@ -173,6 +176,13 @@ function VencimentosReport() {
           <Badge variant="secondary">Selecionados: {selectedRows.length} de {selectableRows.length}</Badge>
           <Button size="sm" disabled={!selectedRows.length || messageIndex >= selectedRows.length} onClick={openNextSelectedMessage}><Send /> Abrir próxima conversa ({Math.max(0, selectedRows.length - messageIndex)})</Button>
         </ModuleBar>
+        {selectedRows[messageIndex] && (
+          <div className="rounded-lg border border-primary/50 bg-card p-3 text-sm">
+            <p className="font-bold">Próxima mensagem — {selectedRows[messageIndex].students?.name} ({selectedRows[messageIndex].paid_at ? "já pago" : selectedRows[messageIndex].due_date < today ? "venceu e não pagou" : selectedRows[messageIndex].due_date === today ? "vence hoje" : "vai vencer"}):</p>
+            <p className="mt-1 whitespace-pre-wrap">{messageTextFor(selectedRows[messageIndex])}</p>
+            <p className="mt-1 text-xs text-muted-foreground">Confira o texto aqui antes de clicar em “Abrir próxima conversa”. Para mudar o texto, use “Configurar mensagens”.</p>
+          </div>
+        )}
         {startDate && endDate && startDate > endDate && (
           <p className="text-sm text-destructive">A data inicial não pode ser posterior à data final.</p>
         )}
