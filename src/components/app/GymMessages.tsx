@@ -89,8 +89,8 @@ export function speakGymMessage(text: string) {
   }
 }
 
-export function GymMessages() {
-  const [open, setOpen] = useState(false);
+export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const [config, setConfig] = useState<Config>(() => loadConfig());
   const [customText, setCustomText] = useState("");
   const [birthdayName, setBirthdayName] = useState("");

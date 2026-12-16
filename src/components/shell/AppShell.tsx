@@ -1,7 +1,7 @@
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { LogOut, Unlock } from "lucide-react";
+import { LogOut, Megaphone, Unlock, X } from "lucide-react";
 import { toast } from "sonner";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;
@@ -11,6 +11,7 @@ import { MODULES, SHORTCUTS, TOOLBAR } from "@/lib/modules";
 import { AppMenuBar } from "./AppMenuBar";
 import { cn } from "@/lib/utils";
 import { lockDesktopSession } from "@/lib/desktop-session";
+import { GymMessages } from "@/components/app/GymMessages";
 
 export function useSignOut() {
   const queryClient = useQueryClient();
@@ -45,6 +46,7 @@ export function AppShell() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: settings } = useQuery(settingsQuery);
   const [releasingTurnstile, setReleasingTurnstile] = useState(false);
+  const [showMessages, setShowMessages] = useState(false);
 
   const releaseTurnstile = async () => {
     if (releasingTurnstile) return;
@@ -106,6 +108,7 @@ export function AppShell() {
             <div className="hidden text-xs opacity-80 md:block">
               <Clock />
             </div>
+            <div className="flex flex-col gap-1">
             <button
               type="button"
               onClick={releaseTurnstile}
@@ -116,10 +119,31 @@ export function AppShell() {
               <Unlock className="h-4 w-4" />
               {releasingTurnstile ? "ENVIANDO..." : "LIBERAR CATRACA"}
             </button>
+            <button
+              type="button"
+              onClick={() => setShowMessages(true)}
+              className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md border-2 border-white/40 bg-black/40 px-4 py-1.5 text-sm font-black text-white shadow transition hover:bg-black/60"
+            >
+              <Megaphone className="h-4 w-4" /> MENSAGENS
+            </button>
+            </div>
           </div>
         </div>
         <div className="h-1 bg-accent" />
       </header>
+
+      {showMessages && (
+        <div className="fixed inset-0 z-50 overflow-auto bg-black/60 p-4">
+          <div className="mx-auto max-w-4xl">
+            <div className="mb-2 flex justify-end">
+              <button type="button" onClick={() => setShowMessages(false)} className="inline-flex items-center gap-1 rounded-md bg-white px-3 py-1.5 text-sm font-bold text-black">
+                <X className="h-4 w-4" /> Fechar
+              </button>
+            </div>
+            <GymMessages defaultOpen />
+          </div>
+        </div>
+      )}
 
       <AppMenuBar />
 
