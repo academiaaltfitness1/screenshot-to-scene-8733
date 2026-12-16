@@ -12,6 +12,7 @@ import { AppMenuBar } from "./AppMenuBar";
 import { cn } from "@/lib/utils";
 import { lockDesktopSession } from "@/lib/desktop-session";
 import { GymMessages } from "@/components/app/GymMessages";
+import { OfflineMode } from "@/components/app/OfflineMode";
 
 export function useSignOut() {
   const queryClient = useQueryClient();
@@ -144,6 +145,8 @@ export function AppShell() {
           </div>
         </div>
       )}
+
+      <OfflineMode />
 
       <AppMenuBar />
 
