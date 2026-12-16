@@ -175,12 +175,12 @@ function StudentPortal() {
                 </div>
                 {w.notes && <p className="mt-2 text-sm text-zinc-400">{w.notes}</p>}
                 <ul className="mt-3 space-y-2">{[...(w.workout_exercises ?? [])].sort((a, b) => a.sort_order - b.sort_order).map((ex) => (
-                  <li key={ex.id} className="border-b border-white/5 pb-3 text-sm">
+                  <li key={ex.id} className="border-b border-white/5 pb-2 text-sm">
                     <div className="flex justify-between gap-3">
                       <span className="min-w-0 flex-1 font-semibold">{ex.exercise}</span>
                       <span className="shrink-0 text-zinc-400">{ex.sets} × {ex.reps}</span>
                     </div>
-                    <ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} />
+                    <details className="mt-1"><summary className="cursor-pointer text-xs font-bold text-[#facc15]">Ver demonstração</summary><ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} compact /></details>
                   </li>))}</ul>
               </article>))}</div>
             : <p className="text-sm text-zinc-400">Nenhuma ficha ativa cadastrada ainda.</p>}
