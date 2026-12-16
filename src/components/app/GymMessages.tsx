@@ -4,6 +4,35 @@ import { Cake, Megaphone, Play, Plus, Trash2, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { synthesizeSpeech } from "@/lib/tts.functions";
+import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio } from "@/assets/vozes";
+
+let currentAudio: HTMLAudioElement | null = null;
+/** Voz 1 escolhida por Ademar, gravada nas mensagens prontas. */
+const VOZ1_GRAVADA: Record<string, string> = {
+  organizacao: organizacaoAudio,
+  toalha: toalhaAudio,
+  fechamento: fechamentoAudio,
+  teste: testeAudio,
+};
+export function speakRecordedVoice1(key: string, volumePercent = 250) {
+  const url = VOZ1_GRAVADA[key];
+  if (!url) return false;
+  currentAudio?.pause();
+  const audio = new Audio(url);
+  audio.volume = 1;
+  currentAudio = audio;
+  try {
+    const ctx = new AudioContext();
+    const source = ctx.createMediaElementSource(audio);
+    const gain = ctx.createGain();
+    gain.gain.value = Math.min(4, Math.max(0.1, (volumePercent || 250) / 100));
+    source.connect(gain).connect(ctx.createDynamicsCompressor()).connect(ctx.destination);
+    void ctx.resume();
+  } catch { /* sem amplificação */ }
+  toast.success("Anunciando no alto-falante...");
+  void audio.play();
+  return true;
+}
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -64,7 +93,6 @@ function loadConfig(): Config {
 
 /** Voz 1 escolhida por Ademar: feminina, calma e acolhedora.
  * O áudio é gerado no servidor do ALT e toca no alto-falante do computador. */
-let currentAudio: HTMLAudioElement | null = null;
 export async function speakGymMessage(text: string, volumePercent = 100) {
   const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
   if (!spoken) return;
@@ -128,7 +156,11 @@ export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) 
     refetchInterval: 60_000,
   });
 
-  const speakPreset = (preset: Preset) => speakGymMessage(preset.text, config.volume);
+  const speakPreset = (preset: Preset) => {
+    const padrao = DEFAULTS.presets.find((d) => d.id === preset.id);
+    if (padrao && padrao.text === preset.text && speakRecordedVoice1(preset.id, config.volume)) return;
+    void speakGymMessage(preset.text, config.volume);
+  };
 
   // Anúncio automático por intervalo + horários fixos diários.
   useEffect(() => {
@@ -193,7 +225,7 @@ export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) 
             <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>
             <input type="range" min={50} max={400} step={10} value={config.volume} className="w-56 accent-yellow-400"
               onChange={(e) => setConfig((c) => ({ ...c, volume: Number(e.target.value) }))} />
-            <Button size="sm" variant="accent" onClick={() => speakGymMessage("Olá, pessoal da álti fitness! Teste de volume. Bom treino!", config.volume)}>
+            <Button size="sm" variant="accent" onClick={() => speakRecordedVoice1("teste", config.volume)}>
               <Play /> Testar volume
             </Button>
             <span className="text-xs text-muted-foreground">100% é o volume normal; acima disso amplifica, no nível do som da catraca. Baixe aqui se incomodar.</span>
