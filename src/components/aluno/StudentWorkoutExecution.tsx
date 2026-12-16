@@ -134,6 +134,8 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
   const [durations, setDurations] = useState<Record<string, string>>({});
   const [restTimers, setRestTimers] = useState<Record<string, number>>({});
   const [clock, setClock] = useState(Date.now());
+  const [doneIds, setDoneIds] = useState<string[]>([]);
+  const [currentIdx, setCurrentIdx] = useState(0);
   const { data: sessions = [] } = useQuery({
     queryKey: ["student-workout-history"],
     queryFn: async () => {
@@ -255,6 +257,7 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
       const { error } = await supabase.from("workout_set_logs").insert(rows);
       if (error) throw error;
       toast.success(status === "pulado" ? "Exercício marcado como pulado." : "Séries registradas.");
+      setDoneIds(v=>v.includes(ex.id)?v:[...v,ex.id]); setCurrentIdx(v=>v+1);
       await client.invalidateQueries({ queryKey: ["student-last-set-logs"] });
     } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível registrar o exercício."); }
     finally { setBusy(false); }
@@ -277,7 +280,8 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
     <h2 className="mb-3 text-lg font-extrabold">Executar treino e acompanhar histórico</h2>
     {sessionId && activeWorkout ? <div className="mb-4 rounded-lg border border-[#facc15]/40 bg-black p-3">
       <p className="font-bold text-[#facc15]">Em andamento · Treino {activeWorkout.letter} — {activeWorkout.name}</p>
-      <div className="mt-3 space-y-3">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map(ex=><details key={ex.id} className="rounded-lg border border-white/10 p-3">
+      <div className="mt-3 space-y-1">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map((ex,i)=><p key={ex.id} className={"text-sm "+(doneIds.includes(ex.id)?"text-emerald-400 line-through":i===currentIdx?"font-bold text-[#facc15]":"text-zinc-300")}>{doneIds.includes(ex.id)?"✓":i===currentIdx?"▶":"○"} {i+1}. {ex.exercise}</p>)}</div>
+      <div className="mt-3 space-y-3">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).filter((_,i)=>i===currentIdx).map(ex=><details key={ex.id} className="rounded-lg border border-white/10 p-3">
         <summary className="cursor-pointer break-words text-base font-bold leading-snug">{ex.exercise} <span className="text-xs font-semibold text-[#facc15]">· tocar para abrir/fechar</span></summary>
         {(() => {
           const technique = readTechnique(ex.notes);
@@ -316,7 +320,7 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
           })}
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
-          <button disabled={busy} onClick={()=>logExercise(ex)} className="rounded bg-[#facc15] px-3 py-2 text-sm font-bold text-black">Salvar séries</button>
+          <button disabled={busy} onClick={()=>logExercise(ex)} className="rounded bg-[#facc15] px-3 py-2 text-sm font-bold text-black">Concluir exercício e ir ao próximo</button>
           <button disabled={busy} onClick={()=>skipExercise(ex)} className="rounded border border-white/20 px-3 py-2 text-sm font-semibold text-zinc-200">Pular com motivo</button>
         </div>
       </details>)}</div>
