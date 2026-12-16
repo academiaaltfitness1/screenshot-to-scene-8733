@@ -133,13 +133,13 @@ export function AppShell() {
         <div className="h-1 bg-accent" />
       </header>
 
-      {showMessages && (
-        <div className="fixed inset-0 z-50 overflow-auto bg-black/60 p-4">
-          <div className="mx-auto max-w-4xl">
-            <GymMessages defaultOpen onClose={() => setShowMessages(false)} />
-          </div>
+      {/* Sempre montado (oculto quando fechado) para os horários fixos e o
+          anúncio automático continuarem funcionando com o painel fechado. */}
+      <div className={showMessages ? "fixed inset-0 z-50 overflow-auto bg-black/60 p-4" : "hidden"}>
+        <div className="mx-auto max-w-4xl">
+          <GymMessages defaultOpen onClose={() => setShowMessages(false)} />
         </div>
-      )}
+      </div>
 
       <OfflineMode />
 
