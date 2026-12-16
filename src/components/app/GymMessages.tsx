@@ -20,7 +20,7 @@ export function stopGymVoice() {
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   toast.success("Voz parada.");
 }
-export function speakRecordedVoice1(key: string, volumePercent = 250) {
+export function speakRecordedVoice1(key: string, volumePercent = 400) {
   const url = VOZ1_GRAVADA[key];
   if (!url) return false;
   currentAudio?.pause();
@@ -31,7 +31,7 @@ export function speakRecordedVoice1(key: string, volumePercent = 250) {
     const ctx = new AudioContext();
     const source = ctx.createMediaElementSource(audio);
     const gain = ctx.createGain();
-    gain.gain.value = Math.min(4, Math.max(0.1, (volumePercent || 250) / 100));
+    gain.gain.value = Math.min(6, Math.max(0.1, (volumePercent || 400) / 100));
     source.connect(gain).connect(ctx.createDynamicsCompressor()).connect(ctx.destination);
     void ctx.resume();
   } catch { /* sem amplificação */ }
@@ -77,7 +77,7 @@ const DEFAULTS: Config = {
     },
   ],
   autoEnabled: false,
-  volume: 250,
+  volume: 400,
   intervalMinutes: 60,
   randomMode: true,
   birthdayText:
@@ -102,7 +102,7 @@ function loadConfig(): Config {
 export async function speakGymMessage(text: string, volumePercent = 100) {
   const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
   if (!spoken) return;
-  const gainValue = Math.min(4, Math.max(0.1, (volumePercent || 250) / 100));
+  const gainValue = Math.min(6, Math.max(0.1, (volumePercent || 400) / 100));
   currentAudio?.pause();
   toast.success("Anunciando no alto-falante...");
   try {
@@ -229,7 +229,7 @@ export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) 
         <div className="grid gap-4">
           <div className="flex flex-wrap items-center gap-3 rounded border border-primary/40 p-2 text-sm">
             <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>
-            <input type="range" min={50} max={400} step={10} value={config.volume} className="w-56 accent-yellow-400"
+            <input type="range" min={50} max={600} step={10} value={config.volume} className="w-56 accent-yellow-400"
               onChange={(e) => setConfig((c) => ({ ...c, volume: Number(e.target.value) }))} />
             <Button size="sm" variant="accent" onClick={() => speakRecordedVoice1("teste", config.volume)}>
               <Play /> Testar volume
