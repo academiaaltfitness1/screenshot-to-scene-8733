@@ -499,9 +499,11 @@ function PlansTab({ plans }: { plans: Plan[] }) {
         <Button size="sm" variant="outline" onClick={() => setEdit({ months: 1, modality: "Musculação", active: true })}>
           <Plus /> Novo plano
         </Button>
-        <Button size="sm" variant="accent" disabled={seedFlyerPlans.isPending} onClick={() => seedFlyerPlans.mutate()}>
-          Cadastrar planos do panfleto
-        </Button>
+        {!["Mensal — 1 modalidade","Semestral — 1 modalidade","Anual — 1 modalidade","Combo mensal — 2 modalidades","Combo anual — 2 modalidades","Master — todas as modalidades"].every((name) => plans.some((plan) => plan.name === name)) && (
+          <Button size="sm" variant="accent" disabled={seedFlyerPlans.isPending} onClick={() => seedFlyerPlans.mutate()}>
+            Cadastrar planos do panfleto
+          </Button>
+        )}
       </ModuleBar>
       <table className={grid.table}>
         <thead className={grid.thead}>
