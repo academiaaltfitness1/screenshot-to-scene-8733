@@ -50,6 +50,7 @@ function VencimentosReport() {
   const [status, setStatus] = useState<StatusFilter>("regua");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [messageIndex, setMessageIndex] = useState(0);
+  const [customTexts, setCustomTexts] = useState<Record<string, string>>({});
   const [sentToday, setSentToday] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem(`alt-regua-enviados-${todayISO()}`) ?? "[]"); } catch { return []; }
   });
@@ -101,7 +102,7 @@ function VencimentosReport() {
       .replaceAll("{vencimento}", fmtDate(row.due_date))
       .replaceAll("{chave_pix}", settings?.pix_key ?? "")
       .replaceAll("{pix}", settings?.pix_key ? ` Chave Pix: ${settings.pix_key}` : "");
-    return message;
+    return customTexts[row.id] ?? message;
   };
   const messageFor = (row: (typeof rows)[number]) => {
     const phone = phoneDigits(row.students?.whatsapp);
@@ -179,8 +180,8 @@ function VencimentosReport() {
         {selectedRows[messageIndex] && (
           <div className="rounded-lg border border-primary/50 bg-card p-3 text-sm">
             <p className="font-bold">Próxima mensagem — {selectedRows[messageIndex].students?.name} ({selectedRows[messageIndex].paid_at ? "já pago" : selectedRows[messageIndex].due_date < today ? "venceu e não pagou" : selectedRows[messageIndex].due_date === today ? "vence hoje" : "vai vencer"}):</p>
-            <p className="mt-1 whitespace-pre-wrap">{messageTextFor(selectedRows[messageIndex])}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Confira o texto aqui antes de clicar em “Abrir próxima conversa”. Para mudar o texto, use “Configurar mensagens”.</p>
+            <Textarea className="mt-1" rows={3} value={messageTextFor(selectedRows[messageIndex])} onChange={(event) => setCustomTexts((current) => ({ ...current, [selectedRows[messageIndex].id]: event.target.value }))} />
+            <p className="mt-1 text-xs text-muted-foreground">Você pode ajustar o texto aqui mesmo, só para este aluno, antes de clicar em “Abrir próxima conversa”. Para mudar o texto padrão de todos, use “Configurar mensagens”.</p>
           </div>
         )}
         {startDate && endDate && startDate > endDate && (
