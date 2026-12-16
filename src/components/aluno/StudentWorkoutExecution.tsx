@@ -277,8 +277,8 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
     <h2 className="mb-3 text-lg font-extrabold">Executar treino e acompanhar histórico</h2>
     {sessionId && activeWorkout ? <div className="mb-4 rounded-lg border border-[#facc15]/40 bg-black p-3">
       <p className="font-bold text-[#facc15]">Em andamento · Treino {activeWorkout.letter} — {activeWorkout.name}</p>
-      <div className="mt-3 space-y-3">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map(ex=><div key={ex.id} className="rounded-lg border border-white/10 p-3">
-        <p className="break-words text-base font-bold leading-snug">{ex.exercise}</p>
+      <div className="mt-3 space-y-3">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map(ex=><details key={ex.id} className="rounded-lg border border-white/10 p-3">
+        <summary className="cursor-pointer break-words text-base font-bold leading-snug">{ex.exercise} <span className="text-xs font-semibold text-[#facc15]">· tocar para abrir/fechar</span></summary>
         {(() => {
           const technique = readTechnique(ex.notes);
           if (!technique.type) return null;
@@ -319,7 +319,7 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
           <button disabled={busy} onClick={()=>logExercise(ex)} className="rounded bg-[#facc15] px-3 py-2 text-sm font-bold text-black">Salvar séries</button>
           <button disabled={busy} onClick={()=>skipExercise(ex)} className="rounded border border-white/20 px-3 py-2 text-sm font-semibold text-zinc-200">Pular com motivo</button>
         </div>
-      </div>)}</div>
+      </details>)}</div>
       <button disabled={busy} onClick={finish} className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 p-3 font-bold text-white"><CheckCircle2 size={18}/> Concluir treino</button>
     </div> : <div className="space-y-2">{workouts.map(w=><div key={w.id} className="flex items-center justify-between gap-3 rounded-lg bg-black p-3">
       <div><p className="font-bold">Treino {w.letter} · {w.name}</p><p className="text-xs text-zinc-400">{w.workout_exercises.length} exercícios</p></div>
