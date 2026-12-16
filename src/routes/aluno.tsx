@@ -32,6 +32,8 @@ function StudentPortal() {
   useEffect(() => { const t = setTimeout(() => setSplash(false), 5000); return () => clearTimeout(t); }, []);
   const [tab, setTab] = useState<"home" | "pagamentos" | "treino" | "avaliacao" | "mais">("home");
   const [showQr, setShowQr] = useState(false);
+  const [photo, setPhoto] = useState<string | null>(null);
+  useEffect(() => { try { setPhoto(localStorage.getItem("alt-aluno-foto")); } catch {} }, []);
   const { data: profile } = useQuery({
     queryKey: ["student-portal-profile"],
     enabled: signedIn,
@@ -209,6 +211,11 @@ function StudentPortal() {
 
         {tab === "mais" && (
           <section className="space-y-2">
+            <div className="rounded-xl border border-white/10 bg-[#151515] p-4 text-center">
+              {photo ? <img src={photo} alt="Sua foto" className="mx-auto h-24 w-24 rounded-full object-cover" /> : <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-zinc-700 text-3xl font-black">{(profile?.name ?? "A").slice(0,1)}</div>}
+              <label className="mt-3 inline-block cursor-pointer rounded-lg bg-[#facc15] px-4 py-2 font-bold text-black">Colocar minha foto<input type="file" accept="image/*" className="hidden" onChange={(e)=>{const f=e.target.files?.[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{const v=String(r.result); setPhoto(v); try{localStorage.setItem("alt-aluno-foto",v);}catch{}}; r.readAsDataURL(f);}} /></label>
+              <p className="mt-2 text-xs text-zinc-400">A foto fica só neste aparelho, no seu aplicativo.</p>
+            </div>
             {[
               ["Perfil", profile?.name ?? "—"],
               ["Matrícula", String(profile?.matricula ?? "—")],
