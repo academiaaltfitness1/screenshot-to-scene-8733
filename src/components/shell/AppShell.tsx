@@ -11,7 +11,7 @@ import { MODULES, SHORTCUTS, TOOLBAR } from "@/lib/modules";
 import { AppMenuBar } from "./AppMenuBar";
 import { cn } from "@/lib/utils";
 import { lockDesktopSession } from "@/lib/desktop-session";
-import { GymMessages } from "@/components/app/GymMessages";
+import { BirthdayEntryPrompt, GymMessages } from "@/components/app/GymMessages";
 import { OfflineMode } from "@/components/app/OfflineMode";
 
 export function useSignOut() {
@@ -142,6 +142,7 @@ export function AppShell() {
       </div>
 
       <OfflineMode />
+      <BirthdayEntryPrompt />
 
       <AppMenuBar />
 
