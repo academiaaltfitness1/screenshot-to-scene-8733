@@ -75,7 +75,7 @@ export function speakRecordedVoice1(key: string, volumePercent = 400) {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-type Preset = { id: string; title: string; text: string; time: string; daily: boolean };
+type Preset = { id: string; title: string; text: string; time: string; daily: boolean; auto?: boolean };
 type Config = {
   presets: Preset[];
   autoEnabled: boolean;
@@ -205,13 +205,14 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         speakPreset(due);
         return;
       }
-      if (!config.autoEnabled || !config.presets.length) return;
+      const autoPresets = config.presets.filter((p) => p.auto ?? p.id !== "fechamento");
+      if (!config.autoEnabled || !autoPresets.length) return;
       const intervalMs = Math.max(5, config.intervalMinutes) * 60_000;
       if (Date.now() - lastAutoAt.current < intervalMs) return;
       lastAutoAt.current = Date.now();
       const preset = config.randomMode
-        ? config.presets[Math.floor(Math.random() * config.presets.length)]!
-        : config.presets[autoIndex.current++ % config.presets.length]!;
+        ? autoPresets[Math.floor(Math.random() * autoPresets.length)]!
+        : autoPresets[autoIndex.current++ % autoPresets.length]!;
       speakPreset(preset);
     }, 20_000);
     return () => window.clearInterval(timer);
@@ -275,6 +276,10 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                     <input type="checkbox" checked={preset.daily} onChange={(e) => updatePreset(preset.id, { daily: e.target.checked })} />
                     Todo dia às
                   </label>
+                  <label className="flex items-center gap-1 text-xs font-semibold">
+                    <input type="checkbox" checked={preset.auto ?? preset.id !== "fechamento"} onChange={(e) => updatePreset(preset.id, { auto: e.target.checked })} />
+                    No anúncio automático
+                  </label>
                   <Input type="time" className="h-8 w-28" value={preset.time} onChange={(e) => updatePreset(preset.id, { time: e.target.value, daily: true })} />
                   <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfig((c) => ({ ...c, presets: c.presets.filter((p) => p.id !== preset.id) }))}>
                     <Trash2 /> Apagar
@@ -299,7 +304,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
               <input type="checkbox" checked={config.randomMode} onChange={(e) => setConfig((c) => ({ ...c, randomMode: e.target.checked }))} />
               Mensagens aleatórias
             </label>
-            <span className="text-xs text-muted-foreground">Deixe esta tela aberta no computador da recepção para os anúncios tocarem no alto-falante.</span>
+            <span className="text-xs text-muted-foreground">Usa as mensagens marcadas “No anúncio automático” aqui em cima. Aleatórias sorteia uma delas; desmarcado, fala na ordem. Deixe o ALT aberto no computador da recepção.</span>
           </div>
 
           <div className="grid gap-1 rounded border border-border p-2">
