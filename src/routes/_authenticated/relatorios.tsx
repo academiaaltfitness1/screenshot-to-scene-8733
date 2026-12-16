@@ -28,9 +28,9 @@ export const Route = createFileRoute("/_authenticated/relatorios")({
 type StatusFilter = "todos" | "recebidos" | "hoje" | "a_vencer" | "vencidos" | "regua";
 type MessageTemplates = { a_vencer: string; hoje: string; vencidos: string; recebidos: string };
 const defaultTemplates: MessageTemplates = {
-  a_vencer: "Olá {nome}! Aqui é da {academia}. Sua mensalidade de {valor} vence em {vencimento}.{pix}",
-  hoje: "Olá {nome}! Aqui é da {academia}. Sua mensalidade de {valor} vence hoje ({vencimento}).{pix}",
-  vencidos: "Olá {nome}! Aqui é da {academia}. Sua mensalidade de {valor} venceu em {vencimento} e está em aberto.{pix}",
+  a_vencer: "Olá {nome}! Aqui é da {academia}. Passando para lembrar que sua mensalidade de {valor} vence em {vencimento}. Se quiser antecipar, pode pagar pelo Pix.{pix}",
+  hoje: "Olá {nome}! Aqui é da {academia}. Hoje é o vencimento da sua mensalidade de {valor}. Evite taxas e mantenha seu acesso liberado.{pix}",
+  vencidos: "Olá {nome}! Aqui é da {academia}. Sua mensalidade de {valor} venceu em {vencimento} e está em aberto. Regularize para continuar treinando sem interrupção.{pix}",
   recebidos: "Olá {nome}! Aqui é da {academia}. Confirmamos o recebimento da sua mensalidade de {valor}, com vencimento em {vencimento}. Obrigado!",
 };
 
@@ -50,6 +50,9 @@ function VencimentosReport() {
   const [status, setStatus] = useState<StatusFilter>("regua");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [messageIndex, setMessageIndex] = useState(0);
+  const [sentToday, setSentToday] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(`alt-regua-enviados-${todayISO()}`) ?? "[]"); } catch { return []; }
+  });
   const soonLimit = addDaysISO(today, settings?.bill_alert_days ?? 3);
 
   const { data: rows = [], isLoading, error } = useQuery({
@@ -91,13 +94,7 @@ function VencimentosReport() {
   const messageFor = (row: (typeof rows)[number]) => {
     const name = row.students?.name ?? "aluno";
     const templateKey: keyof MessageTemplates = row.paid_at ? "recebidos" : row.due_date < today ? "vencidos" : row.due_date === today ? "hoje" : "a_vencer";
-    const offset = Math.round((new Date(row.due_date + "T00:00:00").getTime() - new Date(today + "T00:00:00").getTime()) / 86400000);
-    const reguaText = offset > 0
-      ? "Olá {nome}! Aqui é da {academia}. Passando para lembrar que sua mensalidade de {valor} vence em {vencimento}. Se quiser antecipar, pode pagar pelo Pix.{pix}"
-      : offset === 0
-        ? "Olá {nome}! Aqui é da {academia}. Hoje é o vencimento da sua mensalidade de {valor}. Evite taxas e mantenha seu acesso liberado.{pix}"
-        : "Olá {nome}! Aqui é da {academia}. Sua mensalidade de {valor} venceu em {vencimento} e está em aberto. Regularize para continuar treinando sem interrupção.{pix}";
-    const message = (status === "regua" && !row.paid_at ? reguaText : templates[templateKey])
+    const message = templates[templateKey]
       .replaceAll("{nome}", name.split(" ")[0] ?? name)
       .replaceAll("{academia}", settings?.gym_name ?? "Academia ALT FITNESS")
       .replaceAll("{valor}", brl(Number(row.amount)))
@@ -122,6 +119,11 @@ function VencimentosReport() {
     const opened = window.open(messageFor(selectedRow), "_blank");
     if (!opened) { toast.error("O navegador bloqueou a nova aba. Permita pop-ups para este sistema e tente novamente."); return; }
     opened.opener = null;
+    setSentToday((current) => {
+      const next = current.includes(selectedRow.id) ? current : [...current, selectedRow.id];
+      try { localStorage.setItem(`alt-regua-enviados-${today}`, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
     setMessageIndex((index) => index + 1);
     toast.success(`Conversa ${messageIndex + 1} de ${selectedRows.length} aberta. Envie a mensagem no WhatsApp e avance para a próxima.`);
   };
@@ -141,7 +143,7 @@ function VencimentosReport() {
         <div className="flex justify-end"><Button size="sm" variant="outline" onClick={() => setShowMessageSettings((value) => !value)}><Settings2 className="mr-2 h-4 w-4" />{showMessageSettings ? "Fechar modelos" : "Configurar mensagens"}</Button></div>
         {showMessageSettings && <section className="space-y-3 rounded-lg border border-border bg-card p-3">
           <div><h3 className="font-semibold">Modelos de mensagens do WhatsApp</h3><p className="text-xs text-muted-foreground">Edite os textos. Variáveis disponíveis: {`{nome}`}, {`{academia}`}, {`{valor}`}, {`{vencimento}`}, {`{pix}`} e {`{chave_pix}`}.</p></div>
-          {([{ key: "a_vencer", label: "A vencer" }, { key: "hoje", label: "Vence hoje" }, { key: "vencidos", label: "Vencidos" }, { key: "recebidos", label: "Recebidos" }] as const).map(({ key, label }) => <Field key={key} label={label}><Textarea value={templates[key]} onChange={(event) => setTemplates((current) => ({ ...current, [key]: event.target.value }))} rows={3} /></Field>)}
+          {([{ key: "a_vencer", label: "Régua: 3, 2 e 1 dia antes do vencimento" }, { key: "hoje", label: "Régua: no dia do vencimento" }, { key: "vencidos", label: "Régua: 1, 2 e 3 dias depois (não pagou)" }, { key: "recebidos", label: "Recebidos" }] as const).map(({ key, label }) => <Field key={key} label={label}><Textarea value={templates[key]} onChange={(event) => setTemplates((current) => ({ ...current, [key]: event.target.value }))} rows={3} /></Field>)}
           <div className="flex justify-end"><Button size="sm" onClick={saveTemplates} disabled={savingTemplates}>{savingTemplates ? "Salvando…" : "Salvar modelos"}</Button></div>
         </section>}
         <ModuleBar>
@@ -184,6 +186,16 @@ function VencimentosReport() {
             <p className="text-xl font-bold text-destructive">{brl(totals.pending)}</p>
           </div>
         </div>
+        {status === "regua" && (
+          <p className="rounded border border-primary/40 bg-card p-2 text-sm">
+            <strong>Régua de hoje:</strong> {filtered.length} aluno(s) para avisar
+            {" · "}antes: {filtered.filter((r) => r.due_date > today).length}
+            {" · "}hoje: {filtered.filter((r) => r.due_date === today).length}
+            {" · "}depois: {filtered.filter((r) => r.due_date < today).length}
+            {" · "}já abertos hoje: {filtered.filter((r) => sentToday.includes(r.id)).length}.
+            Marque todos e clique em “Abrir próxima conversa”: abre o WhatsApp com a mensagem pronta, você envia e clica de novo para o próximo.
+          </p>
+        )}
         {error && <p className="text-sm text-destructive">Não foi possível carregar os recebimentos.</p>}
         <div className="overflow-x-auto rounded-lg border border-border">
           <table className={grid.table}>
@@ -195,12 +207,13 @@ function VencimentosReport() {
                 <th className={grid.th}>Aluno</th>
                 <th className={grid.th}>Descrição</th>
                 <th className={grid.th}>Valor</th>
+                <th className={grid.th}>Etapa da régua</th>
                 <th className={grid.th}>Situação</th>
               </tr>
             </thead>
             <tbody>
-              {isLoading && <EmptyRow cols={7} text="Carregando…" />}
-              {!isLoading && filtered.length === 0 && <EmptyRow cols={7} text="Nenhum vencimento encontrado nesse filtro." />}
+              {isLoading && <EmptyRow cols={8} text="Carregando…" />}
+              {!isLoading && filtered.length === 0 && <EmptyRow cols={8} text="Nenhum vencimento encontrado nesse filtro." />}
               {!(startDate && endDate && startDate > endDate) && filtered.map((row) => (
                 <tr key={row.id} className={grid.tr}>
                   <td className={grid.td}>{phoneDigits(row.students?.whatsapp).length >= 10 ? <input aria-label={`Selecionar ${row.students?.name}`} type="checkbox" checked={selectedIds.includes(row.id)} onChange={() => { setSelectedIds((current) => current.includes(row.id) ? current.filter((id) => id !== row.id) : [...current, row.id]); setMessageIndex(0); }} /> : "—"}</td>
@@ -209,6 +222,11 @@ function VencimentosReport() {
                   <td className={grid.td}>{row.students?.name ?? "—"}</td>
                   <td className={grid.td}>{row.description}</td>
                   <td className={grid.td}>{brl(row.amount)}</td>
+                  <td className={grid.td}>{(() => {
+                    const offset = Math.round((new Date(row.due_date + "T00:00:00").getTime() - new Date(today + "T00:00:00").getTime()) / 86400000);
+                    const label = offset > 0 ? `Vence em ${offset} dia(s)` : offset === 0 ? "Vence hoje" : `Venceu há ${Math.abs(offset)} dia(s)`;
+                    return <span className="font-semibold">{label}{sentToday.includes(row.id) ? " · ✓ enviado hoje" : ""}</span>;
+                  })()}</td>
                   <td className={grid.td}>
                     {row.paid_at ? <Badge variant="success">Recebido · {fmtDate(row.paid_at)}</Badge>
                       : row.due_date < today ? <Badge variant="destructive">Vencido</Badge>
