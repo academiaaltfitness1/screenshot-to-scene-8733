@@ -17,7 +17,7 @@ export const Route = createFileRoute("/_authenticated/parceiros")({
 
 const APPS = [
   { id: "wellhub", label: "Wellhub (Gympass)", url: "https://partners.gympass.com/validation/academia-alt-fitness" },
-  { id: "totalpass", label: "TotalPass", url: "https://booking.totalpass.com.br" },
+  { id: "totalpass", label: "TotalPass", url: "https://booking.totalpass.com/br" },
   { id: "gurupass", label: "Gurupass", url: "https://parceiros.gurupass.com.br" },
   { id: "youtube-music", label: "YouTube Music", url: "https://music.youtube.com" },
 ] as const;
