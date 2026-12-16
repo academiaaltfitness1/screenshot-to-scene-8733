@@ -17,6 +17,7 @@ import {
   DoorOpen,
   BarChart3,
   Megaphone,
+  BadgeCheck,
 } from "lucide-react";
 
 export type ModuleKey =
@@ -36,7 +37,8 @@ export type ModuleKey =
   | "backup"
   | "catraca"
   | "relatorios"
-  | "comunicados";
+  | "comunicados"
+  | "parceiros";
 
 export type ModulePath =
   | "/alunos"
@@ -55,7 +57,8 @@ export type ModulePath =
   | "/backup"
   | "/catraca"
   | "/relatorios"
-  | "/comunicados";
+  | "/comunicados"
+  | "/parceiros";
 
 export interface ModuleDef {
   key: ModuleKey;
@@ -84,6 +87,7 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
   catraca: { key: "catraca", label: "Catraca", title: "Catraca Henry", path: "/catraca", icon: DoorOpen },
   relatorios: { key: "relatorios", label: "Relatórios", title: "Relatórios", path: "/relatorios", icon: BarChart3 },
   comunicados: { key: "comunicados", label: "Comunicados", title: "Comunicados e promoções", path: "/comunicados", icon: Megaphone },
+  parceiros: { key: "parceiros", label: "Check-ins", title: "Check-ins Parceiros — Wellhub, TotalPass e Gurupass", path: "/parceiros", icon: BadgeCheck },
 };
 
 /** The 12 toolbar buttons, in SCA Fit order (Sair is rendered separately). */
@@ -99,6 +103,7 @@ export const TOOLBAR: ModuleKey[] = [
   "sistema",
   "backup",
   "catraca",
+  "parceiros",
 ];
 
 /** F1–F12 shortcut order. */

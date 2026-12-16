@@ -20,7 +20,7 @@ import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;
 
 const MENUS: { label: string; items: (ModuleKey | "-")[] }[] = [
-  { label: "Controle", items: ["alunos", "matriculas", "frequencia", "turmas", "-", "funcionarios", "produtos"] },
+  { label: "Controle", items: ["alunos", "matriculas", "frequencia", "parceiros", "turmas", "-", "funcionarios", "produtos"] },
   { label: "Financeiro", items: ["vendas", "receber", "pagar", "caixa"] },
 ];
 
