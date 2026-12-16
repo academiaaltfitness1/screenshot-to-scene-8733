@@ -136,12 +136,7 @@ export function AppShell() {
       {showMessages && (
         <div className="fixed inset-0 z-50 overflow-auto bg-black/60 p-4">
           <div className="mx-auto max-w-4xl">
-            <div className="mb-2 flex justify-end">
-              <button type="button" onClick={() => setShowMessages(false)} className="inline-flex items-center gap-1 rounded-md bg-white px-3 py-1.5 text-sm font-bold text-black">
-                <X className="h-4 w-4" /> Fechar
-              </button>
-            </div>
-            <GymMessages defaultOpen />
+            <GymMessages defaultOpen onClose={() => setShowMessages(false)} />
           </div>
         </div>
       )}

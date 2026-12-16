@@ -157,7 +157,7 @@ export async function speakGymMessage(text: string, volumePercent = 100) {
   }
 }
 
-export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) {
+export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: boolean; onClose?: () => void }) {
   const [open, setOpen] = useState(defaultOpen);
   const [config, setConfig] = useState<Config>(() => loadConfig());
   const [customText, setCustomText] = useState("");
@@ -238,8 +238,8 @@ export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) 
               <Cake /> Aniversariante hoje: {birthdays.map((b) => b.name.split(" ")[0]).join(", ")}
             </Button>
           )}
-          <Button size="sm" onClick={() => setOpen((v) => !v)}>
-            <Volume2 /> {open ? "Fechar mensagens" : "Mensagens"}
+          <Button size="sm" onClick={() => { if (onClose) onClose(); else setOpen((v) => !v); }}>
+            <Volume2 /> {onClose || open ? "Fechar mensagens" : "Mensagens"}
           </Button>
         </div>
       </div>
