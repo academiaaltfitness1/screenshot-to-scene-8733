@@ -280,7 +280,7 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
     <h2 className="mb-3 text-lg font-extrabold">Executar treino e acompanhar histórico</h2>
     {sessionId && activeWorkout ? <div className="mb-4 rounded-lg border border-[#facc15]/40 bg-black p-3">
       <p className="font-bold text-[#facc15]">Em andamento · Treino {activeWorkout.letter} — {activeWorkout.name}</p>
-      <div className="mt-3 space-y-1">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map((ex,i)=><p key={ex.id} className={"text-sm "+(doneIds.includes(ex.id)?"text-emerald-400 line-through":i===currentIdx?"font-bold text-[#facc15]":"text-zinc-300")}>{doneIds.includes(ex.id)?"✓":i===currentIdx?"▶":"○"} {i+1}. {ex.exercise}</p>)}</div>
+      <div className="mt-3 space-y-1">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map((ex,i)=><button key={ex.id} type="button" onClick={()=>setCurrentIdx(i)} className={"block text-left text-sm "+(doneIds.includes(ex.id)?"text-emerald-400 line-through":i===currentIdx?"font-bold text-[#facc15]":"text-zinc-300")}>{doneIds.includes(ex.id)?"✓":i===currentIdx?"▶":"○"} {i+1}. {ex.exercise}</button>)}</div>
       <div className="mt-3 space-y-3">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).filter((_,i)=>i===currentIdx).map(ex=><details open key={ex.id} className="rounded-lg border border-white/10 p-3">
         <summary className="cursor-pointer break-words text-base font-bold leading-snug">{ex.exercise} <span className="text-xs font-semibold text-[#facc15]">· tocar para abrir/fechar</span></summary>
         {(() => {
@@ -311,7 +311,7 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
         <div className="mt-3 space-y-2">
           {Array.from({length: Math.max(1, Math.min(20, Number.parseInt(ex.sets, 10) || 1))}, (_, index) => {
             const key = ex.id + ":" + (index + 1);
-            return <div key={key} className="grid grid-cols-3 items-end gap-2 rounded-md bg-black/70 p-2">
+            return <div key={key} className="grid grid-cols-3 items-end gap-1 rounded-md bg-black/70 p-1">
               <span className="col-span-3 text-xs font-bold text-[#facc15]">Série {index + 1}</span>
               <label className="text-[11px] text-zinc-400">Carga kg<input inputMode="decimal" value={loads[key] ?? (lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load != null ? String(lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load) : ex.load ?? "")} onChange={e=>setLoads(v=>({...v,[key]:e.target.value}))} className="mt-1 w-full rounded border border-white/15 bg-black p-2 text-sm text-white"/></label>
               <label className="text-[11px] text-zinc-400">Reps<input inputMode="numeric" value={reps[key] ?? ex.reps ?? ""} onChange={e=>setReps(v=>({...v,[key]:e.target.value}))} className="mt-1 w-full rounded border border-white/15 bg-black p-2 text-sm text-white"/></label>
