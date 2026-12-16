@@ -102,21 +102,15 @@ function Painel() {
     <div className="relative h-full min-h-0 overflow-hidden">
       <img src={gymBg} alt="" className="absolute inset-0 h-full w-full object-cover opacity-45" />
       <div className="absolute inset-0 bg-gradient-to-br from-background/70 via-background/40 to-primary/20" />
-      <img
-        src={settings?.dashboard_mascot_url || shark}
-        alt=""
-        className="pointer-events-none absolute -bottom-6 right-4 hidden h-[78%] max-h-[520px] object-contain opacity-90 drop-shadow-2xl lg:block"
-      />
-
-      <div className="relative flex h-full flex-col gap-3 overflow-auto p-3 md:flex-row md:items-start">
+      <div className="relative flex h-full flex-col gap-2.5 overflow-hidden p-2.5 md:flex-row md:items-stretch">
         {/* Quadro flutuante de teclas de atalho */}
-        <div className="w-full max-w-sm space-y-2">
+        <div className="w-full shrink-0 space-y-2 md:w-[290px]">
           <button
             type="button"
             onClick={releaseTurnstile}
             disabled={releasingTurnstile}
             title={can("catraca") ? "Enviar liberação diretamente ao agente local deste computador" : "Seu usuário não tem permissão para liberar a catraca"}
-            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg border-2 border-yellow-300 bg-yellow-400 px-4 py-2 text-base font-black tracking-wide text-black shadow-lg transition hover:bg-yellow-300 disabled:cursor-wait disabled:opacity-70"
+            className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border-2 border-yellow-300 bg-yellow-400 px-4 py-2 text-base font-black tracking-wide text-black shadow-lg transition hover:bg-yellow-300 disabled:cursor-wait disabled:opacity-70"
           >
             <Unlock className="h-6 w-6" />
             {releasingTurnstile ? "ENVIANDO COMANDO..." : "LIBERAR CATRACA"}
@@ -135,7 +129,7 @@ function Painel() {
                     type="button"
                     disabled={!allowed}
                     onClick={() => navigate({ to: m.path })}
-                    className="flex w-full items-center gap-2.5 px-3 py-1 text-left text-[13px] transition hover:bg-secondary disabled:opacity-40"
+                    className="flex w-full items-center gap-2 px-2.5 py-[3px] text-left text-[12.5px] leading-tight transition hover:bg-secondary disabled:opacity-40"
                   >
                     <span className="kbd-key">{m.fkey}</span>
                     <span className="font-medium">{m.title}</span>
@@ -147,7 +141,7 @@ function Painel() {
         </div>
         </div>
 
-        <div className="flex w-full max-w-sm flex-col gap-2">
+        <div className="flex w-full shrink-0 flex-col gap-2 md:w-[300px]">
           <div className="grid grid-cols-2 gap-2">
             <Stat icon={Users} label="Alunos ativos" value={alerts?.activeStudents ?? "…"} onClick={() => setDetail("students")} />
             <Stat icon={CalendarCheck} label="Entradas hoje" value={alerts?.todayEntries ?? "—"} onClick={() => setDetail("entries")} />
@@ -158,7 +152,7 @@ function Painel() {
               <BellRing className="h-4 w-4" />
               <h2 className="font-bold tracking-wide">Alertas</h2>
             </div>
-            <div className="max-h-56 space-y-1.5 overflow-auto p-2.5 text-sm">
+            <div className="max-h-44 space-y-1.5 overflow-auto p-2 text-sm">
               {alerts && alerts.overdueRec.length > 0 && (
                 <button
                   type="button"
@@ -198,6 +192,14 @@ function Painel() {
               {!alerts && <p className="text-muted-foreground">Carregando…</p>}
             </div>
           </div>
+        </div>
+
+        <div className="relative hidden min-w-0 flex-1 overflow-hidden rounded-lg border border-primary-deep/30 shadow-window lg:block">
+          <img
+            src={settings?.dashboard_mascot_url || shark}
+            alt="Imagem do painel ALT FITNESS"
+            className="absolute inset-0 h-full w-full object-cover object-center"
+          />
         </div>
       </div>
 
@@ -255,12 +257,12 @@ function Painel() {
 
 function Stat({ icon: Icon, label, value, onClick }: { icon: typeof Users; label: string; value: number | string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="rounded-lg border border-border bg-card/95 p-3 text-left shadow-window backdrop-blur transition hover:border-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+    <button type="button" onClick={onClick} className="rounded-lg border border-border bg-card/95 p-2 text-left shadow-window backdrop-blur transition hover:border-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
       <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         <Icon className="h-4 w-4 text-primary" />
         {label}
       </div>
-      <div className="mt-1 font-display text-3xl font-extrabold text-primary-deep">{value}</div>
+      <div className="mt-0.5 font-display text-2xl font-extrabold leading-none text-primary-deep">{value}</div>
     </button>
   );
 }
