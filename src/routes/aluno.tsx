@@ -29,7 +29,7 @@ function StudentPortal() {
   const queryClient = useQueryClient();
   const [signedIn, setSignedIn] = useState(false);
   const [splash, setSplash] = useState(true);
-  useEffect(() => { const t = setTimeout(() => setSplash(false), 1800); return () => clearTimeout(t); }, []);
+  useEffect(() => { const t = setTimeout(() => setSplash(false), 3000); return () => clearTimeout(t); }, []);
   const [tab, setTab] = useState<"home" | "pagamentos" | "treino" | "avaliacao" | "mais">("home");
   const [showQr, setShowQr] = useState(false);
   const { data: profile } = useQuery({
