@@ -25,7 +25,7 @@ export const Route = createFileRoute("/_authenticated/relatorios")({
   component: VencimentosReport,
 });
 
-type StatusFilter = "todos" | "recebidos" | "hoje" | "a_vencer" | "vencidos";
+type StatusFilter = "todos" | "recebidos" | "hoje" | "a_vencer" | "vencidos" | "regua";
 type MessageTemplates = { a_vencer: string; hoje: string; vencidos: string; recebidos: string };
 const defaultTemplates: MessageTemplates = {
   a_vencer: "Olá {nome}! Aqui é da {academia}. Sua mensalidade de {valor} vence em {vencimento}.{pix}",
@@ -47,7 +47,7 @@ function VencimentosReport() {
   }, [savedTemplates]);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [status, setStatus] = useState<StatusFilter>("a_vencer");
+  const [status, setStatus] = useState<StatusFilter>("regua");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [messageIndex, setMessageIndex] = useState(0);
   const soonLimit = addDaysISO(today, settings?.bill_alert_days ?? 3);
@@ -73,6 +73,8 @@ function VencimentosReport() {
     if (status === "hoje" && row.due_date !== today) return false;
     if (status === "a_vencer" && (row.due_date <= today || row.due_date > soonLimit)) return false;
     if (status === "vencidos" && row.due_date >= today) return false;
+    // Régua de cobrança: 3 dias antes, no vencimento e 3 dias depois.
+    if (status === "regua" && (row.due_date < addDaysISO(today, -3) || row.due_date > addDaysISO(today, 3))) return false;
     return true;
   }), [rows, startDate, endDate, status, today, soonLimit]);
 
@@ -89,7 +91,13 @@ function VencimentosReport() {
   const messageFor = (row: (typeof rows)[number]) => {
     const name = row.students?.name ?? "aluno";
     const templateKey: keyof MessageTemplates = row.paid_at ? "recebidos" : row.due_date < today ? "vencidos" : row.due_date === today ? "hoje" : "a_vencer";
-    const message = templates[templateKey]
+    const offset = Math.round((new Date(row.due_date + "T00:00:00").getTime() - new Date(today + "T00:00:00").getTime()) / 86400000);
+    const reguaText = offset > 0
+      ? "Olá {nome}! Aqui é da {academia}. Passando para lembrar que sua mensalidade de {valor} vence em {vencimento}. Se quiser antecipar, pode pagar pelo Pix.{pix}"
+      : offset === 0
+        ? "Olá {nome}! Aqui é da {academia}. Hoje é o vencimento da sua mensalidade de {valor}. Evite taxas e mantenha seu acesso liberado.{pix}"
+        : "Olá {nome}! Aqui é da {academia}. Sua mensalidade de {valor} venceu em {vencimento} e está em aberto. Regularize para continuar treinando sem interrupção.{pix}";
+    const message = (status === "regua" && !row.paid_at ? reguaText : templates[templateKey])
       .replaceAll("{nome}", name.split(" ")[0] ?? name)
       .replaceAll("{academia}", settings?.gym_name ?? "Academia ALT FITNESS")
       .replaceAll("{valor}", brl(Number(row.amount)))
@@ -147,6 +155,7 @@ function VencimentosReport() {
             <Select value={status} onValueChange={(value) => { setStatus(value as StatusFilter); setSelectedIds([]); setMessageIndex(0); }}>
               <SelectTrigger className="w-40 bg-card"><SelectValue /></SelectTrigger>
               <SelectContent>
+                <SelectItem value="regua">Régua do dia (-3 a +3)</SelectItem>
                 <SelectItem value="a_vencer">A vencer</SelectItem>
                 <SelectItem value="hoje">Vence hoje</SelectItem>
                 <SelectItem value="vencidos">Vencidos</SelectItem>

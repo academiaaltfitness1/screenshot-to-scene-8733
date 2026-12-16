@@ -8,14 +8,19 @@ import { buildPixPayload } from "@/lib/pix";
 
 type Bill = { id: string; description: string; amount: number; due_date: string; paid_at: string | null };
 
-function dueReminder(date: string) {
+function dueDays(date: string) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const due = new Date(date + "T00:00:00");
-  const days = Math.round((due.getTime() - today.getTime()) / 86400000);
-  if (days < 0) return "Atrasada há " + Math.abs(days) + " dia(s)";
-  if (days === 0) return "Vence hoje";
-  if (days === 1) return "Vence amanhã";
-  if (days === 2) return "Vence em 2 dias";
+  return Math.round((due.getTime() - today.getTime()) / 86400000);
+}
+function dueReminder(date: string) {
+  const days = dueDays(date);
+  const when = new Date(date + "T12:00:00").toLocaleDateString("pt-BR");
+  if (days === -3 || days === -2 || days === -1)
+    return `Sua mensalidade venceu em ${when}. Regularize para continuar treinando sem interrupção.`;
+  if (days < -3) return "Atrasada há " + Math.abs(days) + " dia(s)";
+  if (days === 0) return "Hoje é o vencimento da sua mensalidade. Evite taxas e mantenha seu acesso liberado.";
+  if (days >= 1 && days <= 3) return `Sua mensalidade vence em ${when}. Se quiser, antecipe o pagamento pelo Pix abaixo.`;
   return "Vence em " + days + " dias";
 }
 
