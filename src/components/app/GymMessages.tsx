@@ -42,7 +42,7 @@ const DEFAULTS: Config = {
     },
   ],
   autoEnabled: false,
-  volume: 100,
+  volume: 250,
   intervalMinutes: 60,
   randomMode: true,
   birthdayText:
@@ -68,7 +68,7 @@ let currentAudio: HTMLAudioElement | null = null;
 export async function speakGymMessage(text: string, volumePercent = 100) {
   const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
   if (!spoken) return;
-  const volume = Math.min(1, Math.max(0, (volumePercent || 100) / 100));
+  const gainValue = Math.min(4, Math.max(0.1, (volumePercent || 250) / 100));
   currentAudio?.pause();
   toast.success("Anunciando no alto-falante...");
   try {
@@ -77,7 +77,16 @@ export async function speakGymMessage(text: string, volumePercent = 100) {
     const playNext = () => {
       if (index >= audios.length) return;
       const audio = new Audio(`data:audio/mpeg;base64,${audios[index++]}`);
-      audio.volume = volume;
+      audio.volume = 1;
+      try {
+        const ctx = new AudioContext();
+        const source = ctx.createMediaElementSource(audio);
+        const gain = ctx.createGain();
+        gain.gain.value = gainValue;
+        const compressor = ctx.createDynamicsCompressor();
+        source.connect(gain).connect(compressor).connect(ctx.destination);
+        void ctx.resume();
+      } catch { /* toca sem amplificação */ }
       currentAudio = audio;
       audio.onended = playNext;
       audio.onerror = playNext;
@@ -182,12 +191,12 @@ export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) 
         <div className="grid gap-4">
           <div className="flex flex-wrap items-center gap-3 rounded border border-primary/40 p-2 text-sm">
             <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>
-            <input type="range" min={10} max={100} step={5} value={config.volume} className="w-56 accent-yellow-400"
+            <input type="range" min={50} max={400} step={10} value={config.volume} className="w-56 accent-yellow-400"
               onChange={(e) => setConfig((c) => ({ ...c, volume: Number(e.target.value) }))} />
             <Button size="sm" variant="accent" onClick={() => speakGymMessage("Olá, pessoal da álti fitness! Teste de volume. Bom treino!", config.volume)}>
               <Play /> Testar volume
             </Button>
-            <span className="text-xs text-muted-foreground">Se ainda ficar baixo em 100%, aumente também o volume do Windows e do alto-falante da academia.</span>
+            <span className="text-xs text-muted-foreground">100% é o volume normal; acima disso amplifica, no nível do som da catraca. Baixe aqui se incomodar.</span>
           </div>
 
           <div className="grid gap-2">
