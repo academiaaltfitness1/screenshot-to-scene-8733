@@ -22,6 +22,9 @@ export const Route = createFileRoute("/aluno")({
 });
 
 function StudentPortal() {
+  useEffect(() => {
+    if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  }, []);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [signedIn, setSignedIn] = useState(false);
