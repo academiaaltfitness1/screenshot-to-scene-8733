@@ -1,0 +1,242 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Cake, Megaphone, Play, Plus, Trash2, Volume2 } from "lucide-react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+
+type Preset = { id: string; title: string; text: string; time: string; daily: boolean };
+type Config = {
+  presets: Preset[];
+  autoEnabled: boolean;
+  intervalMinutes: number;
+  randomMode: boolean;
+  birthdayText: string;
+};
+
+const DEFAULTS: Config = {
+  presets: [
+    {
+      id: "organizacao",
+      title: "Organização dos pesos",
+      text: "Olá, pessoal da álti fitness! Que bom ver vocês treinando com tanta dedicação. Só um lembrete com carinho: ao terminar, guardem os pesos no lugar. Assim a academia fica organizada para todo mundo. Bom treino!",
+      time: "",
+      daily: false,
+    },
+    {
+      id: "toalha",
+      title: "Toalha e garrafa",
+      text: "Pessoal da álti fitness, lembrete rapidinho: usem a toalha nos aparelhos e mantenham a garrafa de água por perto. Cuidar da academia é cuidar de vocês. Bom treino!",
+      time: "",
+      daily: false,
+    },
+    {
+      id: "fechamento",
+      title: "Aviso de fechamento",
+      text: "Atenção, alunos da álti fitness: faltam quinze minutos para fecharmos. Finalizem o treino com calma e guardem os equipamentos. Obrigada pela presença de hoje!",
+      time: "",
+      daily: false,
+    },
+  ],
+  autoEnabled: false,
+  intervalMinutes: 60,
+  randomMode: true,
+  birthdayText:
+    "Hoje é um dia especial aqui na álti fitness! Parabéns, {nome}! Que o seu novo ano venha com muita saúde, força e conquistas. A equipe álti fitness deseja um feliz aniversário!",
+};
+
+const STORAGE_KEY = "alt-gym-messages-v1";
+
+function loadConfig(): Config {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULTS;
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULTS, ...parsed, presets: Array.isArray(parsed.presets) && parsed.presets.length ? parsed.presets : DEFAULTS.presets };
+  } catch {
+    return DEFAULTS;
+  }
+}
+
+/** Voz 1 escolhida por Ademar: feminina, calma e acolhedora (pt-BR do computador). */
+export function speakGymMessage(text: string) {
+  const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti");
+  if (!("speechSynthesis" in window)) {
+    toast.error("Este navegador não tem voz para anunciar.");
+    return;
+  }
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(spoken);
+  utterance.lang = "pt-BR";
+  utterance.rate = 0.95;
+  utterance.pitch = 1.05;
+  utterance.volume = 1;
+  const voices = window.speechSynthesis.getVoices();
+  const pt = voices.filter((v) => v.lang.toLowerCase().startsWith("pt"));
+  const female = pt.find((v) => /maria|francisca|luciana|fernanda|camila|vitoria|vitória|female|feminina/i.test(v.name));
+  utterance.voice = female ?? pt[0] ?? null;
+  window.speechSynthesis.speak(utterance);
+}
+
+export function GymMessages() {
+  const [open, setOpen] = useState(false);
+  const [config, setConfig] = useState<Config>(() => loadConfig());
+  const [customText, setCustomText] = useState("");
+  const [birthdayName, setBirthdayName] = useState("");
+  const lastAutoAt = useRef(0);
+  const lastDailyKey = useRef("");
+  const autoIndex = useRef(0);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+  }, [config]);
+
+  const { data: birthdays = [] } = useQuery({
+    queryKey: ["gym-birthdays-today"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("students")
+        .select("id,name,matricula,birth_date,status")
+        .eq("status", "ativo")
+        .not("birth_date", "is", null);
+      if (error) throw error;
+      const now = new Date();
+      const mm = String(now.getMonth() + 1).padStart(2, "0");
+      const dd = String(now.getDate()).padStart(2, "0");
+      return (data ?? []).filter((s) => String(s.birth_date).slice(5, 10) === `${mm}-${dd}`);
+    },
+    refetchInterval: 60_000,
+  });
+
+  const speakPreset = (preset: Preset) => speakGymMessage(preset.text);
+
+  // Anúncio automático por intervalo + horários fixos diários.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const dailyKey = `${now.toDateString()} ${hhmm}`;
+      const due = config.presets.find((p) => p.daily && p.time === hhmm);
+      if (due && lastDailyKey.current !== dailyKey) {
+        lastDailyKey.current = dailyKey;
+        speakPreset(due);
+        return;
+      }
+      if (!config.autoEnabled || !config.presets.length) return;
+      const intervalMs = Math.max(5, config.intervalMinutes) * 60_000;
+      if (Date.now() - lastAutoAt.current < intervalMs) return;
+      lastAutoAt.current = Date.now();
+      const preset = config.randomMode
+        ? config.presets[Math.floor(Math.random() * config.presets.length)]!
+        : config.presets[autoIndex.current++ % config.presets.length]!;
+      speakPreset(preset);
+    }, 20_000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config]);
+
+  const birthdayMessage = useMemo(
+    () => config.birthdayText.replaceAll("{nome}", birthdayName.trim() || "aluno"),
+    [config.birthdayText, birthdayName],
+  );
+
+  const updatePreset = (id: string, patch: Partial<Preset>) =>
+    setConfig((c) => ({ ...c, presets: c.presets.map((p) => (p.id === id ? { ...p, ...patch } : p)) }));
+
+  return (
+    <section className="grid gap-3 rounded-lg border border-primary/30 bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-base font-bold">
+          <Megaphone className="h-5 w-5 text-primary" /> Mensagens para a academia
+        </h3>
+        <div className="flex flex-wrap gap-2">
+          {birthdays.length > 0 && (
+            <Button size="sm" variant="accent" onClick={() => { setOpen(true); setBirthdayName(birthdays[0]!.name.split(" ")[0] ?? ""); }}>
+              <Cake /> Aniversariante hoje: {birthdays.map((b) => b.name.split(" ")[0]).join(", ")}
+            </Button>
+          )}
+          <Button size="sm" onClick={() => setOpen((v) => !v)}>
+            <Volume2 /> {open ? "Fechar mensagens" : "Mensagens"}
+          </Button>
+        </div>
+      </div>
+
+      {birthdays.length > 0 && (
+        <p className="text-sm font-semibold text-primary">
+          🎂 Aniversariante(s) de hoje na academia: {birthdays.map((b) => `${b.name} (matrícula ${b.matricula})`).join(" · ")}
+        </p>
+      )}
+
+      {open && (
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            {config.presets.map((preset) => (
+              <div key={preset.id} className="grid gap-1 rounded border border-border p-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input className="h-8 max-w-56 font-bold" value={preset.title} onChange={(e) => updatePreset(preset.id, { title: e.target.value })} />
+                  <Button size="sm" variant="accent" onClick={() => speakPreset(preset)}><Play /> Falar agora</Button>
+                  <label className="flex items-center gap-1 text-xs font-semibold">
+                    <input type="checkbox" checked={preset.daily} onChange={(e) => updatePreset(preset.id, { daily: e.target.checked })} />
+                    Todo dia às
+                  </label>
+                  <Input type="time" className="h-8 w-28" value={preset.time} onChange={(e) => updatePreset(preset.id, { time: e.target.value, daily: true })} />
+                  <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfig((c) => ({ ...c, presets: c.presets.filter((p) => p.id !== preset.id) }))}>
+                    <Trash2 /> Apagar
+                  </Button>
+                </div>
+                <textarea className="min-h-16 rounded border border-border bg-background p-2 text-sm" value={preset.text} onChange={(e) => updatePreset(preset.id, { text: e.target.value })} />
+              </div>
+            ))}
+            <Button size="sm" variant="outline" className="w-fit" onClick={() => setConfig((c) => ({ ...c, presets: [...c.presets, { id: String(Date.now()), title: "Nova mensagem", text: "", time: "", daily: false }] }))}>
+              <Plus /> Nova mensagem pronta
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 rounded border border-border p-2 text-sm">
+            <label className="flex items-center gap-1 font-semibold">
+              <input type="checkbox" checked={config.autoEnabled} onChange={(e) => { lastAutoAt.current = Date.now(); setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
+              Anúncio automático a cada
+            </label>
+            <Input type="number" min={5} step={5} className="h-8 w-20" value={config.intervalMinutes} onChange={(e) => setConfig((c) => ({ ...c, intervalMinutes: Number(e.target.value) || 60 }))} />
+            <span>minutos</span>
+            <label className="flex items-center gap-1 font-semibold">
+              <input type="checkbox" checked={config.randomMode} onChange={(e) => setConfig((c) => ({ ...c, randomMode: e.target.checked }))} />
+              Mensagens aleatórias
+            </label>
+            <span className="text-xs text-muted-foreground">Deixe esta tela aberta no computador da recepção para os anúncios tocarem no alto-falante.</span>
+          </div>
+
+          <div className="grid gap-1 rounded border border-border p-2">
+            <p className="text-sm font-bold">Mensagem avulsa agora</p>
+            <textarea className="min-h-14 rounded border border-border bg-background p-2 text-sm" value={customText} onChange={(e) => setCustomText(e.target.value)} placeholder="Escreva o aviso que a voz vai falar para todos..." />
+            <Button size="sm" variant="accent" className="w-fit" disabled={!customText.trim()} onClick={() => speakGymMessage(customText)}>
+              <Play /> Falar mensagem avulsa
+            </Button>
+          </div>
+
+          <div className="grid gap-1 rounded border border-primary/40 p-2">
+            <p className="flex items-center gap-2 text-sm font-bold"><Cake className="h-4 w-4 text-primary" /> Feliz aniversário</p>
+            {birthdays.length ? (
+              <div className="flex flex-wrap gap-2">
+                {birthdays.map((b) => (
+                  <Button key={b.id} size="sm" variant="outline" onClick={() => setBirthdayName(b.name.split(" ")[0] ?? "")}>
+                    {b.name} · {b.matricula}
+                  </Button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">Nenhum aniversariante hoje no cadastro. Você pode digitar o nome abaixo mesmo assim.</p>
+            )}
+            <Input className="h-8 max-w-64" value={birthdayName} onChange={(e) => setBirthdayName(e.target.value)} placeholder="Nome do aniversariante" />
+            <textarea className="min-h-16 rounded border border-border bg-background p-2 text-sm" value={config.birthdayText} onChange={(e) => setConfig((c) => ({ ...c, birthdayText: e.target.value }))} />
+            <p className="text-xs text-muted-foreground">Use {"{nome}"} onde a voz deve falar o nome. Prévia: {birthdayMessage}</p>
+            <Button size="sm" variant="accent" className="w-fit" onClick={() => speakGymMessage(birthdayMessage)}>
+              <Play /> Falar feliz aniversário
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

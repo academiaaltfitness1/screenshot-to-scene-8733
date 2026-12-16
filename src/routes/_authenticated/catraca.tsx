@@ -13,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { FacialAccess } from "@/components/app/FacialAccess";
 import { DynamicQrControl } from "@/components/app/DynamicQrControl";
+import { GymMessages } from "@/components/app/GymMessages";
 import { settingsQuery, useStaff } from "@/hooks/use-staff";
 import { AGENT_SYSTEM_URL, OUTDATED_AGENT_MESSAGE, agentAllowedOrigins, buildAgentZip, isOutdatedAgent } from "@/lib/agent-package";
 import { fmtDateTime, errMsg } from "@/lib/format";
@@ -400,6 +401,8 @@ function CatracaPage() {
             <Button variant="outline" onClick={() => setMonitorAluno(false)}>Fechar tela do aluno</Button>
           </div>
         )}
+
+        <GymMessages />
 
         <DynamicQrControl isAdmin={!!staff?.isAdmin} />
 
