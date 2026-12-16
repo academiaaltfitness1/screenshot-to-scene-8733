@@ -1,74 +1,74 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
-import { ExternalLink, Music, RefreshCw } from "lucide-react";
+import { BadgeCheck, ExternalLink, Music } from "lucide-react";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/parceiros")({
   head: () => ({
     meta: [
       { title: "Check-ins Parceiros — ALT FITNESS" },
-      { name: "description", content: "Wellhub, TotalPass, Gurupass e YouTube Music dentro do ALT FITNESS." },
+      { name: "description", content: "Abrir Wellhub, TotalPass, Gurupass e YouTube Music a partir do ALT FITNESS." },
     ],
   }),
   component: ParceirosPage,
 });
 
 const APPS = [
-  { id: "wellhub", label: "Wellhub (Gympass)", url: "https://partners.gympass.com/validation/academia-alt-fitness" },
-  { id: "totalpass", label: "TotalPass", url: "https://booking.totalpass.com/br" },
-  { id: "gurupass", label: "Gurupass", url: "https://parceiros.gurupass.com.br" },
-  { id: "youtube-music", label: "YouTube Music", url: "https://music.youtube.com" },
+  {
+    id: "wellhub",
+    label: "Wellhub (Gympass)",
+    hint: "Validar check-in",
+    url: "https://partners.gympass.com/validation/academia-alt-fitness",
+  },
+  {
+    id: "totalpass",
+    label: "TotalPass",
+    hint: "Validar check-in",
+    url: "https://booking.totalpass.com/br",
+  },
+  {
+    id: "gurupass",
+    label: "Gurupass",
+    hint: "Validar check-in",
+    url: "https://parceiros.gurupass.com.br",
+  },
+  {
+    id: "youtube-music",
+    label: "YouTube Music",
+    hint: "Música da academia",
+    url: "https://music.youtube.com",
+  },
 ] as const;
 
 function ParceirosPage() {
-  const [active, setActive] = useState<(typeof APPS)[number]["id"]>("wellhub");
-  const [reloadKey, setReloadKey] = useState(0);
-  const current = APPS.find((a) => a.id === active)!;
-
-  const openFixedTab = () => {
-    // Aba fixa reutilizada: clicar de novo volta para a mesma aba, sem abrir várias.
-    window.open(current.url, `alt-${current.id}`);
+  const openFixedTab = (app: (typeof APPS)[number]) => {
+    // Aba fixa reutilizada: clicar de novo volta para a mesma aba já aberta
+    // e logada, sem abrir várias abas do mesmo aplicativo.
+    window.open(app.url, `alt-${app.id}`);
   };
 
   return (
     <ModuleWindow module="parceiros">
-      <div className="flex h-full flex-col">
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-toolbar-gradient px-2 py-1.5">
+      <div className="mx-auto grid max-w-3xl gap-3 p-4">
+        <p className="text-sm text-muted-foreground">
+          A validação é feita no site de cada parceiro. Clique no aplicativo: ele abre na aba de cima do navegador,
+          sempre na <strong>mesma aba fixa</strong> e já logado. Depois é só voltar para a aba do ALT FITNESS.
+        </p>
+        <div className="grid gap-2.5 sm:grid-cols-2">
           {APPS.map((app) => (
             <Button
               key={app.id}
-              size="sm"
-              variant={active === app.id ? "accent" : "outline"}
-              onClick={() => setActive(app.id)}
+              variant="outline"
+              className="h-20 flex-col items-start justify-center gap-0.5 px-4 text-left"
+              onClick={() => openFixedTab(app)}
             >
-              {app.id === "youtube-music" && <Music className="h-4 w-4" />}
-              {app.label}
+              <span className="flex items-center gap-2 text-lg font-extrabold">
+                {app.id === "youtube-music" ? <Music className="h-5 w-5 text-primary" /> : <BadgeCheck className="h-5 w-5 text-primary" />}
+                {app.label}
+                <ExternalLink className="h-4 w-4 opacity-60" />
+              </span>
+              <span className="text-xs font-normal text-muted-foreground">{app.hint} — abre na aba de cima</span>
             </Button>
-          ))}
-          <div className="ml-auto flex gap-1.5">
-            <Button size="sm" variant="outline" onClick={() => setReloadKey((k) => k + 1)}>
-              <RefreshCw className="h-4 w-4" /> Recarregar
-            </Button>
-            <Button size="sm" variant="accent" onClick={openFixedTab}>
-              <ExternalLink className="h-4 w-4" /> Abrir {current.label}
-            </Button>
-          </div>
-        </div>
-        <p className="border-b border-border px-2.5 py-1 text-xs text-muted-foreground">
-          Valide os check-ins aqui dentro. Se algum aplicativo ficar em branco, é bloqueio do próprio site para abrir
-          dentro de outro sistema: clique em <strong>Abrir {current.label}</strong> e ele abre sempre na mesma aba fixa.
-        </p>
-        <div className="relative min-h-0 flex-1 bg-white">
-          {APPS.map((app) => (
-            <iframe
-              key={`${app.id}-${app.id === active ? reloadKey : 0}`}
-              title={app.label}
-              src={app.url}
-              className={cn("absolute inset-0 h-full w-full border-0", active !== app.id && "hidden")}
-              allow="autoplay; encrypted-media; clipboard-read; clipboard-write"
-            />
           ))}
         </div>
       </div>
