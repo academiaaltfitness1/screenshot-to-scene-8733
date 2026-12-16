@@ -17,7 +17,7 @@ export function Field({ label, children, className }: { label: string; children:
 
 export function ModuleBar({ children }: { children: ReactNode }) {
   return (
-    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border bg-toolbar-gradient px-3 py-2">
+    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-1.5 border-b border-border bg-toolbar-gradient px-2 py-1.5">
       {children}
     </div>
   );
@@ -59,9 +59,9 @@ export function EmptyRow({ cols, text }: { cols: number; text: string }) {
 
 /** Classic grid table styling. */
 export const grid = {
-  table: "w-full text-sm",
+  table: "w-full text-[13px]",
   thead: "sticky top-0 bg-secondary text-left text-xs uppercase tracking-wide text-secondary-foreground",
-  th: "px-3 py-2 font-semibold",
+  th: "px-2.5 py-1.5 font-semibold",
   tr: "border-b border-border hover:bg-primary/5",
-  td: "px-3 py-2",
+  td: "px-2.5 py-1.5",
 };

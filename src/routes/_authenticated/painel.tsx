@@ -99,7 +99,7 @@ function Painel() {
   });
 
   return (
-    <div className="relative h-full min-h-[560px] overflow-hidden">
+    <div className="relative h-full min-h-0 overflow-hidden">
       <img src={gymBg} alt="" className="absolute inset-0 h-full w-full object-cover opacity-45" />
       <div className="absolute inset-0 bg-gradient-to-br from-background/70 via-background/40 to-primary/20" />
       <img
@@ -108,22 +108,22 @@ function Painel() {
         className="pointer-events-none absolute -bottom-6 right-4 hidden h-[78%] max-h-[520px] object-contain opacity-90 drop-shadow-2xl lg:block"
       />
 
-      <div className="relative flex h-full flex-col gap-4 p-4 md:flex-row md:items-start md:p-8">
+      <div className="relative flex h-full flex-col gap-3 overflow-auto p-3 md:flex-row md:items-start">
         {/* Quadro flutuante de teclas de atalho */}
-        <div className="w-full max-w-sm space-y-3">
+        <div className="w-full max-w-sm space-y-2">
           <button
             type="button"
             onClick={releaseTurnstile}
             disabled={releasingTurnstile}
             title={can("catraca") ? "Enviar liberação diretamente ao agente local deste computador" : "Seu usuário não tem permissão para liberar a catraca"}
-            className="flex min-h-16 w-full items-center justify-center gap-3 rounded-lg border-2 border-yellow-300 bg-yellow-400 px-5 py-4 text-base font-black tracking-wide text-black shadow-lg transition hover:bg-yellow-300 disabled:cursor-wait disabled:opacity-70"
+            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg border-2 border-yellow-300 bg-yellow-400 px-4 py-2 text-base font-black tracking-wide text-black shadow-lg transition hover:bg-yellow-300 disabled:cursor-wait disabled:opacity-70"
           >
             <Unlock className="h-6 w-6" />
             {releasingTurnstile ? "ENVIANDO COMANDO..." : "LIBERAR CATRACA"}
           </button>
           <div className="overflow-hidden rounded-lg border border-primary-deep/30 bg-card/95 shadow-window backdrop-blur">
-          <div className="bg-window-title px-4 py-2 text-primary-foreground">
-            <h2 className="text-lg font-bold tracking-wide">Teclas de atalho</h2>
+          <div className="bg-window-title px-3 py-1.5 text-primary-foreground">
+            <h2 className="text-base font-bold tracking-wide">Teclas de atalho</h2>
           </div>
           <ul className="divide-y divide-border">
             {SHORTCUTS.map((key) => {
@@ -135,7 +135,7 @@ function Painel() {
                     type="button"
                     disabled={!allowed}
                     onClick={() => navigate({ to: m.path })}
-                    className="flex w-full items-center gap-3 px-4 py-1.5 text-left text-sm transition hover:bg-secondary disabled:opacity-40"
+                    className="flex w-full items-center gap-2.5 px-3 py-1 text-left text-[13px] transition hover:bg-secondary disabled:opacity-40"
                   >
                     <span className="kbd-key">{m.fkey}</span>
                     <span className="font-medium">{m.title}</span>
@@ -147,18 +147,18 @@ function Painel() {
         </div>
         </div>
 
-        <div className="flex w-full max-w-sm flex-col gap-3">
-          <div className="grid grid-cols-2 gap-3">
+        <div className="flex w-full max-w-sm flex-col gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <Stat icon={Users} label="Alunos ativos" value={alerts?.activeStudents ?? "…"} onClick={() => setDetail("students")} />
             <Stat icon={CalendarCheck} label="Entradas hoje" value={alerts?.todayEntries ?? "—"} onClick={() => setDetail("entries")} />
           </div>
 
           <div className="overflow-hidden rounded-lg border border-border bg-card/95 shadow-window backdrop-blur">
-            <div className="flex items-center gap-2 bg-accent px-4 py-2 text-accent-foreground">
+            <div className="flex items-center gap-2 bg-accent px-3 py-1.5 text-accent-foreground">
               <BellRing className="h-4 w-4" />
               <h2 className="font-bold tracking-wide">Alertas</h2>
             </div>
-            <div className="max-h-72 space-y-2 overflow-auto p-3 text-sm">
+            <div className="max-h-56 space-y-1.5 overflow-auto p-2.5 text-sm">
               {alerts && alerts.overdueRec.length > 0 && (
                 <button
                   type="button"

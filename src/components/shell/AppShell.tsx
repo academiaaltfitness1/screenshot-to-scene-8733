@@ -97,25 +97,25 @@ export function AppShell() {
     <div className="flex h-screen flex-col overflow-hidden bg-background">
       {/* Cabeçalho */}
       <header className="bg-chrome-gradient text-chrome-foreground">
-        <div className="flex items-center gap-3 px-4 py-1.5">
-          <img src={shark} alt="Mascote ALT FITNESS" className="h-10 w-10 object-contain drop-shadow" />
+        <div className="flex items-center gap-2 px-3 py-1">
+          <img src={shark} alt="Mascote ALT FITNESS" className="h-8 w-8 object-contain drop-shadow" />
           <div className="leading-tight">
-            <h1 className="text-xl font-extrabold tracking-wide">
+            <h1 className="text-lg font-extrabold leading-none tracking-wide">
               ACADEMIA <span className="text-accent">ALT FITNESS</span>
             </h1>
-            <p className="text-[11px] uppercase tracking-[0.2em] opacity-70">Sistema de Gestão</p>
+            <p className="text-[9px] uppercase tracking-[0.2em] opacity-70">Sistema de Gestão</p>
           </div>
           <div className="ml-auto flex items-center gap-3">
             <div className="hidden text-xs opacity-80 md:block">
               <Clock />
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex gap-1.5">
             <button
               type="button"
               onClick={releaseTurnstile}
               disabled={!can("catraca") || releasingTurnstile}
               title={!can("catraca") ? "Sem permissão para liberar a catraca" : !agentOnline ? "Agente sem sinal — clique para tentar comunicação direta" : "Liberar a catraca remotamente"}
-              className="inline-flex min-h-11 items-center gap-2 rounded-md border-2 border-yellow-200 bg-yellow-400 px-4 py-2 text-sm font-black text-black shadow-lg transition hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border-2 border-yellow-200 bg-yellow-400 px-3 py-1 text-sm font-black text-black shadow-lg transition hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Unlock className="h-4 w-4" />
               {releasingTurnstile ? "ENVIANDO..." : "LIBERAR CATRACA"}
@@ -123,14 +123,14 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setShowMessages(true)}
-              className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md border-2 border-white/40 bg-black/40 px-4 py-1.5 text-sm font-black text-white shadow transition hover:bg-black/60"
+              className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border-2 border-white/40 bg-black/40 px-3 py-1 text-sm font-black text-white shadow transition hover:bg-black/60"
             >
               <Megaphone className="h-4 w-4" /> MENSAGENS
             </button>
             </div>
           </div>
         </div>
-        <div className="h-1 bg-accent" />
+        <div className="h-0.5 bg-accent" />
       </header>
 
       {/* Sempre montado (oculto quando fechado) para os horários fixos e o
@@ -147,7 +147,7 @@ export function AppShell() {
 
       {/* Barra de atalhos com ícones */}
       <nav className="bg-toolbar-gradient border-b border-border">
-        <div className="flex gap-1 overflow-x-auto px-2 py-1.5">
+        <div className="flex gap-0.5 overflow-x-auto px-1.5 py-1">
           {TOOLBAR.map((key) => {
             const mod = MODULES[key];
             const Icon = mod.icon;
@@ -161,18 +161,18 @@ export function AppShell() {
                 title={allowed ? mod.title : `${mod.title} (sem permissão)`}
                 onClick={() => navigate({ to: mod.path })}
                 className={cn(
-                  "group flex w-[78px] shrink-0 flex-col items-center gap-1 rounded-md border border-transparent px-1 py-1.5 text-[12px] font-semibold text-secondary-foreground transition",
+                  "group flex shrink-0 items-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-[12px] font-semibold text-secondary-foreground transition",
                   "hover:border-border hover:bg-card hover:shadow-tile disabled:cursor-not-allowed disabled:opacity-35",
                   active && "border-primary/40 bg-card shadow-tile",
                 )}
               >
                 <span
                   className={cn(
-                    "flex h-9 w-9 items-center justify-center rounded-md bg-shark-gradient text-primary-foreground shadow-tile transition group-hover:scale-105",
+                    "flex h-6 w-6 items-center justify-center rounded bg-shark-gradient text-primary-foreground shadow-tile transition group-hover:scale-105",
                     key === "catraca" && "bg-accent text-accent-foreground",
                   )}
                 >
-                  <Icon className="h-5 w-5" />
+                  <Icon className="h-4 w-4" />
                 </span>
                 {mod.label}
               </button>
@@ -181,22 +181,22 @@ export function AppShell() {
           <button
             type="button"
             onClick={signOut}
-            className="group flex w-[78px] shrink-0 flex-col items-center gap-1 rounded-md border border-transparent px-1 py-1.5 text-[12px] font-semibold text-secondary-foreground transition hover:border-border hover:bg-card hover:shadow-tile"
+            className="group flex shrink-0 items-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-[12px] font-semibold text-secondary-foreground transition hover:border-border hover:bg-card hover:shadow-tile"
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-md bg-destructive text-destructive-foreground shadow-tile">
-              <LogOut className="h-5 w-5" />
+            <span className="flex h-6 w-6 items-center justify-center rounded bg-destructive text-destructive-foreground shadow-tile">
+              <LogOut className="h-4 w-4" />
             </span>
             Sair
           </button>
         </div>
       </nav>
 
-      <main className="relative min-h-0 flex-1 overflow-auto">
+      <main className="relative min-h-0 flex-1 overflow-hidden">
         <Outlet />
       </main>
 
       {/* Rodapé */}
-      <footer className="flex flex-wrap items-center gap-x-6 gap-y-1 border-t border-border bg-toolbar-gradient px-4 py-1 text-xs text-muted-foreground">
+      <footer className="flex flex-wrap items-center gap-x-5 gap-y-0 border-t border-border bg-toolbar-gradient px-3 py-0.5 text-[11px] text-muted-foreground">
         <span>
           Funcionário: <strong className="text-foreground">{staff?.name ?? "…"}</strong>
           {staff?.cargo ? ` · ${staff.cargo}` : ""}

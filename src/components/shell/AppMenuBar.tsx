@@ -93,10 +93,10 @@ export function AppMenuBar() {
 
   return (
     <>
-      <Menubar className="h-8 rounded-none border-x-0 border-t-0 bg-card px-2 text-sm">
+      <Menubar className="h-7 rounded-none border-x-0 border-t-0 bg-card px-1.5 text-[13px]">
         {MENUS.map((menu) => (
           <MenubarMenu key={menu.label}>
-            <MenubarTrigger className="px-2.5 py-1">{menu.label}</MenubarTrigger>
+            <MenubarTrigger className="px-2 py-0.5">{menu.label}</MenubarTrigger>
             <MenubarContent>
               {menu.items.map((k, i) => (k === "-" ? <MenubarSeparator key={i} /> : item(k)))}
               {menu.label === "Controle" && (
@@ -109,20 +109,20 @@ export function AppMenuBar() {
           </MenubarMenu>
         ))}
         <MenubarMenu>
-          <MenubarTrigger className="px-2.5 py-1">Pesquisa</MenubarTrigger>
+          <MenubarTrigger className="px-2 py-0.5">Pesquisa</MenubarTrigger>
           <MenubarContent>
             <MenubarItem onSelect={() => setSearch(true)}>Pesquisar aluno…</MenubarItem>
             {item("frequencia")}
           </MenubarContent>
         </MenubarMenu>
         <MenubarMenu>
-          <MenubarTrigger className="px-2.5 py-1">Utilitários</MenubarTrigger>
+          <MenubarTrigger className="px-2 py-0.5">Utilitários</MenubarTrigger>
           <MenubarContent>
             {item("sistema")}{item("comunicados")}{item("backup")}{item("catraca")}
           </MenubarContent>
         </MenubarMenu>
         <MenubarMenu>
-          <MenubarTrigger className="px-2.5 py-1">Aplicativos</MenubarTrigger>
+          <MenubarTrigger className="px-2 py-0.5">Aplicativos</MenubarTrigger>
           <MenubarContent>
             {item("avaliacao")}{item("treinos")}
             <MenubarSeparator />
@@ -131,15 +131,15 @@ export function AppMenuBar() {
           </MenubarContent>
         </MenubarMenu>
         <MenubarMenu>
-          <MenubarTrigger className="px-2.5 py-1">Relatórios</MenubarTrigger>
+          <MenubarTrigger className="px-2 py-0.5">Relatórios</MenubarTrigger>
           <MenubarContent>{item("relatorios")}</MenubarContent>
         </MenubarMenu>
         <MenubarMenu>
-          <MenubarTrigger className="px-2.5 py-1">Informações</MenubarTrigger>
+          <MenubarTrigger className="px-2 py-0.5">Informações</MenubarTrigger>
           <MenubarContent><MenubarItem onSelect={() => setAbout(true)}>Sobre o sistema</MenubarItem></MenubarContent>
         </MenubarMenu>
         <MenubarMenu>
-          <MenubarTrigger className="px-2.5 py-1" onClick={signOut}>Sair</MenubarTrigger>
+          <MenubarTrigger className="px-2 py-0.5" onClick={signOut}>Sair</MenubarTrigger>
         </MenubarMenu>
       </Menubar>
       <StudentSearchDialog open={search} onOpenChange={setSearch} />

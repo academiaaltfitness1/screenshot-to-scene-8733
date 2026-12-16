@@ -31,16 +31,16 @@ export function ModuleWindow({ module, children, actions, className, adminOnly }
   }, [navigate]);
 
   return (
-    <div className="h-full p-2 md:p-4">
+    <div className="h-full p-1.5">
       <section
         className={cn(
-          "mx-auto flex h-full max-w-[1400px] flex-col overflow-hidden rounded-lg border border-primary-deep/30 bg-card shadow-window",
+          "flex h-full w-full flex-col overflow-hidden rounded-lg border border-primary-deep/30 bg-card shadow-window",
           className,
         )}
       >
-        <header className="bg-window-title flex items-center gap-2 px-3 py-1.5 text-primary-foreground">
+        <header className="bg-window-title flex items-center gap-2 px-2.5 py-1 text-primary-foreground">
           <Icon className="h-4 w-4" />
-          <h2 className="text-base font-bold tracking-wide">
+          <h2 className="text-sm font-bold tracking-wide">
             {mod.title}
             {mod.fkey && <span className="ml-2 text-xs font-semibold opacity-75">[{mod.fkey}]</span>}
           </h2>
