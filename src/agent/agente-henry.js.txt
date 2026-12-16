@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-15";
+var AGENT_BUILD = "sko12-serial-16";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -499,6 +499,15 @@ http.createServer(function (req, res) {
       }
     });
     return;
+  }
+  if ((url === "/musica/abaixar" || url === "/musica/voltar") && req.method === "POST") {
+    if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
+    try {
+      var duckScript = require("path").join(__dirname, "musica-duck.ps1");
+      var duckMode = url === "/musica/abaixar" ? "abaixar" : "voltar";
+      require("child_process").spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", duckScript, "-Modo", duckMode], { windowsHide: true, detached: true, stdio: "ignore" }).unref();
+      return res.end(JSON.stringify({ ok: true, modo: duckMode }));
+    } catch (e) { return res.end(JSON.stringify({ ok: false, message: e.message })); }
   }
   if (url === "/liberar") {
     if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }

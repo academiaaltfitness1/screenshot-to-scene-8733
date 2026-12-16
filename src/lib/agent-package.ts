@@ -35,6 +35,62 @@ try {
  try { Add-Content -LiteralPath $LogPath -Value ("["+(Get-Date -Format s)+"] ERRO: "+$_.Exception.Message) } catch {}
  exit 1
 }`));
+
+  dir.file("musica-duck.ps1", crlf(`param([string]$Modo="abaixar")
+$ErrorActionPreference="SilentlyContinue"
+$stateFile = Join-Path $PSScriptRoot "musica-duck-estado.txt"
+$code = @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator { int EnumAudioEndpoints(int dataFlow,int stateMask,out IntPtr devices); int GetDefaultAudioEndpoint(int dataFlow,int role,out IMMDevice device); }
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice { int Activate(ref Guid iid,int clsCtx,IntPtr p,out IntPtr iface); }
+[Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionManager2 { int GetAudioSessionEnumerator(out IAudioSessionEnumerator e); }
+[Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionEnumerator { int GetCount(out int count); int GetSession(int i,out IAudioSessionControl s); }
+[Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionControl { int GetState(out int state); int GetDisplayName(out IntPtr name); int SetDisplayName(string name,ref Guid ctx); int GetIconPath(out IntPtr path); int SetIconPath(string path,ref Guid ctx); int GetGroupingParam(out Guid g); int SetGroupingParam(ref Guid g,ref Guid ctx); int RegisterAudioSessionNotification(IntPtr n); int UnregisterAudioSessionNotification(IntPtr n); }
+[Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionControl2 { int GetState(out int state); int GetDisplayName(out IntPtr name); int SetDisplayName(string name,ref Guid ctx); int GetIconPath(out IntPtr path); int SetIconPath(string path,ref Guid ctx); int GetGroupingParam(out Guid g); int SetGroupingParam(ref Guid g,ref Guid ctx); int RegisterAudioSessionNotification(IntPtr n); int UnregisterAudioSessionNotification(IntPtr n); int GetSessionIdentifier(out IntPtr id); int GetSessionInstanceIdentifier(out IntPtr id); int GetProcessId(out uint pid); int IsSystemSoundsSession(); int SetDuckingPreference(bool optOut); }
+[Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISimpleAudioVolume { int SetMasterVolume(float level,ref Guid ctx); int GetMasterVolume(out float level); int SetMute(bool mute,ref Guid ctx); int GetMute(out bool mute); }
+public static class Duck {
+  public static string Run(string modo, string state) {
+    var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+    IMMDevice dev; en.GetDefaultAudioEndpoint(0,1,out dev);
+    Guid iid = typeof(IAudioSessionManager2).GUID; IntPtr ptr; dev.Activate(ref iid,23,IntPtr.Zero,out ptr);
+    var mgr = (IAudioSessionManager2)Marshal.GetObjectForIUnknown(ptr);
+    IAudioSessionEnumerator sessions; mgr.GetAudioSessionEnumerator(out sessions);
+    int count; sessions.GetCount(out count);
+    var saved = new Dictionary<string,float>();
+    if (modo=="voltar" && System.IO.File.Exists(state)) {
+      foreach (var line in System.IO.File.ReadAllLines(state)) { var p=line.Split('='); float v; if(p.Length==2 && float.TryParse(p[1],System.Globalization.NumberStyles.Any,System.Globalization.CultureInfo.InvariantCulture,out v)) saved[p[0]]=v; }
+    }
+    var lines = new List<string>();
+    for(int i=0;i<count;i++){
+      IAudioSessionControl ctl; sessions.GetSession(i,out ctl);
+      var ctl2 = ctl as IAudioSessionControl2; if(ctl2==null) continue;
+      uint pid; ctl2.GetProcessId(out pid); if(pid==0) continue;
+      string proc=""; try{ proc=System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLower(); }catch{}
+      if(!(proc.Contains("chrome")||proc.Contains("spotify")||proc.Contains("msedge"))) continue;
+      var vol = ctl as ISimpleAudioVolume; if(vol==null) continue;
+      Guid ctx=Guid.Empty; float cur; vol.GetMasterVolume(out cur);
+      if(modo=="abaixar"){
+        lines.Add(pid+"="+cur.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        vol.SetMasterVolume(Math.Max(0.15f, cur*0.35f), ref ctx);
+      } else if(saved.ContainsKey(pid.ToString())){
+        vol.SetMasterVolume(saved[pid.ToString()], ref ctx);
+      }
+    }
+    if(modo=="abaixar") System.IO.File.WriteAllLines(state, lines.ToArray());
+    return "ok";
+  }
+}
+"@
+try { Add-Type -TypeDefinition $code -Language CSharp; [Duck]::Run($Modo,$stateFile) | Out-Null } catch {}`));
+
 dir.file("sko12-serial.ps1", crlf(`param([string]$SerialPort="COM11",[int]$Baud=9600,[string]$Parity="Odd",[int]$AgentPort=3001,[string]$LogPath=(Join-Path $PSScriptRoot "sko12-serial.log"))
 $ErrorActionPreference="Stop"
 function Registrar([string]$msg) {
@@ -256,7 +312,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-serial-15";
+export const AGENT_BUILD = "sko12-serial-16";
 
 export const OUTDATED_AGENT_MESSAGE =
   "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +

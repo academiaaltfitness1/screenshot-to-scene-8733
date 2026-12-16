@@ -7,6 +7,9 @@ import { synthesizeSpeech } from "@/lib/tts.functions";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio } from "@/assets/vozes";
 
 let currentAudio: HTMLAudioElement | null = null;
+function duckMusic(mode: "abaixar" | "voltar") {
+  void fetch(`http://127.0.0.1:3001/musica/${mode}`, { method: "POST" }).catch(() => undefined);
+}
 /** Voz 1 escolhida por Ademar, gravada nas mensagens prontas. */
 const VOZ1_GRAVADA: Record<string, string> = {
   organizacao: organizacaoAudio,
@@ -15,6 +18,7 @@ const VOZ1_GRAVADA: Record<string, string> = {
   teste: testeAudio,
 };
 export function stopGymVoice() {
+  duckMusic("voltar");
   currentAudio?.pause();
   currentAudio = null;
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
@@ -36,6 +40,8 @@ export function speakRecordedVoice1(key: string, volumePercent = 400) {
     void ctx.resume();
   } catch { /* sem amplificação */ }
   toast.success("Anunciando no alto-falante...");
+  duckMusic("abaixar");
+  audio.onended = () => duckMusic("voltar");
   void audio.play();
   return true;
 }
@@ -105,11 +111,12 @@ export async function speakGymMessage(text: string, volumePercent = 100) {
   const gainValue = Math.min(6, Math.max(0.1, (volumePercent || 400) / 100));
   currentAudio?.pause();
   toast.success("Anunciando no alto-falante...");
+  duckMusic("abaixar");
   try {
     const { audios } = await synthesizeSpeech({ data: { text: spoken } });
     let index = 0;
     const playNext = () => {
-      if (index >= audios.length) return;
+      if (index >= audios.length) { duckMusic("voltar"); return; }
       const audio = new Audio(`data:audio/mpeg;base64,${audios[index++]}`);
       audio.volume = 1;
       try {
