@@ -359,6 +359,13 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
 // Se chegar outro aniversariante, ele entra na mesma lista.
 export function BirthdayEntryPrompt() {
   const [queue, setQueue] = useState<{ id: string; name: string; matricula: string }[]>([]);
+  const [studentScreen, setStudentScreen] = useState(false);
+  useEffect(() => {
+    const update = () => { try { setStudentScreen(sessionStorage.getItem("alt-monitor-aluno") === "1"); } catch { setStudentScreen(false); } };
+    update();
+    window.addEventListener("alt-monitor-aluno", update);
+    return () => window.removeEventListener("alt-monitor-aluno", update);
+  }, []);
   const lastAccessAt = useRef<string | null>(null);
   const { data: birthdays = [] } = useQuery({
     queryKey: ["gym-birthdays-today"],
@@ -408,7 +415,7 @@ export function BirthdayEntryPrompt() {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [birthdays]);
 
-  if (!queue.length) return null;
+  if (!queue.length || studentScreen) return null;
   const speakBirthday = (item: { id: string; name: string }) => {
     const config = loadConfig();
     const firstName = item.name.split(" ")[0] ?? item.name;

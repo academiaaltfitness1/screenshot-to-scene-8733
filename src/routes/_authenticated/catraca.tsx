@@ -52,6 +52,10 @@ function CatracaPage() {
   const [f, setF] = useState<Partial<Settings>>({});
   const [cameraActive, setCameraActive] = useState(false);
   const [monitorAluno, setMonitorAluno] = useState(false);
+  useEffect(() => {
+    try { sessionStorage.setItem("alt-monitor-aluno", monitorAluno ? "1" : "0"); } catch { /* ignore */ }
+    window.dispatchEvent(new Event("alt-monitor-aluno"));
+  }, [monitorAluno]);
   const [relogio, setRelogio] = useState(() => new Date());
   const [keyboardCode, setKeyboardCode] = useState("");
   const keyboardInputRef = useRef<HTMLInputElement>(null);
@@ -400,7 +404,7 @@ function CatracaPage() {
                 <p className="max-w-3xl text-3xl text-white/80">Digite sua matrícula no teclado de senhas, aproxime o QR Code do aplicativo ou alinhe o rosto com a câmera para liberar a catraca.</p>
                 <div className="grid grid-cols-2 gap-4 text-xl">
                   <div className="rounded-xl border border-white/30 p-4">📱 QR Code<br /><span className="text-base text-white/70">Abra o aplicativo ALT Aluno e aproxime o QR Code do leitor</span></div>
-                  <div className="rounded-xl border border-white/30 p-4">🙂 Facial<br /><span className="text-base text-white/70">Mantenha o rosto alinhado com a câmera e aguarde</span></div>
+                  <div className="rounded-xl border border-white/30 p-4">🙂 Facial<br /><video autoPlay muted playsInline ref={(el) => { if (el && !el.srcObject) { navigator.mediaDevices?.getUserMedia({ video: true }).then((stream) => { el.srcObject = stream; }).catch(() => {}); } }} className="mx-auto mt-2 h-36 w-48 rounded-lg object-cover" /><span className="text-base text-white/70">Mantenha o rosto alinhado com a câmera e aguarde</span></div>
                 </div>
               </>
             )}
