@@ -44,6 +44,7 @@ interface Draft {
   plan_id: string;
   start_date: string;
   price: string;
+  enrollmentFee: string;
   createBill: boolean;
   paidNow: boolean;
   method: string;
@@ -145,6 +146,7 @@ function MatriculasPage() {
       plan_id: p?.id ?? "",
       start_date: start ?? todayISO(),
       price: String(p?.price ?? ""),
+      enrollmentFee: "10",
       createBill: true,
       paidNow: !replaceEnrollmentId,
       method: "Dinheiro",
@@ -189,7 +191,7 @@ function MatriculasPage() {
                 <th className={grid.th}>Plano</th>
                 <th className={grid.th}>Início</th>
                 <th className={grid.th}>Vencimento</th>
-                <th className={grid.th}>Valor</th>
+                <th className={grid.th}>Valor/mês</th>
                 <th className={grid.th}>Situação</th>
                 <th className={grid.th}></th>
               </tr>
@@ -286,7 +288,9 @@ function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft;
     mutationFn: async () => {
       if (!draft.student_id) throw new Error("Selecione o aluno.");
       if (!plan) throw new Error("Selecione o plano.");
-      const price = Number(draft.price.replace(",", "."));
+      const monthlyPrice = Number(draft.price.replace(",", "."));
+      const enrollmentFee = Number(draft.enrollmentFee.replace(",", ".") || 0);
+      const price = monthlyPrice * plan.months + enrollmentFee;
       const { data: enr, error } = await supabase
         .from("enrollments")
         .insert({
@@ -302,14 +306,22 @@ function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft;
         .single();
       if (error) throw error;
       if (draft.createBill) {
-        const { error: e2 } = await supabase.from("receivables").insert({
-          student_id: draft.student_id,
-          enrollment_id: enr.id,
-          description: `${plan.name} (${fmtDate(draft.start_date)} a ${fmtDate(end)})`,
-          amount: price,
-          due_date: draft.start_date,
-          ...(draft.paidNow ? { paid_at: new Date().toISOString(), paid_amount: price, payment_method: draft.method } : {}),
+        // Ex.: anual divulgado a R$ 54,90/mês: 1ª parcela R$ 64,90
+        // (mensalidade + R$ 10 de matrícula) e 11 parcelas de R$ 54,90.
+        const installments = Array.from({ length: plan.months }, (_, i) => {
+          const amount = monthlyPrice + (i === 0 ? enrollmentFee : 0);
+          return {
+            student_id: draft.student_id,
+            enrollment_id: enr.id,
+            description: `${plan.name} — parcela ${i + 1}/${plan.months}${i === 0 && enrollmentFee ? " (com taxa de matrícula)" : ""}`,
+            amount,
+            due_date: addMonthsSameDayISO(draft.start_date, i),
+            ...(draft.paidNow && i === 0
+              ? { paid_at: new Date().toISOString(), paid_amount: amount, payment_method: draft.method }
+              : {}),
+          };
         });
+        const { error: e2 } = await supabase.from("receivables").insert(installments);
         if (e2) throw e2;
       }
       // Na troca de modalidade, encerra a matrícula anterior somente depois
@@ -355,7 +367,7 @@ function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft;
                   .filter((p) => p.active)
                   .map((p) => (
                     <SelectItem key={p.id} value={p.id}>
-                      {p.name} — {brl(p.price)}
+                      {p.name} — {brl(p.price)}/mês
                     </SelectItem>
                   ))}
               </SelectContent>
@@ -368,12 +380,20 @@ function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft;
             <Field label="Vencimento">
               <Input value={end ? fmtDate(end) : "—"} disabled />
             </Field>
-            <Field label="Valor (R$)">
+            <Field label="Valor mensal (R$)">
               <Input value={draft.price} onChange={(e) => upd({ price: e.target.value })} inputMode="decimal" />
             </Field>
           </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Taxa de matrícula (R$)">
+              <Input value={draft.enrollmentFee} onChange={(e) => upd({ enrollmentFee: e.target.value })} inputMode="decimal" />
+            </Field>
+            <p className="self-end text-sm font-semibold">
+              {plan ? `1ª parcela: ${brl(Number(draft.price.replace(",", ".") || 0) + Number(draft.enrollmentFee.replace(",", ".") || 0))} · ${plan.months - 1} de ${brl(Number(draft.price.replace(",", ".") || 0))}` : ""}
+            </p>
+          </div>
           <div className="grid gap-2 rounded-md border border-border p-3">
-            <p className="text-sm font-semibold">Situação do pagamento</p>
+            <p className="text-sm font-semibold">Situação do pagamento da 1ª parcela</p>
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <input
                 type="radio"
@@ -463,7 +483,7 @@ function PlansTab({ plans }: { plans: Plan[] }) {
             <th className={grid.th}>Plano</th>
             <th className={grid.th}>Modalidade</th>
             <th className={grid.th}>Meses</th>
-            <th className={grid.th}>Valor</th>
+            <th className={grid.th}>Valor/mês</th>
             <th className={grid.th}>Ativo</th>
             <th className={grid.th}></th>
           </tr>
@@ -513,7 +533,7 @@ function PlansTab({ plans }: { plans: Plan[] }) {
                 <Field label="Meses">
                   <Input type="number" min={1} value={edit.months ?? 1} onChange={(e) => setEdit({ ...edit, months: Number(e.target.value) })} />
                 </Field>
-                <Field label="Valor">
+                <Field label="Valor mensal">
                   <Input value={edit.price ?? ""} onChange={(e) => setEdit({ ...edit, price: e.target.value as unknown as number })} />
                 </Field>
               </div>
