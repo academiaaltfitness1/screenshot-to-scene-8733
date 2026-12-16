@@ -14,6 +14,12 @@ const VOZ1_GRAVADA: Record<string, string> = {
   fechamento: fechamentoAudio,
   teste: testeAudio,
 };
+export function stopGymVoice() {
+  currentAudio?.pause();
+  currentAudio = null;
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  toast.success("Voz parada.");
+}
 export function speakRecordedVoice1(key: string, volumePercent = 250) {
   const url = VOZ1_GRAVADA[key];
   if (!url) return false;
@@ -227,6 +233,9 @@ export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) 
               onChange={(e) => setConfig((c) => ({ ...c, volume: Number(e.target.value) }))} />
             <Button size="sm" variant="accent" onClick={() => speakRecordedVoice1("teste", config.volume)}>
               <Play /> Testar volume
+            </Button>
+            <Button size="sm" variant="destructive" onClick={stopGymVoice}>
+              ⏹ Parar voz
             </Button>
             <span className="text-xs text-muted-foreground">100% é o volume normal; acima disso amplifica, no nível do som da catraca. Baixe aqui se incomodar.</span>
           </div>
