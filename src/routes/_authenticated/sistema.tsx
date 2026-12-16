@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Save, Upload, Image as ImageIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -32,8 +32,14 @@ function SistemaPage() {
   const [f, setF] = useState<Partial<Settings>>({});
   const [mascotFile, setMascotFile] = useState<File | null>(null);
   const [uploadingMascot, setUploadingMascot] = useState(false);
+  const initialized = useRef(false);
   useEffect(() => {
-    if (data) setF(data);
+    // settings recarrega a cada 10s (heartbeat do agente); só preencher o
+    // formulário na primeira vez para não apagar o que está sendo editado.
+    if (data && !initialized.current) {
+      initialized.current = true;
+      setF(data);
+    }
   }, [data]);
 
   const save = useMutation({
@@ -87,9 +93,15 @@ function SistemaPage() {
       let dataUrl = canvas.toDataURL("image/webp", 0.85);
       if (!dataUrl.startsWith("data:image/webp")) dataUrl = canvas.toDataURL("image/png");
       if (dataUrl.length > 1_500_000) dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+      const { error } = await supabase
+        .from("settings")
+        .update({ dashboard_mascot_url: dataUrl, updated_at: new Date().toISOString() })
+        .eq("id", 1);
+      if (error) throw error;
       setF((current) => ({ ...current, dashboard_mascot_url: dataUrl }));
       setMascotFile(null);
-      toast.success("Imagem pronta. Clique em Salvar para aplicar no painel.");
+      qc.invalidateQueries({ queryKey: ["settings"] });
+      toast.success("Imagem salva e aplicada no painel.");
     } catch (error) {
       toast.error(errMsg(error));
     } finally {
