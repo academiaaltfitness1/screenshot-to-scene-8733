@@ -63,20 +63,30 @@ function loadConfig(): Config {
 export function speakGymMessage(text: string) {
   const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti");
   if (!("speechSynthesis" in window)) {
-    toast.error("Este navegador não tem voz para anunciar.");
+    toast.error("Este navegador não tem voz para anunciar. Abra no Chrome do computador da recepção.");
     return;
   }
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(spoken);
-  utterance.lang = "pt-BR";
-  utterance.rate = 0.95;
-  utterance.pitch = 1.05;
-  utterance.volume = 1;
-  const voices = window.speechSynthesis.getVoices();
-  const pt = voices.filter((v) => v.lang.toLowerCase().startsWith("pt"));
-  const female = pt.find((v) => /maria|francisca|luciana|fernanda|camila|vitoria|vitória|female|feminina/i.test(v.name));
-  utterance.voice = female ?? pt[0] ?? null;
-  window.speechSynthesis.speak(utterance);
+  const speak = () => {
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.resume();
+    const utterance = new SpeechSynthesisUtterance(spoken);
+    utterance.lang = "pt-BR";
+    utterance.rate = 0.95;
+    utterance.pitch = 1.05;
+    utterance.volume = 1;
+    const voices = window.speechSynthesis.getVoices();
+    const pt = voices.filter((v) => v.lang.toLowerCase().startsWith("pt"));
+    const female = pt.find((v) => /maria|francisca|luciana|fernanda|camila|vitoria|vitória|female|feminina/i.test(v.name));
+    utterance.voice = female ?? pt[0] ?? voices[0] ?? null;
+    utterance.onerror = () => toast.error("A voz não conseguiu falar. Confira o volume e a saída de som do computador.");
+    window.speechSynthesis.speak(utterance);
+    toast.success("Anunciando no alto-falante...");
+  };
+  if (window.speechSynthesis.getVoices().length) speak();
+  else {
+    window.speechSynthesis.onvoiceschanged = () => { window.speechSynthesis.onvoiceschanged = null; speak(); };
+    window.setTimeout(speak, 800);
+  }
 }
 
 export function GymMessages() {
