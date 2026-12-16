@@ -67,24 +67,29 @@ function SistemaPage() {
       toast.error("Selecione um arquivo de imagem.");
       return;
     }
-    if (mascotFile.size > 5 * 1024 * 1024) {
-      toast.error("A imagem deve ter no máximo 5 MB.");
+    if (mascotFile.size > 15 * 1024 * 1024) {
+      toast.error("A imagem deve ter no máximo 15 MB.");
       return;
     }
     setUploadingMascot(true);
     try {
-      const extension = mascotFile.name.split(".").pop()?.toLowerCase() || "jpg";
-      const path = `mascote/${Date.now()}.${extension}`;
-      const { error } = await supabase.storage.from("dashboard-assets").upload(path, mascotFile, {
-        upsert: true,
-        contentType: mascotFile.type,
-        cacheControl: "3600",
-      });
-      if (error) throw error;
-      const { data } = supabase.storage.from("dashboard-assets").getPublicUrl(path);
-      setF((current) => ({ ...current, dashboard_mascot_url: data.publicUrl }));
+      // Sem depender de bucket de storage: reduz a imagem no navegador e
+      // guarda a cópia otimizada junto das configurações.
+      const bitmap = await createImageBitmap(mascotFile);
+      const maxSide = 900;
+      const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Não foi possível preparar a imagem.");
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      let dataUrl = canvas.toDataURL("image/webp", 0.85);
+      if (!dataUrl.startsWith("data:image/webp")) dataUrl = canvas.toDataURL("image/png");
+      if (dataUrl.length > 1_500_000) dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+      setF((current) => ({ ...current, dashboard_mascot_url: dataUrl }));
       setMascotFile(null);
-      toast.success("Imagem enviada. Clique em Salvar para aplicar no painel.");
+      toast.success("Imagem pronta. Clique em Salvar para aplicar no painel.");
     } catch (error) {
       toast.error(errMsg(error));
     } finally {
@@ -127,7 +132,7 @@ function SistemaPage() {
                 </Button>
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">Formatos: PNG, JPG, WEBP ou GIF. Limite: 5 MB. A tela externa preta com o tubarão não é afetada.</p>
+            <p className="text-xs text-muted-foreground">Formatos: PNG, JPG ou WEBP. A imagem é reduzida automaticamente. A tela externa preta com o tubarão não é afetada.</p>
           </div>
         </section>
         <section className="grid gap-3 sm:grid-cols-2">
