@@ -41,9 +41,13 @@ function VencimentosReport() {
   const [showMessageSettings, setShowMessageSettings] = useState(false);
   const [templates, setTemplates] = useState<MessageTemplates>(defaultTemplates);
   const [savingTemplates, setSavingTemplates] = useState(false);
-  const savedTemplates = (settings as unknown as { receivables_message_templates?: Partial<MessageTemplates> | null } | undefined)?.receivables_message_templates;
+  const savedTemplates = (settings as unknown as { receivables_message_templates?: (Partial<MessageTemplates> & { _history?: { id: string; at: string; name: string }[] }) | null } | undefined)?.receivables_message_templates;
+  const messageHistory = savedTemplates?._history ?? [];
   useEffect(() => {
     if (savedTemplates) setTemplates({ ...defaultTemplates, ...savedTemplates });
+    const fromDb = (savedTemplates?._history ?? []).filter((h) => h.at.startsWith(today)).map((h) => h.id);
+    if (fromDb.length) setSentToday((current) => [...new Set([...current, ...fromDb])]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedTemplates]);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -110,7 +114,7 @@ function VencimentosReport() {
   };
   const saveTemplates = async () => {
     setSavingTemplates(true);
-    const { error } = await supabase.from("settings").update({ receivables_message_templates: templates } as never).eq("id", 1);
+    const { error } = await supabase.from("settings").update({ receivables_message_templates: { ...templates, _history: messageHistory } } as never).eq("id", 1);
     setSavingTemplates(false);
     if (error) { toast.error("Não foi possível salvar os modelos de mensagem."); return; }
     await queryClient.invalidateQueries({ queryKey: ["settings"] });
@@ -128,6 +132,7 @@ function VencimentosReport() {
       try { localStorage.setItem(`alt-regua-enviados-${today}`, JSON.stringify(next)); } catch { /* ignore */ }
       return next;
     });
+    void supabase.from("settings").update({ receivables_message_templates: { ...templates, _history: [...messageHistory, { id: selectedRow.id, at: new Date().toISOString(), name: selectedRow.students?.name ?? "" }].slice(-500) } } as never).eq("id", 1);
     setMessageIndex((index) => index + 1);
     toast.success(`Conversa ${messageIndex + 1} de ${selectedRows.length} aberta. Envie a mensagem no WhatsApp e avance para a próxima.`);
   };
