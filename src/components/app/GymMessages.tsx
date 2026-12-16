@@ -61,34 +61,40 @@ function loadConfig(): Config {
   }
 }
 
-/** Voz 1 escolhida por Ademar: feminina, calma e acolhedora (pt-BR do computador). */
+/** Voz 1 escolhida por Ademar: feminina, calma e acolhedora.
+ * Toca como áudio (não depende da voz instalada no Windows) e cai para a
+ * voz do navegador se o áudio falhar. */
+let currentAudio: HTMLAudioElement | null = null;
 export function speakGymMessage(text: string, volumePercent = 100) {
-  const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti");
-  if (!("speechSynthesis" in window)) {
-    toast.error("Este navegador não tem voz para anunciar. Abra no Chrome do computador da recepção.");
-    return;
-  }
-  const speak = () => {
+  const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
+  if (!spoken) return;
+  const volume = Math.min(1, Math.max(0, volumePercent / 100));
+  const chunks = spoken.match(/[^.!?]+[.!?]+|\S[^.!?]*$/g)?.map((c) => c.trim()).filter(Boolean) ?? [spoken];
+  let index = 0;
+  const fallback = () => {
+    if (!("speechSynthesis" in window)) { toast.error("Não consegui tocar a voz neste computador."); return; }
     window.speechSynthesis.cancel();
-    window.speechSynthesis.resume();
-    const utterance = new SpeechSynthesisUtterance(spoken);
-    utterance.lang = "pt-BR";
-    utterance.rate = 0.95;
-    utterance.pitch = 1.05;
-    utterance.volume = Math.min(1, Math.max(0, volumePercent / 100));
-    const voices = window.speechSynthesis.getVoices();
-    const pt = voices.filter((v) => v.lang.toLowerCase().startsWith("pt"));
-    const female = pt.find((v) => /maria|francisca|luciana|fernanda|camila|vitoria|vitória|female|feminina/i.test(v.name));
-    utterance.voice = female ?? pt[0] ?? voices[0] ?? null;
-    utterance.onerror = () => toast.error("A voz não conseguiu falar. Confira o volume e a saída de som do computador.");
-    window.speechSynthesis.speak(utterance);
-    toast.success("Anunciando no alto-falante...");
+    const u = new SpeechSynthesisUtterance(spoken);
+    u.lang = "pt-BR"; u.rate = 0.95; u.pitch = 1.05; u.volume = volume;
+    const pt = window.speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith("pt"));
+    u.voice = pt.find((v) => /maria|francisca|luciana|fernanda|camila/i.test(v.name)) ?? pt[0] ?? null;
+    u.onerror = () => toast.error("A voz não conseguiu falar. Confira o volume do Windows e a saída de som.");
+    window.speechSynthesis.speak(u);
   };
-  if (window.speechSynthesis.getVoices().length) speak();
-  else {
-    window.speechSynthesis.onvoiceschanged = () => { window.speechSynthesis.onvoiceschanged = null; speak(); };
-    window.setTimeout(speak, 800);
-  }
+  const playNext = () => {
+    if (index >= chunks.length) return;
+    const chunk = chunks[index++]!;
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=pt-BR&q=${encodeURIComponent(chunk.slice(0, 190))}`;
+    const audio = new Audio(url);
+    audio.volume = volume;
+    currentAudio = audio;
+    audio.onended = playNext;
+    audio.onerror = () => { if (index <= 1) fallback(); else playNext(); };
+    audio.play().catch(() => { if (index <= 1) fallback(); });
+  };
+  currentAudio?.pause();
+  toast.success("Anunciando no alto-falante...");
+  playNext();
 }
 
 export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) {
