@@ -392,6 +392,10 @@ export function BirthdayEntryPrompt() {
         if (Date.now() - new Date(access.at).getTime() > 60_000) return;
         const student = birthdays.find((b) => String(b.matricula) === String(access.matricula));
         if (!student) return;
+        try {
+          const sent = JSON.parse(localStorage.getItem(`alt-aniversario-enviado-${new Date().toISOString().slice(0, 10)}`) ?? "[]");
+          if (Array.isArray(sent) && sent.includes(student.id)) return;
+        } catch { /* ignore */ }
         setQueue((q) =>
           q.some((item) => item.id === student.id)
             ? q
@@ -409,6 +413,11 @@ export function BirthdayEntryPrompt() {
     const config = loadConfig();
     const firstName = item.name.split(" ")[0] ?? item.name;
     void speakGymMessage(config.birthdayText.replaceAll("{nome}", firstName), config.volume);
+    try {
+      const key = `alt-aniversario-enviado-${new Date().toISOString().slice(0, 10)}`;
+      const sent = JSON.parse(localStorage.getItem(key) ?? "[]");
+      localStorage.setItem(key, JSON.stringify(Array.isArray(sent) && !sent.includes(item.id) ? [...sent, item.id] : sent));
+    } catch { /* ignore */ }
     setQueue((q) => q.filter((x) => x.id !== item.id));
   };
   return (
