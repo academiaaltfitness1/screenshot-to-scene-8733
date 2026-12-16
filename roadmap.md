@@ -1,21 +1,26 @@
 # Roadmap — ALT FITNESS
 
-- [ ] Banco de dados (alunos, matrículas, turmas, frequência, funcionários/permissões, produtos, vendas, contas, caixa, avaliações, treinos, configurações/catraca)
-- [ ] Login da equipe + primeiro administrador + permissões por módulo
-- [ ] Tela inicial estilo SCA Fit (menus, 12 ícones, quadro F1–F12 pelo teclado, alertas)
-- [ ] Módulos F1–F12 + Sistema, Backup, Catraca, Relatórios
-- [ ] Catraca Henry: configurações pré-preenchidas, download do Agente Local (.js + .bat), liberação manual
-- [ ] Restabelecer a comunicação do Agente Local: usar o endereço público estável, autorizar a origem da tela e validar o sinal real
-- [ ] Catraca Henry girar de fato quando a liberação parte do computador (teclado SKO 12, QR, botão remoto)
-- [ ] Teclado SKO 12: agente abre o `scaTeclado.exe` do SCA ao iniciar (sem DLL, sem cópia duplicada) — aguardando teste do LED verde e da digitação no teclado real da recepção
-- [ ] App do aluno instalável (treino, avaliação, financeiro, carteirinha QR)
+- [x] Banco de dados (alunos, matrículas, turmas, frequência, funcionários/permissões, produtos, vendas, contas, caixa, avaliações, treinos, configurações/catraca)
+- [x] Login da equipe + primeiro administrador + permissões por módulo
+- [x] Tela inicial estilo SCA Fit (menus, 12 ícones, quadro F1–F12 pelo teclado, alertas)
+- [x] Módulos F1–F12 + Sistema, Backup, Catraca, Relatórios
+- [x] Catraca Henry: configurações pré-preenchidas, download do Agente Local (.js + .bat), liberação manual
+- [x] Restabelecer a comunicação do Agente Local: usar o endereço público estável, autorizar a origem da tela e validar o sinal real
+- [x] Catraca Henry girar de fato quando a liberação parte do computador (teclado SKO 12, QR, botão remoto)
+- [x] Teclado SKO 12: alternância automática ALT/SCA pelos botões da tela Catraca, testada na recepção em 2026-12-15
+- [x] App do aluno instalável (treino, avaliação, financeiro, carteirinha QR)
 - [x] Admin entra direto, sem confirmar e-mail
 - [x] Logotipo original aplicado (cabeçalho, login, ícones, favicon)
 - [x] Tela de entrada: lista da equipe (escolher nome + senha), e-mail opcional para funcionários
-- [ ] Central de Mensagens WhatsApp: fila em 5 categorias (2 dias atraso → depois de amanhã), seleção, avanço só manual, status por mensagem, modelos editáveis, salva no banco, sem envio automático
-- [ ] ALT ALUNO (plano aprovado): banco + regras; ativação/login/recuperação; treino A→B→C com registro; financeiro/comprovantes/Pix; mural + Comunicados; QR temporário + Agente; ícone instalável; testes
-- [ ] Desligar cadastro público e entrada sem confirmação — aguardando resposta do usuário
-- [ ] Conferir `dashboard_mascot_url` / local `dashboard-assets` no banco
-- [ ] Correção: ALT ALUNO só matrícula + senha (primeiro acesso com código fixo 02226770, sem CPF/RG/nascimento)
-- [ ] Correção: Desktop exige senha da equipe a cada nova abertura, inclusive rotas diretas
+- [x] Central de Mensagens WhatsApp: régua manual -3 a +3 em Relatórios, modelos editáveis, prévia editável por aluno e histórico de envio salvo no banco, sem envio automático/API
+- [x] ALT ALUNO: banco + regras; ativação/login/recuperação; treino A→B→C com registro; financeiro/comprovantes/Pix; mural + Comunicados; QR temporário + Agente; ícone instalável
+- [x] Desligar cadastro público e entrada sem confirmação
+- [x] Conferir `dashboard_mascot_url` / local `dashboard-assets` no banco — imagem salva no banco sem bucket, aplicada ao enviar
+- [x] Correção: ALT ALUNO só matrícula + senha de 4 dígitos (primeiro acesso uma vez, sem CPF/RG/nascimento)
+- [x] Desktop com sessão válida entra direto sem pedir senha de novo (decisão do usuário em 2026-12-16, substitui o item antigo de exigir senha a cada abertura)
 - [x] Corrigir todos os erros de typecheck da pré-visualização sem alterar regras funcionais
+- [x] Mensagens faladas na academia com voz escolhida, agendamento, anúncio automático e aniversariantes
+- [x] Modo offline para cadastro e treino com sincronização automática
+- [x] Planos e valores do panfleto, modalidades Musculação e Muay Thai, combo e regra de pagamento
+- [x] Check-ins parceiros Wellhub, TotalPass e Gurupass e YouTube Music em aba fixa
+- [x] Tela do aluno no 2º monitor com mascote, 3 opções de entrada e câmera facial grande
