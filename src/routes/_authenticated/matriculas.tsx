@@ -470,11 +470,37 @@ function PlansTab({ plans }: { plans: Plan[] }) {
     },
     onError: (e) => toast.error(errMsg(e)),
   });
+  const seedFlyerPlans = useMutation({
+    mutationFn: async () => {
+      const presets = [
+        { name: "Mensal — 1 modalidade", modality: "1 modalidade", months: 1, price: 70, active: true },
+        { name: "Semestral — 1 modalidade", modality: "1 modalidade", months: 6, price: 59.9, active: true },
+        { name: "Anual — 1 modalidade", modality: "1 modalidade", months: 12, price: 54.9, active: true },
+        { name: "Combo mensal — 2 modalidades", modality: "2 modalidades", months: 1, price: 120, active: true },
+        { name: "Combo anual — 2 modalidades", modality: "2 modalidades", months: 12, price: 105, active: true },
+        { name: "Master — todas as modalidades", modality: "Todas as modalidades", months: 1, price: 180, active: true },
+      ];
+      const missing = presets.filter((preset) => !plans.some((plan) => plan.name === preset.name));
+      if (missing.length) {
+        const { error } = await supabase.from("plans").insert(missing);
+        if (error) throw error;
+      }
+      return missing.length;
+    },
+    onSuccess: (count) => {
+      toast.success(count ? `${count} plano(s) do panfleto cadastrado(s)` : "Os planos do panfleto já estão cadastrados");
+      qc.invalidateQueries({ queryKey: ["plans"] });
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
   return (
     <div>
       <ModuleBar>
         <Button size="sm" variant="outline" onClick={() => setEdit({ months: 1, modality: "Musculação", active: true })}>
           <Plus /> Novo plano
+        </Button>
+        <Button size="sm" variant="accent" disabled={seedFlyerPlans.isPending} onClick={() => seedFlyerPlans.mutate()}>
+          Cadastrar planos do panfleto
         </Button>
       </ModuleBar>
       <table className={grid.table}>
@@ -522,7 +548,7 @@ function PlansTab({ plans }: { plans: Plan[] }) {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {["Musculação", "Muay Thai", "Musculação + Muay Thai", "Outra"].map((m) => (
+                      {["Musculação", "Muay Thai", "Kickboxing", "1 modalidade", "2 modalidades", "Todas as modalidades", "Outra"].map((m) => (
                         <SelectItem key={m} value={m}>
                           {m}
                         </SelectItem>
