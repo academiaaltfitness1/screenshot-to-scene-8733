@@ -138,7 +138,7 @@ function VencimentosReport() {
       <div className="space-y-3 p-3">
         <div>
           <h2 className="text-lg font-bold">Vencimentos de Alunos</h2>
-          <p className="text-sm text-muted-foreground">Consulte quem vence em uma data específica, em um período ou quem está pendente.</p>
+          <p className="text-sm text-muted-foreground">Use a Régua do dia para disparar as mensagens: 3, 2 e 1 dia antes, no dia, e 1, 2 e 3 dias depois se não pagou. “Venceu e não pagou” é cobrança; “Já pagos” é só consulta de quem pagou.</p>
         </div>
         <div className="flex justify-end"><Button size="sm" variant="outline" onClick={() => setShowMessageSettings((value) => !value)}><Settings2 className="mr-2 h-4 w-4" />{showMessageSettings ? "Fechar modelos" : "Configurar mensagens"}</Button></div>
         {showMessageSettings && <section className="space-y-3 rounded-lg border border-border bg-card p-3">
@@ -158,10 +158,10 @@ function VencimentosReport() {
               <SelectTrigger className="w-40 bg-card"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="regua">Régua do dia (-3 a +3)</SelectItem>
-                <SelectItem value="a_vencer">A vencer</SelectItem>
+                <SelectItem value="a_vencer">Vai vencer (próximos dias)</SelectItem>
                 <SelectItem value="hoje">Vence hoje</SelectItem>
-                <SelectItem value="vencidos">Vencidos</SelectItem>
-                <SelectItem value="recebidos">Recebidos</SelectItem>
+                <SelectItem value="vencidos">Venceu e não pagou</SelectItem>
+                <SelectItem value="recebidos">Já pagos (recebidos)</SelectItem>
                 <SelectItem value="todos">Todos</SelectItem>
               </SelectContent>
             </Select>

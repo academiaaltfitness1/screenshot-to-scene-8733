@@ -41,6 +41,11 @@ function Clock() {
 }
 
 export function AppShell() {
+  useEffect(() => {
+    if (window.location.hostname.startsWith("preview--")) {
+      window.location.replace("https://screenshot-to-scene-8733.lovable.app" + window.location.pathname);
+    }
+  }, []);
   const { staff, can } = useStaff();
   const navigate = useNavigate();
   const signOut = useSignOut();
