@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Cake, Megaphone, Play, Plus, Trash2, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { synthesizeSpeech } from "@/lib/tts.functions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -62,39 +63,30 @@ function loadConfig(): Config {
 }
 
 /** Voz 1 escolhida por Ademar: feminina, calma e acolhedora.
- * Toca como áudio (não depende da voz instalada no Windows) e cai para a
- * voz do navegador se o áudio falhar. */
+ * O áudio é gerado no servidor do ALT e toca no alto-falante do computador. */
 let currentAudio: HTMLAudioElement | null = null;
-export function speakGymMessage(text: string, volumePercent = 100) {
+export async function speakGymMessage(text: string, volumePercent = 100) {
   const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
   if (!spoken) return;
-  const volume = Math.min(1, Math.max(0, volumePercent / 100));
-  const chunks = spoken.match(/[^.!?]+[.!?]+|\S[^.!?]*$/g)?.map((c) => c.trim()).filter(Boolean) ?? [spoken];
-  let index = 0;
-  const fallback = () => {
-    if (!("speechSynthesis" in window)) { toast.error("Não consegui tocar a voz neste computador."); return; }
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(spoken);
-    u.lang = "pt-BR"; u.rate = 0.95; u.pitch = 1.05; u.volume = volume;
-    const pt = window.speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith("pt"));
-    u.voice = pt.find((v) => /maria|francisca|luciana|fernanda|camila/i.test(v.name)) ?? pt[0] ?? null;
-    u.onerror = () => toast.error("A voz não conseguiu falar. Confira o volume do Windows e a saída de som.");
-    window.speechSynthesis.speak(u);
-  };
-  const playNext = () => {
-    if (index >= chunks.length) return;
-    const chunk = chunks[index++]!;
-    const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=pt-BR&q=${encodeURIComponent(chunk.slice(0, 190))}`;
-    const audio = new Audio(url);
-    audio.volume = volume;
-    currentAudio = audio;
-    audio.onended = playNext;
-    audio.onerror = () => { if (index <= 1) fallback(); else playNext(); };
-    audio.play().catch(() => { if (index <= 1) fallback(); });
-  };
+  const volume = Math.min(1, Math.max(0, (volumePercent || 100) / 100));
   currentAudio?.pause();
   toast.success("Anunciando no alto-falante...");
-  playNext();
+  try {
+    const { audios } = await synthesizeSpeech({ data: { text: spoken } });
+    let index = 0;
+    const playNext = () => {
+      if (index >= audios.length) return;
+      const audio = new Audio(`data:audio/mpeg;base64,${audios[index++]}`);
+      audio.volume = volume;
+      currentAudio = audio;
+      audio.onended = playNext;
+      audio.onerror = playNext;
+      void audio.play().catch(playNext);
+    };
+    playNext();
+  } catch {
+    toast.error("Não consegui gerar a voz agora. Tente de novo em alguns segundos.");
+  }
 }
 
 export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) {
