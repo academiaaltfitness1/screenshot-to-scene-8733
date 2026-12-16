@@ -232,6 +232,45 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config]);
 
+  // Aniversariante do dia ao entrar: quando ele digita a matrícula no
+  // SKO-12 e a catraca libera, aparece o aviso na recepção perguntando
+  // se quer disparar a mensagem de aniversário já com o nome dele.
+  const lastBirthdayAccessAt = useRef<string | null>(null);
+  useEffect(() => {
+    if (!birthdays.length) return;
+    let cancelled = false;
+    async function checkBirthdayEntry() {
+      try {
+        const response = await fetch("http://127.0.0.1:3001/status", { cache: "no-store" });
+        const result = await response.json().catch(() => ({}));
+        const access = result?.ultimo_acesso_sko12;
+        if (cancelled || !access?.at || access.at === lastBirthdayAccessAt.current) return;
+        const firstCheck = lastBirthdayAccessAt.current === null;
+        lastBirthdayAccessAt.current = access.at;
+        if (firstCheck || !access.allowed) return;
+        if (Date.now() - new Date(access.at).getTime() > 60_000) return;
+        const student = birthdays.find((b) => String(b.matricula) === String(access.matricula));
+        if (!student) return;
+        const firstName = student.name.split(" ")[0] ?? student.name;
+        toast.success(`🎂 Aniversariante na academia: ${student.name} acabou de entrar. Enviar mensagem de aniversário?`, {
+          duration: 60_000,
+          action: {
+            label: "Sim, falar agora",
+            onClick: () => {
+              setBirthdayName(firstName);
+              void speakGymMessage(config.birthdayText.replaceAll("{nome}", firstName), config.volume);
+            },
+          },
+          cancel: { label: "Agora não" },
+        });
+      } catch { /* agente fechado */ }
+    }
+    void checkBirthdayEntry();
+    const timer = window.setInterval(checkBirthdayEntry, 2000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [birthdays, config.birthdayText, config.volume]);
+
   const birthdayMessage = useMemo(
     () => config.birthdayText.replaceAll("{nome}", birthdayName.trim() || "aluno"),
     [config.birthdayText, birthdayName],
