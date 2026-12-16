@@ -382,33 +382,33 @@ function CatracaPage() {
 
 
         {monitorAluno && (
-          <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-black p-10 text-center text-white">
-            <img src={shark} alt="Mascote ALT FITNESS" className="h-36 w-36 rounded-full object-cover" />
-            <p className="text-3xl font-black tracking-widest text-emerald-400">ALT FITNESS</p>
-            <p className="text-2xl text-white/70">
+          <div className="fixed inset-0 z-[100] flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden bg-black p-4 text-center text-white">
+            <img src={shark} alt="Mascote ALT FITNESS" className="h-24 w-24 rounded-full object-cover" />
+            <p className="text-2xl font-black tracking-widest text-emerald-400">ALT FITNESS</p>
+            <p className="text-lg text-white/70">
               {relogio.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} · {relogio.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
             </p>
             {lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 60_000 ? (
               <>
-                <p className={"text-7xl font-black " + (lastSko12Access.allowed ? "text-emerald-400" : "text-red-400")}>
+                <p className={"text-5xl font-black " + (lastSko12Access.allowed ? "text-emerald-400" : "text-red-400")}>
                   {lastSko12Access.allowed ? "LIBERADO" : "ATENÇÃO"}
                 </p>
-                <p className="text-6xl font-bold">{lastSko12Access.name ?? "Matrícula " + lastSko12Access.matricula}</p>
-                <p className="max-w-3xl text-3xl text-white/80">
+                <p className="text-4xl font-bold">{lastSko12Access.name ?? "Matrícula " + lastSko12Access.matricula}</p>
+                <p className="max-w-3xl text-xl text-white/80">
                   {lastSko12Access.allowed ? "Bom treino! Pode passar na catraca." : lastSko12Access.message}
                 </p>
               </>
             ) : (
               <>
-                <p className="text-6xl font-black">Bem-vindo!</p>
-                <p className="max-w-3xl text-3xl text-white/80">Digite sua matrícula no teclado de senhas, aproxime o QR Code do aplicativo ou alinhe o rosto com a câmera para liberar a catraca.</p>
+                <p className="text-4xl font-black">Bem-vindo!</p>
+                <p className="max-w-3xl text-xl text-white/80">Digite sua matrícula no teclado de senhas, aproxime o QR Code do aplicativo ou alinhe o rosto com a câmera para liberar a catraca.</p>
                 <div className="grid grid-cols-2 gap-4 text-xl">
                   <div className="rounded-xl border border-white/30 p-4">📱 QR Code<br /><span className="text-base text-white/70">Abra o aplicativo ALT Aluno e aproxime o QR Code do leitor</span></div>
-                  <div className="rounded-xl border border-white/30 p-4">🙂 Facial<br /><video autoPlay muted playsInline ref={(el) => { if (el && !el.srcObject) { navigator.mediaDevices?.getUserMedia({ video: true }).then((stream) => { el.srcObject = stream; }).catch(() => {}); } }} className="mx-auto mt-2 h-36 w-48 rounded-lg object-cover" /><span className="text-base text-white/70">Mantenha o rosto alinhado com a câmera e aguarde</span></div>
+                  <div className="rounded-xl border border-white/30 p-4">🙂 Facial<br /><video autoPlay muted playsInline ref={(el) => { if (el && !el.srcObject) { navigator.mediaDevices?.getUserMedia({ video: true }).then((stream) => { el.srcObject = stream; }).catch(() => {}); } }} className="mx-auto mt-2 h-28 w-40 rounded-lg object-cover" /><span className="text-base text-white/70">Mantenha o rosto alinhado com a câmera e aguarde</span></div>
                 </div>
               </>
             )}
-            <Button variant="outline" onClick={() => setMonitorAluno(false)}>Fechar tela do aluno</Button>
+            <Button variant="outline" className="absolute right-4 top-4" onClick={() => setMonitorAluno(false)}>✕ Fechar</Button>
           </div>
         )}
 
