@@ -165,6 +165,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const lastAutoAt = useRef(0);
   const lastDailyKey = useRef("");
   const autoIndex = useRef(0);
+  const autoBag = useRef<string[]>([]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
@@ -210,9 +211,18 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       const intervalMs = Math.max(5, config.intervalMinutes) * 60_000;
       if (Date.now() - lastAutoAt.current < intervalMs) return;
       lastAutoAt.current = Date.now();
-      const preset = config.randomMode
-        ? autoPresets[Math.floor(Math.random() * autoPresets.length)]!
-        : autoPresets[autoIndex.current++ % autoPresets.length]!;
+      let preset: Preset;
+      if (config.randomMode) {
+        // Aleatório sem repetir: sorteia todas as marcadas uma vez antes de recomeçar.
+        autoBag.current = autoBag.current.filter((id) => autoPresets.some((p) => p.id === id));
+        if (!autoBag.current.length) {
+          autoBag.current = autoPresets.map((p) => p.id).sort(() => Math.random() - 0.5);
+        }
+        const nextId = autoBag.current.pop();
+        preset = autoPresets.find((p) => p.id === nextId) ?? autoPresets[0]!;
+      } else {
+        preset = autoPresets[autoIndex.current++ % autoPresets.length]!;
+      }
       speakPreset(preset);
     }, 20_000);
     return () => window.clearInterval(timer);
