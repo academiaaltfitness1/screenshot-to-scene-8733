@@ -28,6 +28,8 @@ function StudentPortal() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [signedIn, setSignedIn] = useState(false);
+  const [splash, setSplash] = useState(true);
+  useEffect(() => { const t = setTimeout(() => setSplash(false), 1800); return () => clearTimeout(t); }, []);
   const [tab, setTab] = useState<"home" | "pagamentos" | "treino" | "avaliacao" | "mais">("home");
   const [showQr, setShowQr] = useState(false);
   const { data: profile } = useQuery({
@@ -95,6 +97,15 @@ function StudentPortal() {
     setSignedIn(false);
     navigate({ to: "/aluno", replace: true });
   }
+
+  if (splash) return (
+    <main className="flex min-h-screen flex-col items-center justify-center bg-black px-6 text-center text-white">
+      <img src={shark} alt="Mascote ALT FITNESS" className="w-64 max-w-[80vw] object-contain" />
+      <h1 className="mt-4 text-4xl font-black tracking-wide">ALT <span className="text-yellow-400">FITNESS</span></h1>
+      <p className="mt-2 text-sm text-zinc-300">Seu treino, sua evolução.</p>
+      <div className="mt-8 h-1.5 w-40 overflow-hidden rounded-full bg-zinc-800"><div className="h-full w-1/2 animate-pulse rounded-full bg-yellow-400" /></div>
+    </main>
+  );
 
   if (!signedIn) return (
     <main className="min-h-screen bg-[#080808] px-4 py-10 text-white">
