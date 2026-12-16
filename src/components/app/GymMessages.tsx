@@ -7,6 +7,41 @@ import { synthesizeSpeech } from "@/lib/tts.functions";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio } from "@/assets/vozes";
 
 let currentAudio: HTMLAudioElement | null = null;
+let currentGain: GainNode | null = null;
+let currentContext: AudioContext | null = null;
+function volumeToGain(volumePercent: number) {
+  const percent = Math.min(600, Math.max(0, Number.isFinite(volumePercent) ? volumePercent : 400));
+  if (percent === 0) return 0;
+  // Curva perceptível: 400% mantém a altura aprovada; ao baixar, cai de verdade.
+  return Math.min(6, 4 * Math.pow(percent / 400, 1.5));
+}
+export function setGymVoiceVolume(volumePercent: number) {
+  if (!currentGain || !currentContext) return;
+  currentGain.gain.setTargetAtTime(volumeToGain(volumePercent), currentContext.currentTime, 0.03);
+}
+function attachVolume(audio: HTMLAudioElement, volumePercent: number) {
+  audio.volume = 1;
+  try {
+    const ctx = new AudioContext();
+    const source = ctx.createMediaElementSource(audio);
+    const gain = ctx.createGain();
+    gain.gain.value = volumeToGain(volumePercent);
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -3;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.25;
+    source.connect(gain).connect(limiter).connect(ctx.destination);
+    currentContext = ctx;
+    currentGain = gain;
+    void ctx.resume();
+  } catch {
+    currentContext = null;
+    currentGain = null;
+    audio.volume = Math.min(1, Math.max(0, volumePercent / 400));
+  }
+}
 function duckMusic(mode: "abaixar" | "voltar") {
   void fetch(`http://127.0.0.1:3001/musica/${mode}`, { method: "POST" }).catch(() => undefined);
 }
@@ -29,16 +64,8 @@ export function speakRecordedVoice1(key: string, volumePercent = 400) {
   if (!url) return false;
   currentAudio?.pause();
   const audio = new Audio(url);
-  audio.volume = 1;
   currentAudio = audio;
-  try {
-    const ctx = new AudioContext();
-    const source = ctx.createMediaElementSource(audio);
-    const gain = ctx.createGain();
-    gain.gain.value = Math.min(6, Math.max(0.1, (volumePercent || 400) / 100));
-    source.connect(gain).connect(ctx.createDynamicsCompressor()).connect(ctx.destination);
-    void ctx.resume();
-  } catch { /* sem amplificação */ }
+  attachVolume(audio, volumePercent);
   toast.success("Anunciando no alto-falante...");
   duckMusic("abaixar");
   audio.onended = () => duckMusic("voltar");
@@ -108,7 +135,7 @@ function loadConfig(): Config {
 export async function speakGymMessage(text: string, volumePercent = 100) {
   const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
   if (!spoken) return;
-  const gainValue = Math.min(6, Math.max(0.1, (volumePercent || 400) / 100));
+  
   currentAudio?.pause();
   toast.success("Anunciando no alto-falante...");
   duckMusic("abaixar");
@@ -118,16 +145,7 @@ export async function speakGymMessage(text: string, volumePercent = 100) {
     const playNext = () => {
       if (index >= audios.length) { duckMusic("voltar"); return; }
       const audio = new Audio(`data:audio/mpeg;base64,${audios[index++]}`);
-      audio.volume = 1;
-      try {
-        const ctx = new AudioContext();
-        const source = ctx.createMediaElementSource(audio);
-        const gain = ctx.createGain();
-        gain.gain.value = gainValue;
-        const compressor = ctx.createDynamicsCompressor();
-        source.connect(gain).connect(compressor).connect(ctx.destination);
-        void ctx.resume();
-      } catch { /* toca sem amplificação */ }
+      attachVolume(audio, volumePercent);
       currentAudio = audio;
       audio.onended = playNext;
       audio.onerror = playNext;
@@ -236,15 +254,15 @@ export function GymMessages({ defaultOpen = false }: { defaultOpen?: boolean }) 
         <div className="grid gap-4">
           <div className="flex flex-wrap items-center gap-3 rounded border border-primary/40 p-2 text-sm">
             <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>
-            <input type="range" min={50} max={600} step={10} value={config.volume} className="w-56 accent-yellow-400"
-              onChange={(e) => setConfig((c) => ({ ...c, volume: Number(e.target.value) }))} />
+            <input type="range" min={0} max={600} step={10} value={config.volume} className="w-56 accent-yellow-400"
+              onChange={(e) => { const volume = Number(e.target.value); setGymVoiceVolume(volume); setConfig((c) => ({ ...c, volume })); }} />
             <Button size="sm" variant="accent" onClick={() => speakRecordedVoice1("teste", config.volume)}>
               <Play /> Testar volume
             </Button>
             <Button size="sm" variant="destructive" onClick={stopGymVoice}>
               ⏹ Parar voz
             </Button>
-            <span className="text-xs text-muted-foreground">100% é o volume normal; acima disso amplifica, no nível do som da catraca. Baixe aqui se incomodar.</span>
+            <span className="text-xs text-muted-foreground">400% é a altura aprovada. Arraste para baixar ou aumentar; muda na hora, mesmo durante a fala.</span>
           </div>
 
           <div className="grid gap-2">
