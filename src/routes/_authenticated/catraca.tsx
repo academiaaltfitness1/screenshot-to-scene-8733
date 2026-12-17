@@ -94,6 +94,10 @@ function CatracaPage() {
   const monitorVideoRef = useRef<HTMLVideoElement>(null);
   const [monitorStatus, setMonitorStatus] = useState("Aproxime o QR Code ou olhe para a câmera.");
   const [monitorGuide, setMonitorGuide] = useState("");
+  // Quadradinho de mira no centro da camera: aparece com movimento/rosto/QR
+  // se aproximando e some quando nao ha ninguem na frente. Nao e fixo.
+  const [monitorAim, setMonitorAim] = useState(false);
+  const monitorAimUntil = useRef(0);
   const monitorRef = useRef<HTMLDivElement>(null);
   const [monitorFullscreen, setMonitorFullscreen] = useState(false);
   const keyboardBuffer = useRef("");
@@ -317,12 +321,29 @@ function CatracaPage() {
         const detector = BarcodeDetectorCtor ? new BarcodeDetectorCtor({ formats: ["qr_code"] }) : null;
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        const motionCanvas = document.createElement("canvas");
+        motionCanvas.width = 64; motionCanvas.height = 36;
+        const motionCtx = motionCanvas.getContext("2d", { willReadFrequently: true });
+        let prevFrame: Uint8ClampedArray | null = null;
 
         timer = window.setInterval(async () => {
           const video = monitorVideoRef.current;
           if (busy || stopped || !video || video.readyState < 2 || !video.videoWidth) return;
           busy = true;
           try {
+            // Deteccao de movimento: pessoa/celular se aproximando acende a
+            // mira central; sem movimento ela some sozinha.
+            if (motionCtx) {
+              motionCtx.drawImage(video, 0, 0, 64, 36);
+              const frame = motionCtx.getImageData(0, 0, 64, 36).data;
+              if (prevFrame) {
+                let diff = 0;
+                for (let i = 0; i < frame.length; i += 16) diff += Math.abs(frame[i] - prevFrame[i]);
+                if (diff / (frame.length / 16) > 6) monitorAimUntil.current = Date.now() + 2500;
+              }
+              prevFrame = frame;
+            }
+            setMonitorAim(Date.now() < monitorAimUntil.current);
             let value: string | undefined;
             if (detector) {
               const codes = await detector.detect(video).catch(() => []);
@@ -337,6 +358,8 @@ function CatracaPage() {
               value = jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" })?.data;
             }
             if (value) {
+              monitorAimUntil.current = Date.now() + 2500;
+              setMonitorAim(true);
               const now = Date.now();
               if (value !== lastValue || now - lastAt > 10000) {
                 lastValue = value; lastAt = now;
@@ -358,6 +381,7 @@ function CatracaPage() {
       if (timer) window.clearInterval(timer);
       stream?.getTracks().forEach((track) => track.stop());
       if (monitorVideoRef.current) monitorVideoRef.current.srcObject = null;
+      setMonitorAim(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monitorAluno]);
@@ -546,6 +570,7 @@ function CatracaPage() {
 
         {monitorAluno && (
           <div ref={monitorRef} className="fixed inset-0 z-[100] grid h-dvh grid-cols-[40%_60%] gap-4 overflow-hidden bg-black p-4 text-white">
+            <style>{`@keyframes alt-attention{0%,100%{opacity:.78;transform:scale(1)}50%{opacity:1;transform:scale(1.025)}}@keyframes alt-aim{0%,100%{opacity:.75;transform:translate(-50%,-50%) scale(1)}50%{opacity:1;transform:translate(-50%,-50%) scale(1.04)}}.alt-attention{animation:alt-attention 3.6s ease-in-out infinite}.alt-aim{animation:alt-aim 1.8s ease-in-out infinite}`}</style>
             <section className="flex min-h-0 flex-col items-center justify-center gap-3 overflow-hidden text-center">
               <img src={shark} alt="Mascote ALT FITNESS" className="max-h-[24dvh] w-auto shrink object-contain" />
               <div className="shrink-0">
@@ -556,15 +581,15 @@ function CatracaPage() {
                 </p>
               </div>
               <div className="grid w-full max-w-md shrink-0 gap-2 text-left">
-                <div className="rounded-2xl border border-white/25 px-4 py-2">
+                <div className="alt-attention rounded-2xl border border-white/25 px-4 py-2" style={{ animationDelay: "0s" }}>
                   <p className="text-xl font-bold leading-tight">⌨️ 1. Teclado de senhas</p>
                   <p className="text-base leading-snug text-white/70">Digite sua matrícula no teclado de senhas</p>
                 </div>
-                <div className="rounded-2xl border border-white/25 px-4 py-2">
+                <div className="alt-attention rounded-2xl border border-white/25 px-4 py-2" style={{ animationDelay: "1.2s" }}>
                   <p className="text-xl font-bold leading-tight">📱 2. QR Code</p>
                   <p className="text-base leading-snug text-white/70">Abra o aplicativo ALT Aluno e aproxime o QR Code da câmera</p>
                 </div>
-                <div className="rounded-2xl border border-white/25 px-4 py-2">
+                <div className="alt-attention rounded-2xl border border-white/25 px-4 py-2" style={{ animationDelay: "2.4s" }}>
                   <p className="text-xl font-bold leading-tight">🙂 3. Facial</p>
                   <p className="text-base leading-snug text-white/70">Olhe para a câmera e pisque uma vez</p>
                 </div>
@@ -583,13 +608,21 @@ function CatracaPage() {
               </div>
               <div className="relative min-h-0 flex-1 overflow-hidden rounded-3xl border-2 border-emerald-400/60 bg-white/5">
                 <video autoPlay muted playsInline ref={monitorVideoRef} className="absolute inset-0 h-full w-full object-cover" />
+                {(monitorAim || monitorGuide) && !(lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 15_000) && (
+                  <div aria-hidden className="alt-aim pointer-events-none absolute left-1/2 top-1/2 aspect-square w-[36%] max-w-[340px]">
+                    <span className="absolute left-0 top-0 h-10 w-10 rounded-tl-2xl border-l-4 border-t-4 border-emerald-300" />
+                    <span className="absolute right-0 top-0 h-10 w-10 rounded-tr-2xl border-r-4 border-t-4 border-emerald-300" />
+                    <span className="absolute bottom-0 left-0 h-10 w-10 rounded-bl-2xl border-b-4 border-l-4 border-emerald-300" />
+                    <span className="absolute bottom-0 right-0 h-10 w-10 rounded-br-2xl border-b-4 border-r-4 border-emerald-300" />
+                  </div>
+                )}
                 <FacialRecognizer videoRef={monitorVideoRef} enabled={(f as any).allow_face === true} onIdentify={(matricula) => { void identifyAtComputer(matricula, "facial").then(() => window.setTimeout(() => setMonitorStatus("Aproxime o QR Code ou olhe para a câmera."), 4000)); }} onStatus={setMonitorStatus} onGuide={setMonitorGuide} />
                 {lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 15_000 && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 p-6 text-center">
-                    <p className={"text-7xl font-black " + (lastSko12Access.allowed ? "text-emerald-400" : "text-red-400")}>{lastSko12Access.allowed ? "LIBERADO" : "ATENÇÃO"}</p>
+                    <p className={"text-7xl font-black " + (lastSko12Access.allowed ? (lastSko12Access.direction === "saida" ? "text-sky-400" : "text-emerald-400") : "text-red-400")}>{lastSko12Access.allowed ? "LIBERADO" : "ATENÇÃO"}</p>
                     <p className="text-4xl font-bold">{lastSko12Access.name ?? "Matrícula " + lastSko12Access.matricula}</p>
                     {lastSko12Access.allowed ? (
-                      <p className="animate-pulse rounded-2xl bg-emerald-500 px-6 py-3 text-4xl font-black text-black">{lastSko12Access.direction === "saida" ? "➡️ GIRE A CATRACA — ATÉ LOGO!" : "➡️ GIRE A CATRACA — SEJA BEM-VINDO!"}</p>
+                      <p className={"animate-pulse rounded-2xl px-6 py-3 text-4xl font-black text-black " + (lastSko12Access.direction === "saida" ? "bg-sky-400" : "bg-emerald-500")}>{lastSko12Access.direction === "saida" ? "➡️ GIRE A CATRACA — ATÉ LOGO!" : "➡️ GIRE A CATRACA — SEJA BEM-VINDO!"}</p>
                     ) : (
                       <p className="text-2xl text-white/80">{lastSko12Access.message}</p>
                     )}
@@ -598,7 +631,7 @@ function CatracaPage() {
               </div>
               {/* Uma informacao de cada vez: evento (QR lido/reconhecido) tem
                   prioridade; senao a orientacao do rosto; senao o convite. */}
-              <p className="flex h-8 shrink-0 items-center justify-center truncate text-center text-lg font-semibold text-white/90">
+              <p className="alt-attention flex h-8 shrink-0 items-center justify-center truncate text-center text-lg font-semibold text-white">
                 {/lido|reconhecido|indisponível|Nenhum cadastro|não reconhecido/i.test(monitorStatus) ? monitorStatus : (monitorGuide || monitorStatus)}
               </p>
             </section>
