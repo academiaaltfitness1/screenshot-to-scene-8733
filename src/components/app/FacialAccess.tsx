@@ -55,6 +55,28 @@ async function loadModels(): Promise<FaceApi> {
   return modelsLoading;
 }
 
+export function faceGuide(box: any, videoWidth: number, videoHeight: number): string {
+  if (!box || !videoWidth || !videoHeight) return "Centralize o rosto dentro da moldura oval.";
+  const w = box.width / videoWidth;
+  const cx = (box.x + box.width / 2) / videoWidth;
+  const cy = (box.y + box.height / 2) / videoHeight;
+  if (w < 0.16) return "Aproxime mais o rosto da câmera.";
+  if (w > 0.48) return "Afaste um pouco o rosto da câmera.";
+  if (cx < 0.38) return "Mova o rosto um pouco para a direita, para o centro da moldura.";
+  if (cx > 0.62) return "Mova o rosto um pouco para a esquerda, para o centro da moldura.";
+  if (cy < 0.32) return "Abaixe um pouco o rosto, para o centro da moldura.";
+  if (cy > 0.68) return "Levante um pouco o rosto, para o centro da moldura.";
+  return "Perfeito! Mantenha o rosto assim, olhando para a câmera.";
+}
+
+function cameraErrorMessage(error: any): string {
+  const name = error?.name ?? "";
+  if (name === "NotAllowedError" || name === "SecurityError") return "Permissão de câmera negada. Clique no cadeado ao lado do endereço, deixe Câmera: Permitir e tente de novo.";
+  if (name === "NotReadableError" || name === "AbortError") return "A webcam está ocupada por outro programa (SCA Fit ou a tela do aluno aberta). Feche/minimize a janelinha da webcam do SCA e tente de novo.";
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "Nenhuma webcam encontrada neste computador. Confira o cabo USB da câmera.";
+  return "Não foi possível abrir a webcam. Confira a conexão e a permissão de câmera do navegador.";
+}
+
 function eyeRatio(points: any[]): number {
   const distance = (a: any, b: any) => Math.hypot(a.x - b.x, a.y - b.y);
   if (!points || points.length < 6) return 1;
@@ -75,6 +97,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
   const [consent, setConsent] = useState(false);
   const [status, setStatus] = useState("O cadastro facial é opcional e exige autorização expressa do aluno.");
   const [working, setWorking] = useState(false);
+  const [guide, setGuide] = useState("Centralize o rosto dentro da moldura oval.");
 
   useEffect(() => {
     if (!cameraActive) return;
@@ -138,10 +161,22 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
             }
           }, 500);
         } else {
-          setStatus("Câmera pronta. Posicione somente o aluno no enquadramento e capture o rosto.");
+          setStatus("Câmera pronta. Siga a orientação sobre a imagem e capture o rosto.");
+          interval = window.setInterval(async () => {
+            if (busyRef.current || !videoRef.current || videoRef.current.readyState < 2) return;
+            busyRef.current = true;
+            try {
+              const api = await loadModels();
+              const detections = await api.detectAllFaces(videoRef.current);
+              if (detections.length === 0) setGuide("Nenhum rosto encontrado. Centralize o rosto dentro da moldura oval.");
+              else if (detections.length > 1) setGuide("Deixe somente o aluno na frente da câmera.");
+              else setGuide(faceGuide(detections[0].box, videoRef.current.videoWidth, videoRef.current.videoHeight));
+            } catch { setGuide("Carregando o reconhecimento facial… mantenha o rosto na moldura."); }
+            finally { busyRef.current = false; }
+          }, 600);
         }
-      } catch {
-        setStatus("Não foi possível abrir a webcam. Confira a conexão e a permissão de câmera do navegador.");
+      } catch (error) {
+        setStatus(cameraErrorMessage(error));
         setCameraActive(false);
       }
     }
@@ -154,19 +189,16 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
     };
   }, [cameraActive, mode]);
 
-  async function start(nextMode: FaceMode) {
-    setWorking(true);
-    try {
-      await loadModels();
-      blinkRef.current = 0;
-      candidateRef.current = null;
-      setMode(nextMode);
-      setCameraActive(true);
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Não foi possível iniciar o reconhecimento facial.");
-    } finally {
-      setWorking(false);
-    }
+  function start(nextMode: FaceMode) {
+    blinkRef.current = 0;
+    candidateRef.current = null;
+    setMode(nextMode);
+    setStatus("Abrindo a câmera…");
+    setGuide("Centralize o rosto dentro da moldura oval.");
+    setCameraActive(true);
+    void loadModels().catch((error) => {
+      setStatus((error instanceof Error ? error.message : "Não foi possível carregar o módulo facial.") + " A câmera continua aberta; confira a internet e tente capturar novamente.");
+    });
   }
 
   async function registerFace() {
@@ -235,7 +267,13 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
         {!registerOnly && <Button disabled={!enabled || working} onClick={() => start("recognize")}>Iniciar reconhecimento facial</Button>}
         {cameraActive && <Button variant="destructive" onClick={() => setCameraActive(false)}>Parar câmera</Button>}
       </div>
-      {cameraActive && <video ref={videoRef} className="max-h-72 w-full rounded-lg bg-black object-contain" muted playsInline />}
+      {cameraActive && (
+        <div className="relative mx-auto w-full max-w-xl overflow-hidden rounded-lg bg-black">
+          <video ref={videoRef} className="aspect-[4/3] w-full object-cover" muted playsInline />
+          <div className="pointer-events-none absolute left-1/2 top-[46%] h-[72%] w-[46%] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border-4 border-dashed border-emerald-400/90" />
+          <p className="absolute bottom-2 left-1/2 w-max max-w-[94%] -translate-x-1/2 rounded-full bg-black/80 px-4 py-1.5 text-center text-sm font-bold text-white">{guide}</p>
+        </div>
+      )}
       {mode === "register" && cameraActive && (
         <div className="grid gap-2 rounded-md border p-3">
           <label className="flex items-start gap-2 text-sm">
@@ -254,16 +292,19 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
 
 // Reconhecimento automatico na tela do aluno (monitor 2), usando o mesmo
 // video ja aberto para leitura de QR Code. Nao abre uma segunda camera.
-export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus }: {
+export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGuide }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   enabled: boolean;
   onIdentify: (matricula: string) => void;
   onStatus?: (status: string) => void;
+  onGuide?: (guide: string) => void;
 }) {
   const onIdentifyRef = useRef(onIdentify);
   useEffect(() => { onIdentifyRef.current = onIdentify; }, [onIdentify]);
   const onStatusRef = useRef(onStatus);
   useEffect(() => { onStatusRef.current = onStatus; }, [onStatus]);
+  const onGuideRef = useRef(onGuide);
+  useEffect(() => { onGuideRef.current = onGuide; }, [onGuide]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -280,7 +321,9 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus }: {
       try {
         const api = await loadModels();
         const result = await api.detectSingleFace(video).withFaceLandmarks().withFaceDescriptor();
-        if (!result || cancelled) return;
+        if (cancelled) return;
+        if (!result) { onGuideRef.current?.("Centralize o rosto dentro da moldura oval ou aproxime o QR Code."); return; }
+        onGuideRef.current?.(faceGuide(result.detection.box, video.videoWidth, video.videoHeight));
         const ratio = (eyeRatio(result.landmarks.getLeftEye()) + eyeRatio(result.landmarks.getRightEye())) / 2;
         if (ratio < 0.19) blink = 1;
         else if (blink === 1 && ratio > 0.23) blink = 2;
