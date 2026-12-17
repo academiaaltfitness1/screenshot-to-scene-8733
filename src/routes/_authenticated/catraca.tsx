@@ -61,7 +61,7 @@ function CatracaPage() {
   const keyboardInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const monitorVideoRef = useRef<HTMLVideoElement>(null);
-  const [monitorStatus, setMonitorStatus] = useState("Aproxime o QR Code do aplicativo ou olhe para a câmera e pisque uma vez.");
+  const [monitorStatus, setMonitorStatus] = useState("Aproxime o QR Code ou olhe para a câmera e pisque.");
   const keyboardBuffer = useRef("");
   const lastKeyAt = useRef(0);
   // Ultimo reconhecimento do teclado fisico informado pelo agente local.
@@ -223,7 +223,7 @@ function CatracaPage() {
         if (stopped || !monitorVideoRef.current) { stream.getTracks().forEach((track) => track.stop()); return; }
         monitorVideoRef.current.srcObject = stream;
         await monitorVideoRef.current.play();
-        setMonitorStatus("Aproxime o QR Code do aplicativo ou olhe para a câmera e pisque uma vez.");
+        setMonitorStatus("Aproxime o QR Code ou olhe para a câmera e pisque.");
 
         // BarcodeDetector nao existe em todo Chrome/Windows; jsQR (CDN,
         // mesmo padrao da biblioteca facial) garante a leitura.
@@ -274,7 +274,7 @@ function CatracaPage() {
           finally { busy = false; }
         }, 300);
       } catch {
-        setMonitorStatus("Não foi possível abrir a webcam. Confira se ela não está em uso por outro programa e a permissão de câmera do navegador.");
+        setMonitorStatus("Webcam indisponível: confira a permissão e se outro programa está usando.");
       }
     }
     void startMonitorCamera();
@@ -470,38 +470,39 @@ function CatracaPage() {
 
 
         {monitorAluno && (
-          <div className="fixed inset-0 z-[100] grid h-dvh grid-cols-[1fr_1.2fr_1fr] items-center gap-4 overflow-hidden bg-black p-5 text-center text-white">
-            <div className="flex flex-col items-center gap-2">
-              <img src={shark} alt="Mascote ALT FITNESS" className="max-h-[55vh] w-full object-contain" />
-              <p className="text-3xl font-black tracking-widest text-emerald-400">ALT FITNESS</p>
-              <p className="text-lg text-white/70">{relogio.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} · {relogio.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</p>
-            </div>
-            <div className="flex flex-col items-center gap-4">
-              {lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 60_000 ? (
-                <>
-                  <p className={"text-6xl font-black " + (lastSko12Access.allowed ? "text-emerald-400" : "text-red-400")}>{lastSko12Access.allowed ? "LIBERADO" : "ATENÇÃO"}</p>
-                  <p className="text-4xl font-bold">{lastSko12Access.name ?? "Matrícula " + lastSko12Access.matricula}</p>
-                  <p className="text-2xl text-white/80">{lastSko12Access.allowed ? "Bom treino! Pode passar na catraca." : lastSko12Access.message}</p>
-                </>
-              ) : (
-                <>
-                  <p className="text-5xl font-black">Bem-vindo!</p>
-                  <p className="text-2xl text-white/80">Escolha uma forma de entrar:</p>
-                  <div className="grid w-full gap-3 text-left text-xl">
-                    <div className="rounded-xl border border-white/30 p-4">⌨️ <b>1. Teclado de senhas</b><br /><span className="text-lg text-white/70">Digite sua matrícula no teclado de senhas</span></div>
-                    <div className="rounded-xl border border-white/30 p-4">📱 <b>2. QR Code</b><br /><span className="text-lg text-white/70">Abra o aplicativo ALT Aluno e aproxime o QR Code do leitor</span></div>
-                    <div className="rounded-xl border border-white/30 p-4">🙂 <b>3. Facial</b><br /><span className="text-lg text-white/70">Alinhe o rosto com a câmera ao lado e aguarde</span></div>
-                  </div>
-                </>
-              )}
-            </div>
-            <div className="flex flex-col items-center gap-2">
-              <p className="text-2xl font-bold">🙂 Câmera facial</p>
-              <video autoPlay muted playsInline ref={monitorVideoRef} className="aspect-[4/3] w-full rounded-2xl border-2 border-emerald-400/60 bg-white/5 object-cover" />
+          <div className="fixed inset-0 z-[100] flex h-dvh flex-col gap-3 overflow-hidden bg-black p-4 text-white">
+            <header className="flex shrink-0 items-center gap-4">
+              <img src={shark} alt="Mascote ALT FITNESS" className="h-20 w-auto shrink-0 object-contain" />
+              <div className="min-w-0 flex-1 text-left">
+                <p className="text-4xl font-black leading-none">Bem-vindo!</p>
+                <p className="mt-1 text-xl font-black tracking-widest text-emerald-400">ALT FITNESS</p>
+              </div>
+              <p className="shrink-0 text-right text-lg text-white/70">
+                {relogio.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}
+                <span className="block text-3xl font-bold text-white">{relogio.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
+              </p>
+              <Button variant="outline" className="shrink-0" onClick={() => setMonitorAluno(false)}>✕ Fechar</Button>
+            </header>
+
+            <main className="relative min-h-0 flex-1 overflow-hidden rounded-3xl border-2 border-emerald-400/60 bg-white/5">
+              <video autoPlay muted playsInline ref={monitorVideoRef} className="absolute inset-0 h-full w-full object-cover" />
               <FacialRecognizer videoRef={monitorVideoRef} enabled={(f as any).allow_face === true} onIdentify={(matricula) => void identifyAtComputer(matricula, "facial")} onStatus={setMonitorStatus} />
-              <p className="text-lg text-white/70">{monitorStatus}</p>
-            </div>
-            <Button variant="outline" className="absolute right-4 top-4" onClick={() => setMonitorAluno(false)}>✕ Fechar</Button>
+              {lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 60_000 ? (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 p-6 text-center">
+                  <p className={"text-7xl font-black " + (lastSko12Access.allowed ? "text-emerald-400" : "text-red-400")}>{lastSko12Access.allowed ? "LIBERADO" : "ATENÇÃO"}</p>
+                  <p className="text-4xl font-bold">{lastSko12Access.name ?? "Matrícula " + lastSko12Access.matricula}</p>
+                  <p className="text-2xl text-white/80">{lastSko12Access.allowed ? "Bom treino! Pode passar." : lastSko12Access.message}</p>
+                </div>
+              ) : (
+                <p className="absolute bottom-4 left-1/2 w-max max-w-[94%] -translate-x-1/2 rounded-full bg-black/75 px-6 py-2 text-center text-xl font-semibold">{monitorStatus}</p>
+              )}
+            </main>
+
+            <footer className="grid shrink-0 grid-cols-3 gap-3 text-center">
+              <div className="rounded-2xl border border-white/25 px-3 py-3 text-2xl font-bold">⌨️ Teclado de senhas</div>
+              <div className="rounded-2xl border border-white/25 px-3 py-3 text-2xl font-bold">📱 QR Code do aplicativo</div>
+              <div className="rounded-2xl border border-white/25 px-3 py-3 text-2xl font-bold">🙂 Facial: olhe e pisque</div>
+            </footer>
           </div>
         )}
 
