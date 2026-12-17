@@ -50,7 +50,7 @@ function CatracaPage() {
   const { staff } = useStaff();
   const { data, isLoading } = useQuery({ ...settingsQuery, refetchInterval: 10_000 });
   const [f, setF] = useState<Partial<Settings>>({});
-  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraActive, setCameraActive] = useState(() => { try { return sessionStorage.getItem("alt-monitor-aluno") === "1"; } catch { return false; } });
   const [monitorAluno, setMonitorAluno] = useState(false);
   useEffect(() => {
     try { sessionStorage.setItem("alt-monitor-aluno", monitorAluno ? "1" : "0"); } catch { /* ignore */ }
@@ -361,7 +361,7 @@ function CatracaPage() {
             <Button size="sm" onClick={() => release.mutate()} disabled={release.isPending}>
               <Unlock /> Liberar catraca remotamente
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setMonitorAluno(true)}>
+            <Button size="sm" variant="outline" onClick={() => { const w = window.open(window.location.href, "alt-tela-aluno", "popup=yes"); try { w?.sessionStorage.setItem("alt-monitor-aluno","1"); } catch {} if (!w) setMonitorAluno(true); }}>
               Tela do aluno (2º monitor)
             </Button>
           </div>
