@@ -105,16 +105,6 @@ function Painel() {
       <div className="relative flex h-full flex-col gap-2.5 overflow-hidden p-2.5 md:flex-row md:items-stretch">
         {/* Quadro flutuante de teclas de atalho */}
         <div className="w-full shrink-0 space-y-2 md:w-[290px]">
-          <button
-            type="button"
-            onClick={releaseTurnstile}
-            disabled={releasingTurnstile}
-            title={can("catraca") ? "Enviar liberação diretamente ao agente local deste computador" : "Seu usuário não tem permissão para liberar a catraca"}
-            className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border-2 border-yellow-300 bg-yellow-400 px-4 py-2 text-base font-black tracking-wide text-black shadow-lg transition hover:bg-yellow-300 disabled:cursor-wait disabled:opacity-70"
-          >
-            <Unlock className="h-6 w-6" />
-            {releasingTurnstile ? "ENVIANDO COMANDO..." : "LIBERAR CATRACA"}
-          </button>
           <div className="overflow-hidden rounded-lg border border-primary-deep/30 bg-card/95 shadow-window backdrop-blur">
           <div className="bg-window-title px-3 py-1.5 text-primary-foreground">
             <h2 className="text-base font-bold tracking-wide">Teclas de atalho</h2>
