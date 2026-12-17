@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
-import { Plus, Upload, Printer, MessageCircle, Mail, Pencil, Trash2, ClipboardList, Ban, RefreshCw } from "lucide-react";
+import { Plus, Upload, Printer, MessageCircle, Mail, Pencil, Trash2, Ban, RefreshCw } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -287,7 +287,6 @@ function AlunosPage() {
             <Button size="sm" variant="outline" disabled={!selected} onClick={() => selected && setEditing(selected as Student)}><Pencil /> Alterar</Button>
             <Button size="sm" variant="outline" disabled={!selected || selected.status === "inativo"} onClick={() => selected?.id && confirm(`Excluir ${selected.name} da lista ativa? O cadastro fica inativo e o histórico é preservado.`) && excluir.mutate(selected.id)}><Trash2 /> Excluir</Button>
             <Button size="sm" variant="outline" onClick={() => navigate({ to: "/painel" })}>Fechar</Button>
-            <Button size="sm" variant="hero" className="col-span-2" disabled={!selected} onClick={() => selected && openEnroll(selected.id)}><ClipboardList /> Nova matrícula / Renovar</Button>
             {activeEnrollment && (
               <Button size="sm" variant="ghost" className="col-span-2" onClick={() => confirm("Cancelar a matrícula ativa deste aluno?") && cancelEnrollment.mutate(activeEnrollment.id)}><Ban className="text-destructive" /> Cancelar matrícula</Button>
             )}
@@ -295,7 +294,7 @@ function AlunosPage() {
               <Button size="sm" variant="ghost" className="col-span-2" onClick={() => confirm("Reativar a matrícula deste aluno?") && restoreEnrollment.mutate(cancelledEnrollment)}><RefreshCw className="text-emerald-600" /> Reativar matrícula</Button>
             )}
           </div>
-          <p className="text-[11px] leading-tight text-muted-foreground">Cadastro e matrícula são feitos aqui em Alunos. Matrículas é só visualização por modalidade.</p>
+          <p className="text-[11px] leading-tight text-muted-foreground">Confira os dados abrindo o cadastro do aluno; a nova matrícula fica lá dentro. Matrículas é só visualização por modalidade.</p>
         </aside>
       </div>
       {editing && <StudentDialog student={editing} onClose={() => setEditing(null)} onEnroll={(id) => { setEditing(null); openEnroll(id); }} onWorkout={(id) => navigate({ to: "/treinos", search: { studentId: id } })} />}
