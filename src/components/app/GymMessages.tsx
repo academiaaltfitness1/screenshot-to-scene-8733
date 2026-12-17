@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Cake, Megaphone, Play, Plus, Trash2, Volume2 } from "lucide-react";
+import { Cake, Megaphone, Minus, Play, Plus, Trash2, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { synthesizeSpeech } from "@/lib/tts.functions";
@@ -18,6 +18,27 @@ let currentContext: AudioContext | null = null;
 const TRIM_ANIVERSARIO = Math.pow(10, 12.8 / 20);
 const TRIM_VOZ_GERADA = Math.pow(10, 10.2 / 20);
 let currentTrim = 1;
+// Estado global da voz: permite minimizar/fechar o painel de Mensagens e
+// continuar trabalhando enquanto a mensagem fala, com um controle pequeno
+// flutuante (parar + volume) fora do painel.
+let voiceSpeaking = false;
+let voiceGeneration = 0;
+const voiceListeners = new Set<() => void>();
+function setVoiceSpeaking(value: boolean) {
+  if (voiceSpeaking === value) return;
+  voiceSpeaking = value;
+  voiceListeners.forEach((fn) => fn());
+}
+function useGymVoiceSpeaking() {
+  const [speaking, setSpeaking] = useState(voiceSpeaking);
+  useEffect(() => {
+    const fn = () => setSpeaking(voiceSpeaking);
+    voiceListeners.add(fn);
+    fn();
+    return () => { voiceListeners.delete(fn); };
+  }, []);
+  return speaking;
+}
 function volumeToGain(volumePercent: number) {
   const percent = Math.min(600, Math.max(0, Number.isFinite(volumePercent) ? volumePercent : 400));
   if (percent === 0) return 0;
@@ -65,6 +86,8 @@ const VOZ1_GRAVADA: Record<string, string> = {
   aniversario: aniversarioAudio,
 };
 export function stopGymVoice() {
+  voiceGeneration++;
+  setVoiceSpeaking(false);
   duckMusic("voltar");
   currentAudio?.pause();
   currentAudio = null;
@@ -75,13 +98,21 @@ export function speakRecordedVoice1(key: string, volumePercent = 400) {
   const url = VOZ1_GRAVADA[key];
   if (!url) return false;
   currentAudio?.pause();
+  const generation = ++voiceGeneration;
   const audio = new Audio(url);
   currentAudio = audio;
   attachVolume(audio, volumePercent, key === "aniversario" ? TRIM_ANIVERSARIO : 1);
   toast.success("Anunciando no alto-falante...");
   duckMusic("abaixar");
-  audio.onended = () => duckMusic("voltar");
-  void audio.play();
+  setVoiceSpeaking(true);
+  const finish = () => {
+    if (generation !== voiceGeneration) return;
+    setVoiceSpeaking(false);
+    duckMusic("voltar");
+  };
+  audio.onended = finish;
+  audio.onerror = finish;
+  void audio.play().catch(finish);
   return true;
 }
 import { Button } from "@/components/ui/button";
@@ -155,14 +186,20 @@ export async function speakGymMessage(text: string, volumePercent = 400) {
   if (!spoken) return;
   
   currentAudio?.pause();
+  const generation = ++voiceGeneration;
   toast.success("Anunciando no alto-falante...");
   duckMusic("abaixar");
+  setVoiceSpeaking(true);
   try {
     const { audios } = await synthesizeSpeech({ data: { text: spoken } });
+    if (generation !== voiceGeneration) return;
     let index = 0;
     const playNext = () => {
-      if (index >= audios.length) { duckMusic("voltar"); return; }
+      if (generation !== voiceGeneration) return;
+      if (index >= audios.length) { setVoiceSpeaking(false); duckMusic("voltar"); return; }
       const audio = new Audio(`data:audio/mpeg;base64,${audios[index++]}`);
+      // Avulsa, texto editado e mensagem nova criada: mesma compensação,
+      // para sair no mesmo volume alto das prontas.
       attachVolume(audio, volumePercent, TRIM_VOZ_GERADA);
       currentAudio = audio;
       audio.onended = playNext;
@@ -171,6 +208,10 @@ export async function speakGymMessage(text: string, volumePercent = 400) {
     };
     playNext();
   } catch {
+    if (generation === voiceGeneration) {
+      setVoiceSpeaking(false);
+      duckMusic("voltar");
+    }
     toast.error("Não consegui gerar a voz agora. Tente de novo em alguns segundos.");
   }
 }
@@ -185,8 +226,13 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     setConfig(loadConfig());
     setConfigLoaded(true);
     const onStorage = (e: StorageEvent) => { if (e.key === STORAGE_KEY) setConfig(loadConfig()); };
+    const onConfig = () => setConfig(loadConfig());
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener("alt-gym-messages-config", onConfig);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("alt-gym-messages-config", onConfig);
+    };
   }, []);
   const [birthdayName, setBirthdayName] = useState("");
   const lastAutoAt = useRef<number>(
@@ -281,7 +327,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             </Button>
           )}
           <Button size="sm" onClick={() => { if (onClose) onClose(); else setOpen((v) => !v); }}>
-            <Volume2 /> {onClose || open ? "Fechar mensagens" : "Mensagens"}
+            {onClose || open ? <><Minus /> Minimizar (a voz continua)</> : <><Volume2 /> Mensagens</>}
           </Button>
         </div>
       </div>
@@ -294,6 +340,9 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
 
       {open && (
         <div className="grid gap-4">
+          <p className="text-xs font-semibold text-muted-foreground">
+            Pode clicar numa mensagem e minimizar esta tela: a voz continua falando e você segue trabalhando. Para parar ou baixar o volume, use o controle pequeno que fica no canto da tela.
+          </p>
           <div className="flex flex-wrap items-center gap-3 rounded border border-primary/40 p-2 text-sm">
             <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>
             <input type="range" min={0} max={600} step={10} value={config.volume} className="w-56 accent-yellow-400"
@@ -379,6 +428,44 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         </div>
       )}
     </section>
+  );
+}
+
+// Controle pequeno que fica no canto da tela enquanto a voz fala, mesmo com
+// o painel de Mensagens minimizado/fechado: parar e volume sem atrapalhar o
+// trabalho. Nao aparece na tela do aluno (monitor 2).
+export function GymVoiceMiniControl({ hidden = false }: { hidden?: boolean }) {
+  const speaking = useGymVoiceSpeaking();
+  const [volume, setVolume] = useState(400);
+  const [studentScreen, setStudentScreen] = useState(false);
+  useEffect(() => {
+    const update = () => { try { setStudentScreen(sessionStorage.getItem("alt-monitor-aluno") === "1"); } catch { setStudentScreen(false); } };
+    update();
+    window.addEventListener("alt-monitor-aluno", update);
+    return () => window.removeEventListener("alt-monitor-aluno", update);
+  }, []);
+  useEffect(() => { if (speaking) setVolume(loadConfig().volume); }, [speaking]);
+  if (!speaking || hidden || studentScreen) return null;
+  const changeVolume = (next: number) => {
+    setVolume(next);
+    setGymVoiceVolume(next);
+    try {
+      const config = loadConfig();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, volume: next }));
+      window.dispatchEvent(new Event("alt-gym-messages-config"));
+    } catch { /* ignore */ }
+  };
+  return (
+    <div className="fixed bottom-4 left-4 z-[90] flex items-center gap-2 rounded-lg border border-primary/50 bg-card px-3 py-2 shadow-tile">
+      <span className="text-xs font-bold">🔊 Mensagem falando</span>
+      <input
+        type="range" min={0} max={600} step={10} value={volume}
+        className="w-24 accent-yellow-400" aria-label="Volume da voz"
+        onChange={(e) => changeVolume(Number(e.target.value))}
+      />
+      <span className="text-xs font-semibold">{volume}%</span>
+      <Button size="sm" variant="destructive" onClick={stopGymVoice}>⏹ Parar voz</Button>
+    </div>
   );
 }
 

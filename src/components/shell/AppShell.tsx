@@ -11,7 +11,7 @@ import { MODULES, SHORTCUTS, TOOLBAR } from "@/lib/modules";
 import { AppMenuBar } from "./AppMenuBar";
 import { cn } from "@/lib/utils";
 import { lockDesktopSession } from "@/lib/desktop-session";
-import { BirthdayEntryPrompt, GymMessages } from "@/components/app/GymMessages";
+import { BirthdayEntryPrompt, GymMessages, GymVoiceMiniControl } from "@/components/app/GymMessages";
 import { OfflineMode } from "@/components/app/OfflineMode";
 import { openStudentScreen, prefetchStudentScreen } from "@/lib/tela-aluno";
 
@@ -163,6 +163,8 @@ export function AppShell() {
 
       <OfflineMode />
       <BirthdayEntryPrompt />
+      {/* Controle pequeno enquanto a voz fala com o painel minimizado. */}
+      <GymVoiceMiniControl hidden={showMessages} />
 
       <AppMenuBar />
 
