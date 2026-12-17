@@ -66,35 +66,35 @@ function CatracaPage() {
   const [duplicateAluno, setDuplicateAluno] = useState(false);
   useEffect(() => {
     if (!monitorAluno) return;
-    let myId = "";
-    try {
-      myId = sessionStorage.getItem("alt-tela-aluno-id") ?? "";
-      if (!myId) { myId = Math.random().toString(36).slice(2) + Date.now().toString(36); sessionStorage.setItem("alt-tela-aluno-id", myId); }
-    } catch { return; }
-    let cancelled = false;
-    let heartbeat = 0;
+    // Id unico por janela aberta: sessionStorage e copiado para a janela
+    // filha, entao reaproveitar o id fazia duas janelas parecerem a mesma.
+    const myId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const isPopup = !!window.opener || new URLSearchParams(window.location.search).get("tela") === "aluno";
     const readLock = () => { try { return JSON.parse(localStorage.getItem("alt-tela-aluno-lock") ?? "null") as { id: string; at: number } | null; } catch { return null; } };
     const claim = () => { try { localStorage.setItem("alt-tela-aluno-lock", JSON.stringify({ id: myId, at: Date.now() })); } catch { /* ignore */ } };
-    const startHeartbeat = () => { claim(); heartbeat = window.setInterval(claim, 2000); };
-    const existing = readLock();
-    if (existing && existing.id !== myId && Date.now() - existing.at < 4500) {
-      // Pode ser janela viva ou resto de janela fechada: espera um ciclo e
-      // confere se o sinal de vida andou. Se andou, esta e duplicada.
-      const seenAt = existing.at;
-      const check = window.setTimeout(() => {
-        if (cancelled) return;
-        const now = readLock();
-        if (now && now.id !== myId && now.at > seenAt) {
-          setDuplicateAluno(true);
-          try { window.close(); } catch { /* sem opener: mostra o aviso */ }
-        } else startHeartbeat();
-      }, 2200);
-      return () => { cancelled = true; window.clearTimeout(check); };
+    // A janela mais nova (a que o LIBERAR CATRACA acabou de abrir) assume a
+    // tela do aluno; a antiga, escondida ou quebrada, se fecha sozinha. Antes
+    // a nova se fechava e sobrava a janela velha sem camera no monitor 2.
+    if (isPopup) claim();
+    else {
+      const existing = readLock();
+      if (existing && existing.id !== myId && Date.now() - existing.at < 5000) setDuplicateAluno(true);
+      else claim();
     }
-    startHeartbeat();
+    const heartbeat = window.setInterval(() => {
+      const now = readLock();
+      if (!now || now.id === myId || Date.now() - now.at >= 5000) {
+        claim();
+        setDuplicateAluno(false);
+      } else {
+        // Outra janela assumiu a tela do aluno: esta e a duplicada.
+        setDuplicateAluno(true);
+        try { window.close(); } catch { /* sem opener: mostra o aviso */ }
+      }
+    }, 2000);
     const onUnload = () => { const now = readLock(); if (now?.id === myId) { try { localStorage.removeItem("alt-tela-aluno-lock"); } catch { /* ignore */ } } };
     window.addEventListener("beforeunload", onUnload);
-    return () => { cancelled = true; window.clearInterval(heartbeat); window.removeEventListener("beforeunload", onUnload); onUnload(); };
+    return () => { window.clearInterval(heartbeat); window.removeEventListener("beforeunload", onUnload); onUnload(); };
   }, [monitorAluno]);
 
   // Tela do aluno em tela cheia de verdade (sem barra de endereco nem

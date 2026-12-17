@@ -39,35 +39,92 @@ function storedWindow(): Window | null {
   return w && !w.closed ? w : null;
 }
 
+function studentUrl(): string {
+  return window.location.origin + "/catraca?tela=aluno";
+}
+
+function lockFresh(): boolean {
+  try {
+    const lock = JSON.parse(localStorage.getItem("alt-tela-aluno-lock") ?? "null") as { at?: number } | null;
+    return !!lock?.at && Date.now() - lock.at < 5000;
+  } catch { return false; }
+}
+
+// Se a janela aberta nao virar a tela do aluno em alguns segundos (presa em
+// branco ou em pagina de erro do Chrome, que e inacessivel), navega ela de
+// novo para o endereco certo. Navegar uma janela ja aberta nao precisa de
+// novo clique e nao abre duplicada.
+function scheduleRecovery(w: Window) {
+  window.setTimeout(() => {
+    try {
+      if (w.closed) return;
+      let href = "";
+      try { href = w.location.href; } catch { href = ""; }
+      if (href.includes("tela=aluno") && lockFresh()) return;
+      if (!href.includes("tela=aluno")) {
+        try { w.location.replace(studentUrl()); } catch { /* ignore */ }
+      }
+    } catch { /* ignore */ }
+  }, 4000);
+}
+
 export function openStudentScreen(): Window | null {
   const existing = storedWindow();
   if (existing) {
-    // Ja esta aberta: so traz para frente, sem recarregar nada.
-    try { existing.focus(); } catch { /* ignore */ }
-    return existing;
+    // Ja esta aberta: confere se ela esta mesmo na tela do aluno. Janela
+    // quebrada (branco/erro) era so focada e nunca carregava: agora ela e
+    // navegada de volta para o endereco certo, sem abrir outra.
+    let href = "";
+    try { href = existing.location.href; } catch { href = ""; }
+    if (href.includes("tela=aluno")) {
+      try { existing.focus(); } catch { /* ignore */ }
+      return existing;
+    }
+    try {
+      existing.location.replace(studentUrl());
+      existing.focus();
+      scheduleRecovery(existing);
+      return existing;
+    } catch {
+      try { existing.close(); } catch { /* ignore */ }
+      (window as any).__altTelaAluno = undefined;
+    }
   }
-  // Abre direto na URL da tela do aluno, com nome fixo: o Chrome reaproveita
-  // a janela com esse nome se ela ja existir (inclusive uma que ficou presa
-  // em branco) e navega para a tela certa. Abrir "" (about:blank) e depois
-  // trocar o endereco deixava a janela sem carregar no monitor 2.
+  // Sem referencia (ex.: tela administrativa recarregada): se a tela do aluno
+  // esta viva (sinal de vida recente), pega a janela pelo nome sem navegar,
+  // para nao recarregar camera/QR. Se ela estiver em branco, navega.
   let w: Window | null = null;
-  try { w = window.open("/catraca?tela=aluno", "alt-tela-aluno", cachedFeatures ?? "popup=yes"); } catch { w = null; }
+  if (lockFresh()) {
+    try { w = window.open("", "alt-tela-aluno", cachedFeatures ?? "popup=yes"); } catch { w = null; }
+    if (w) {
+      let href = "";
+      try { href = w.location.href; } catch { href = ""; }
+      if (!href.includes("tela=aluno")) {
+        try { w.location.replace(studentUrl()); } catch { /* ignore */ }
+      }
+    }
+  }
+  if (!w) {
+    // Nenhuma tela viva: limpa resto de trava antiga e abre direto na URL,
+    // com nome fixo (reaproveita e navega uma janela presa com esse nome).
+    try { localStorage.removeItem("alt-tela-aluno-lock"); } catch { /* ignore */ }
+    try { w = window.open(studentUrl(), "alt-tela-aluno", cachedFeatures ?? "popup=yes"); } catch { w = null; }
+  }
   if (!w) return null;
   (window as any).__altTelaAluno = w;
-  {
-    try { w.sessionStorage.setItem("alt-monitor-aluno", "1"); } catch { /* ignore */ }
-    // Posiciona no monitor 2 assim que as coordenadas estiverem prontas.
-    void fetchFeatures().then((feat) => {
-      const left = feat.match(/left=(-?\d+)/)?.[1];
-      const top = feat.match(/top=(-?\d+)/)?.[1];
-      const width = feat.match(/width=(\d+)/)?.[1];
-      const height = feat.match(/height=(\d+)/)?.[1];
-      try {
-        if (left && top) w?.moveTo(parseInt(left), parseInt(top));
-        if (width && height) w?.resizeTo(parseInt(width), parseInt(height));
-      } catch { /* ignore */ }
-    });
-  }
+  try { w.sessionStorage.setItem("alt-monitor-aluno", "1"); } catch { /* ignore */ }
+  scheduleRecovery(w);
+  // Posiciona no monitor 2 assim que as coordenadas estiverem prontas.
+  void fetchFeatures().then((feat) => {
+    const left = feat.match(/left=(-?\d+)/)?.[1];
+    const top = feat.match(/top=(-?\d+)/)?.[1];
+    const width = feat.match(/width=(\d+)/)?.[1];
+    const height = feat.match(/height=(\d+)/)?.[1];
+    try {
+      if (left && top) w?.moveTo(parseInt(left), parseInt(top));
+      if (width && height) w?.resizeTo(parseInt(width), parseInt(height));
+    } catch { /* ignore */ }
+  });
   try { w.focus(); } catch { /* ignore */ }
   return w;
 }

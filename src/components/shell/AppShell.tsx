@@ -61,7 +61,9 @@ export function AppShell() {
     if (releasingTurnstile) return;
     setReleasingTurnstile(true);
     // Janela unica da tela do aluno: reaproveita a existente sem recarregar.
-    try { openStudentScreen(); } catch { /* popup bloqueado: a liberacao continua */ }
+    try {
+      if (!openStudentScreen()) toast.warning("O Chrome bloqueou a janela da tela do aluno. Permita janelas pop-up para este site e clique em LIBERAR CATRACA de novo.");
+    } catch { /* a liberacao continua mesmo sem a janela */ }
     try {
       const response = await fetch("http://127.0.0.1:3001/liberar", {
         method: "POST",
