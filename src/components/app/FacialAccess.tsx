@@ -339,7 +339,7 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGu
     let templates: any[] | null = null;
     const interval = window.setInterval(async () => {
       const video = videoRef.current;
-      if (busy || cancelled || !video || video.readyState < 2 || !video.videoWidth) return;
+      if (busy || cancelled || document.hidden || !video || video.readyState < 2 || !video.videoWidth) return;
       busy = true;
       try {
         const api = await loadModels();
@@ -378,7 +378,7 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGu
       } catch {
         // Modelos/camera ainda carregando: tenta no proximo ciclo.
       } finally { busy = false; }
-    }, 700);
+    }, 900);
     return () => { cancelled = true; window.clearInterval(interval); setFaceBox(null); onGuideRef.current?.(""); };
   }, [enabled, videoRef]);
 

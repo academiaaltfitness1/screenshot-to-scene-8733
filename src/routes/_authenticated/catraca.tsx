@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { FacialAccess, FacialRecognizer } from "@/components/app/FacialAccess";
 import { DynamicQrControl } from "@/components/app/DynamicQrControl";
 import { settingsQuery, useStaff } from "@/hooks/use-staff";
+import { openStudentScreen, prefetchStudentScreen } from "@/lib/tela-aluno";
 import { AGENT_SYSTEM_URL, OUTDATED_AGENT_MESSAGE, agentAllowedOrigins, buildAgentZip, isOutdatedAgent } from "@/lib/agent-package";
 import { fmtDateTime, errMsg } from "@/lib/format";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
@@ -55,6 +56,43 @@ function CatracaPage() {
   useEffect(() => {
     try { sessionStorage.setItem("alt-monitor-aluno", monitorAluno ? "1" : "0"); } catch { /* ignore */ }
     window.dispatchEvent(new Event("alt-monitor-aluno"));
+  }, [monitorAluno]);
+
+  // Trava de janela unica: se outra janela ja estiver mostrando a tela do
+  // aluno (ex.: aberta arrastando a aba + popup do LIBERAR CATRACA), esta
+  // duplicada se fecha sozinha em vez de acumular telas pesando no PC.
+  const [duplicateAluno, setDuplicateAluno] = useState(false);
+  useEffect(() => {
+    if (!monitorAluno) return;
+    let myId = "";
+    try {
+      myId = sessionStorage.getItem("alt-tela-aluno-id") ?? "";
+      if (!myId) { myId = Math.random().toString(36).slice(2) + Date.now().toString(36); sessionStorage.setItem("alt-tela-aluno-id", myId); }
+    } catch { return; }
+    let cancelled = false;
+    let heartbeat = 0;
+    const readLock = () => { try { return JSON.parse(localStorage.getItem("alt-tela-aluno-lock") ?? "null") as { id: string; at: number } | null; } catch { return null; } };
+    const claim = () => { try { localStorage.setItem("alt-tela-aluno-lock", JSON.stringify({ id: myId, at: Date.now() })); } catch { /* ignore */ } };
+    const startHeartbeat = () => { claim(); heartbeat = window.setInterval(claim, 2000); };
+    const existing = readLock();
+    if (existing && existing.id !== myId && Date.now() - existing.at < 4500) {
+      // Pode ser janela viva ou resto de janela fechada: espera um ciclo e
+      // confere se o sinal de vida andou. Se andou, esta e duplicada.
+      const seenAt = existing.at;
+      const check = window.setTimeout(() => {
+        if (cancelled) return;
+        const now = readLock();
+        if (now && now.id !== myId && now.at > seenAt) {
+          setDuplicateAluno(true);
+          try { window.close(); } catch { /* sem opener: mostra o aviso */ }
+        } else startHeartbeat();
+      }, 2200);
+      return () => { cancelled = true; window.clearTimeout(check); };
+    }
+    startHeartbeat();
+    const onUnload = () => { const now = readLock(); if (now?.id === myId) { try { localStorage.removeItem("alt-tela-aluno-lock"); } catch { /* ignore */ } } };
+    window.addEventListener("beforeunload", onUnload);
+    return () => { cancelled = true; window.clearInterval(heartbeat); window.removeEventListener("beforeunload", onUnload); onUnload(); };
   }, [monitorAluno]);
 
   // Tela do aluno em tela cheia de verdade (sem barra de endereco nem
@@ -112,6 +150,7 @@ function CatracaPage() {
   const lastSko12SeenAt = useRef<string | null>(null);
   // Regra de acessos por dia (fica no agente local da recepcao):
   // aluno 2 acessos/dia (entrada + saida); professores ilimitados.
+  useEffect(() => { prefetchStudentScreen(); }, []);
   const [dailyLimit, setDailyLimit] = useState("2");
   const [unlimitedMatriculas, setUnlimitedMatriculas] = useState("");
   const [savingAccessRule, setSavingAccessRule] = useState(false);
@@ -153,7 +192,7 @@ function CatracaPage() {
   }, [data]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setRelogio(new Date()), 1000);
+    const timer = window.setInterval(() => setRelogio((prev) => { const now = new Date(); return now.getMinutes() === prev.getMinutes() && now.getDate() === prev.getDate() ? prev : now; }), 10000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -283,7 +322,7 @@ function CatracaPage() {
   // aplicativo continuamente na mesma imagem usada pelo reconhecimento
   // facial. Antes o video era apenas exibido, sem nenhuma leitura.
   useEffect(() => {
-    if (!monitorAluno) return;
+    if (!monitorAluno || duplicateAluno) return;
     let stream: MediaStream | null = null;
     let timer = 0;
     let busy = false;
@@ -292,7 +331,7 @@ function CatracaPage() {
     let lastAt = 0;
     async function startMonitorCamera() {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 960 }, height: { ideal: 540 } }, audio: false });
         if (stopped) { stream.getTracks().forEach((track) => track.stop()); return; }
         // O elemento de video pode montar um instante depois do efeito.
         for (let i = 0; i < 20 && !monitorVideoRef.current && !stopped; i++) {
@@ -328,7 +367,7 @@ function CatracaPage() {
 
         timer = window.setInterval(async () => {
           const video = monitorVideoRef.current;
-          if (busy || stopped || !video || video.readyState < 2 || !video.videoWidth) return;
+          if (busy || stopped || document.hidden || !video || video.readyState < 2 || !video.videoWidth) return;
           busy = true;
           try {
             // Deteccao de movimento: pessoa/celular se aproximando acende a
@@ -343,14 +382,16 @@ function CatracaPage() {
               }
               prevFrame = frame;
             }
-            setMonitorAim(Date.now() < monitorAimUntil.current);
+            const aimNow = Date.now() < monitorAimUntil.current;
+            setMonitorAim((prev) => (prev === aimNow ? prev : aimNow));
             let value: string | undefined;
             if (detector) {
               const codes = await detector.detect(video).catch(() => []);
               value = codes?.[0]?.rawValue;
             }
-            if (!value && jsQR && ctx) {
-              const scale = Math.min(1, 800 / video.videoWidth);
+            // jsQR e pesado: so roda quando o Chrome nao tem leitor nativo.
+            if (!value && !detector && jsQR && ctx) {
+              const scale = Math.min(1, 640 / video.videoWidth);
               canvas.width = Math.round(video.videoWidth * scale);
               canvas.height = Math.round(video.videoHeight * scale);
               ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -370,7 +411,7 @@ function CatracaPage() {
             }
           } catch { /* aguarda o próximo quadro */ }
           finally { busy = false; }
-        }, 300);
+        }, 450);
       } catch {
         setMonitorStatus("Webcam indisponível: confira a permissão e se outro programa está usando.");
       }
@@ -384,7 +425,7 @@ function CatracaPage() {
       setMonitorAim(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [monitorAluno]);
+  }, [monitorAluno, duplicateAluno]);
 
   useEffect(() => {
     if (!cameraActive) return;
@@ -548,7 +589,7 @@ function CatracaPage() {
             <Button size="sm" onClick={() => release.mutate()} disabled={release.isPending}>
               <Unlock /> Liberar catraca remotamente
             </Button>
-            <Button size="sm" variant="outline" onClick={async () => { let feat = "popup=yes"; try { const d = await (window as any).getScreenDetails?.(); const ext = d?.screens?.find((x: any) => !x.isPrimary) || d?.screens?.[1]; if (ext) feat = `popup=yes,left=${ext.availLeft},top=${ext.availTop},width=${ext.availWidth},height=${ext.availHeight}`; } catch {} const w = window.open(window.location.pathname + "?tela=aluno", "alt-tela-aluno", feat); try { w?.sessionStorage.setItem("alt-monitor-aluno","1"); w?.moveTo(parseInt(feat.match(/left=(-?\d+)/)?.[1]||"0"), parseInt(feat.match(/top=(-?\d+)/)?.[1]||"0")); w?.focus(); window.setTimeout(() => { try { void w?.document?.documentElement?.requestFullscreen?.().catch(() => {}); } catch { /* a propria tela tenta ao abrir/no primeiro toque */ } }, 900); } catch {} if (!w) setMonitorAluno(true); }}>
+            <Button size="sm" variant="outline" onClick={() => { const w = openStudentScreen(); if (!w) setMonitorAluno(true); }}>
               Tela do aluno (2º monitor)
             </Button>
           </div>
@@ -568,7 +609,16 @@ function CatracaPage() {
         )}
 
 
-        {monitorAluno && (
+        {monitorAluno && duplicateAluno && (
+          <div className="fixed inset-0 z-[100] grid place-items-center bg-black p-6 text-center text-white">
+            <div className="space-y-4">
+              <p className="text-2xl font-bold">A tela do aluno já está aberta em outra janela.</p>
+              <p className="text-white/70">Esta janela duplicada pode ser fechada.</p>
+              <Button onClick={() => { try { window.close(); } catch { /* ignore */ } setMonitorAluno(false); }}>Fechar esta janela</Button>
+            </div>
+          </div>
+        )}
+        {monitorAluno && !duplicateAluno && (
           <div ref={monitorRef} className="fixed inset-0 z-[100] grid h-dvh grid-cols-[40%_60%] gap-4 overflow-hidden bg-black p-4 text-white">
             <style>{`@keyframes alt-attention{0%,100%{opacity:.78;transform:scale(1)}50%{opacity:1;transform:scale(1.025)}}@keyframes alt-aim{0%,100%{opacity:.75;transform:translate(-50%,-50%) scale(1)}50%{opacity:1;transform:translate(-50%,-50%) scale(1.04)}}.alt-attention{animation:alt-attention 3.6s ease-in-out infinite}.alt-aim{animation:alt-aim 1.8s ease-in-out infinite}`}</style>
             <section className="flex min-h-0 flex-col items-center justify-center gap-3 overflow-hidden text-center">
