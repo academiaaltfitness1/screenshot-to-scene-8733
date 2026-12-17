@@ -55,18 +55,37 @@ async function loadModels(): Promise<FaceApi> {
   return modelsLoading;
 }
 
-export function faceGuide(box: any, videoWidth: number, videoHeight: number): string {
-  if (!box || !videoWidth || !videoHeight) return "Centralize o rosto dentro da moldura oval.";
+export function faceGuide(box: any, videoWidth: number, videoHeight: number, perfect = "Perfeito! Mantenha o rosto assim, olhando para a câmera."): string {
+  if (!box || !videoWidth || !videoHeight) return "Posicione o rosto em frente à câmera.";
   const w = box.width / videoWidth;
   const cx = (box.x + box.width / 2) / videoWidth;
   const cy = (box.y + box.height / 2) / videoHeight;
   if (w < 0.16) return "Aproxime mais o rosto da câmera.";
   if (w > 0.48) return "Afaste um pouco o rosto da câmera.";
-  if (cx < 0.38) return "Mova o rosto um pouco para a direita, para o centro da moldura.";
-  if (cx > 0.62) return "Mova o rosto um pouco para a esquerda, para o centro da moldura.";
-  if (cy < 0.32) return "Abaixe um pouco o rosto, para o centro da moldura.";
-  if (cy > 0.68) return "Levante um pouco o rosto, para o centro da moldura.";
-  return "Perfeito! Mantenha o rosto assim, olhando para a câmera.";
+  if (cx < 0.38) return "Mova o rosto um pouco para a direita.";
+  if (cx > 0.62) return "Mova o rosto um pouco para a esquerda.";
+  if (cy < 0.32) return "Abaixe um pouco o rosto.";
+  if (cy > 0.68) return "Levante um pouco o rosto.";
+  return perfect;
+}
+
+// Quadradinho de deteccao: aparece onde o rosto esta e some quando nao ha
+// ninguem na frente da camera. Sem oval fixo na tela.
+export type FaceBox = { x: number; y: number; width: number; height: number };
+export function FaceBoxOverlay({ box, videoRef }: { box: FaceBox | null; videoRef: RefObject<HTMLVideoElement | null> }) {
+  const video = videoRef.current;
+  if (!box || !video || !video.videoWidth || !video.videoHeight || !video.clientWidth || !video.clientHeight) return null;
+  // O video usa object-cover: converte a caixa do quadro para a area exibida.
+  const scale = Math.max(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+  const offsetX = (video.videoWidth * scale - video.clientWidth) / 2;
+  const offsetY = (video.videoHeight * scale - video.clientHeight) / 2;
+  const style = {
+    left: ((box.x * scale - offsetX) / video.clientWidth * 100) + "%",
+    top: ((box.y * scale - offsetY) / video.clientHeight * 100) + "%",
+    width: (box.width * scale / video.clientWidth * 100) + "%",
+    height: (box.height * scale / video.clientHeight * 100) + "%",
+  };
+  return <div aria-hidden className="pointer-events-none absolute rounded-xl border-[3px] border-emerald-400 shadow-[0_0_0_2px_rgba(0,0,0,0.45)] transition-all duration-150" style={style} />;
 }
 
 function cameraErrorMessage(error: any): string {
@@ -97,7 +116,8 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
   const [consent, setConsent] = useState(false);
   const [status, setStatus] = useState("O cadastro facial é opcional e exige autorização expressa do aluno.");
   const [working, setWorking] = useState(false);
-  const [guide, setGuide] = useState("Centralize o rosto dentro da moldura oval.");
+  const [guide, setGuide] = useState("Posicione o rosto em frente à câmera.");
+  const [faceBox, setFaceBox] = useState<FaceBox | null>(null);
 
   useEffect(() => {
     if (!cameraActive) return;
@@ -119,7 +139,8 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
             try {
               const api = await loadModels();
               const result = await api.detectSingleFace(videoRef.current).withFaceLandmarks().withFaceDescriptor();
-              if (!result) return;
+              if (!result) { setFaceBox(null); return; }
+              setFaceBox(result.detection.box);
               const landmarks = result.landmarks;
               const ratio = (eyeRatio(landmarks.getLeftEye()) + eyeRatio(landmarks.getRightEye())) / 2;
               if (ratio < 0.19) blinkRef.current = 1;
@@ -168,10 +189,10 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
             try {
               const api = await loadModels();
               const detections = await api.detectAllFaces(videoRef.current);
-              if (detections.length === 0) setGuide("Nenhum rosto encontrado. Centralize o rosto dentro da moldura oval.");
-              else if (detections.length > 1) setGuide("Deixe somente o aluno na frente da câmera.");
-              else setGuide(faceGuide(detections[0].box, videoRef.current.videoWidth, videoRef.current.videoHeight));
-            } catch { setGuide("Carregando o reconhecimento facial… mantenha o rosto na moldura."); }
+              if (detections.length === 0) { setFaceBox(null); setGuide("Nenhum rosto encontrado. Posicione o rosto em frente à câmera."); }
+              else if (detections.length > 1) { setFaceBox(null); setGuide("Deixe somente o aluno na frente da câmera."); }
+              else { setFaceBox(detections[0].box); setGuide(faceGuide(detections[0].box, videoRef.current.videoWidth, videoRef.current.videoHeight)); }
+            } catch { setGuide("Carregando o reconhecimento facial… mantenha o rosto em frente à câmera."); }
             finally { busyRef.current = false; }
           }, 600);
         }
@@ -194,7 +215,8 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
     candidateRef.current = null;
     setMode(nextMode);
     setStatus("Abrindo a câmera…");
-    setGuide("Centralize o rosto dentro da moldura oval.");
+    setGuide("Posicione o rosto em frente à câmera.");
+    setFaceBox(null);
     setCameraActive(true);
     void loadModels().catch((error) => {
       setStatus((error instanceof Error ? error.message : "Não foi possível carregar o módulo facial.") + " A câmera continua aberta; confira a internet e tente capturar novamente.");
@@ -265,12 +287,12 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={working} onClick={() => start("register")}>Abrir câmera para cadastro</Button>
         {!registerOnly && <Button disabled={!enabled || working} onClick={() => start("recognize")}>Iniciar reconhecimento facial</Button>}
-        {cameraActive && <Button variant="destructive" onClick={() => setCameraActive(false)}>Parar câmera</Button>}
+        {cameraActive && <Button variant="destructive" onClick={() => { setCameraActive(false); setFaceBox(null); }}>Parar câmera</Button>}
       </div>
       {cameraActive && (
         <div className="relative mx-auto w-full max-w-xl overflow-hidden rounded-lg bg-black">
           <video ref={videoRef} className="aspect-[4/3] w-full object-cover" muted playsInline />
-          <div className="pointer-events-none absolute left-1/2 top-[46%] h-[72%] w-[46%] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border-4 border-dashed border-emerald-400/90" />
+          <FaceBoxOverlay box={faceBox} videoRef={videoRef} />
           <p className="absolute bottom-2 left-1/2 w-max max-w-[94%] -translate-x-1/2 rounded-full bg-black/80 px-4 py-1.5 text-center text-sm font-bold text-white">{guide}</p>
         </div>
       )}
@@ -305,9 +327,10 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGu
   useEffect(() => { onStatusRef.current = onStatus; }, [onStatus]);
   const onGuideRef = useRef(onGuide);
   useEffect(() => { onGuideRef.current = onGuide; }, [onGuide]);
+  const [faceBox, setFaceBox] = useState<FaceBox | null>(null);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) { setFaceBox(null); onGuideRef.current?.(""); return; }
     let cancelled = false;
     let busy = false;
     let blink = 0;
@@ -322,12 +345,13 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGu
         const api = await loadModels();
         const result = await api.detectSingleFace(video).withFaceLandmarks().withFaceDescriptor();
         if (cancelled) return;
-        if (!result) { onGuideRef.current?.("Centralize o rosto dentro da moldura oval ou aproxime o QR Code."); return; }
-        onGuideRef.current?.(faceGuide(result.detection.box, video.videoWidth, video.videoHeight));
+        if (!result) { setFaceBox(null); onGuideRef.current?.(""); return; }
+        setFaceBox(result.detection.box);
+        onGuideRef.current?.(faceGuide(result.detection.box, video.videoWidth, video.videoHeight, "Perfeito! Pisque uma vez para confirmar."));
         const ratio = (eyeRatio(result.landmarks.getLeftEye()) + eyeRatio(result.landmarks.getRightEye())) / 2;
         if (ratio < 0.19) blink = 1;
         else if (blink === 1 && ratio > 0.23) blink = 2;
-        if (blink !== 2) { onStatusRef.current?.("Olhe para a câmera e pisque uma vez para o reconhecimento facial, ou aproxime o QR Code do aplicativo."); return; }
+        if (blink !== 2) return;
         if (!templates) {
           const { data, error } = await (supabase as any).from("student_face_templates")
             .select("student_id, descriptor, students(matricula,name)");
@@ -355,8 +379,8 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGu
         // Modelos/camera ainda carregando: tenta no proximo ciclo.
       } finally { busy = false; }
     }, 700);
-    return () => { cancelled = true; window.clearInterval(interval); };
+    return () => { cancelled = true; window.clearInterval(interval); setFaceBox(null); onGuideRef.current?.(""); };
   }, [enabled, videoRef]);
 
-  return null;
+  return <FaceBoxOverlay box={faceBox} videoRef={videoRef} />;
 }

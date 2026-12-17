@@ -56,13 +56,46 @@ function CatracaPage() {
     try { sessionStorage.setItem("alt-monitor-aluno", monitorAluno ? "1" : "0"); } catch { /* ignore */ }
     window.dispatchEvent(new Event("alt-monitor-aluno"));
   }, [monitorAluno]);
+
+  // Tela do aluno em tela cheia de verdade (sem barra de endereco nem
+  // ferramentas do Windows). O Chrome exige um clique: tentamos ao abrir
+  // (a janela nasce do clique em LIBERAR CATRACA) e, se ele barrar, o
+  // primeiro toque na tela do aluno entra em tela cheia. O botao Fechar
+  // continua visivel dentro da tela cheia.
+  useEffect(() => {
+    if (!monitorAluno) return;
+    const enter = () => {
+      if (!document.fullscreenElement) void monitorRef.current?.requestFullscreen?.().catch(() => { /* aguarda o primeiro toque */ });
+    };
+    const timer = window.setTimeout(enter, 350);
+    const onPointer = () => enter();
+    const onChange = () => setMonitorFullscreen(!!document.fullscreenElement);
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("fullscreenchange", onChange);
+    onChange();
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("fullscreenchange", onChange);
+    };
+  }, [monitorAluno]);
+
+  function closeMonitorAluno() {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => { /* ignore */ });
+    // Janela propria do monitor 2 (aberta pelo LIBERAR CATRACA): fechar a
+    // janela, sem revelar a tela administrativa para o aluno.
+    if (window.opener) { window.close(); return; }
+    setMonitorAluno(false);
+  }
   const [relogio, setRelogio] = useState(() => new Date());
   const [keyboardCode, setKeyboardCode] = useState("");
   const keyboardInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const monitorVideoRef = useRef<HTMLVideoElement>(null);
-  const [monitorStatus, setMonitorStatus] = useState("Aproxime o QR Code ou olhe para a câmera e pisque.");
-  const [monitorGuide, setMonitorGuide] = useState("Centralize o rosto dentro da moldura oval ou aproxime o QR Code.");
+  const [monitorStatus, setMonitorStatus] = useState("Aproxime o QR Code ou olhe para a câmera.");
+  const [monitorGuide, setMonitorGuide] = useState("");
+  const monitorRef = useRef<HTMLDivElement>(null);
+  const [monitorFullscreen, setMonitorFullscreen] = useState(false);
   const keyboardBuffer = useRef("");
   const lastKeyAt = useRef(0);
   // Ultimo reconhecimento do teclado fisico informado pelo agente local.
@@ -224,7 +257,7 @@ function CatracaPage() {
         if (stopped || !monitorVideoRef.current) { stream.getTracks().forEach((track) => track.stop()); return; }
         monitorVideoRef.current.srcObject = stream;
         await monitorVideoRef.current.play();
-        setMonitorStatus("Aproxime o QR Code ou olhe para a câmera e pisque.");
+        setMonitorStatus("Aproxime o QR Code ou olhe para a câmera.");
 
         // BarcodeDetector nao existe em todo Chrome/Windows; jsQR (CDN,
         // mesmo padrao da biblioteca facial) garante a leitura.
@@ -269,6 +302,7 @@ function CatracaPage() {
                 lastValue = value; lastAt = now;
                 setMonitorStatus("QR Code lido. Validando acesso…");
                 await identifyAtComputer(value, "qrcode");
+                window.setTimeout(() => setMonitorStatus("Aproxime o QR Code ou olhe para a câmera."), 4000);
               }
             }
           } catch { /* aguarda o próximo quadro */ }
@@ -450,7 +484,7 @@ function CatracaPage() {
             <Button size="sm" onClick={() => release.mutate()} disabled={release.isPending}>
               <Unlock /> Liberar catraca remotamente
             </Button>
-            <Button size="sm" variant="outline" onClick={async () => { let feat = "popup=yes"; try { const d = await (window as any).getScreenDetails?.(); const ext = d?.screens?.find((x: any) => !x.isPrimary) || d?.screens?.[1]; if (ext) feat = `popup=yes,left=${ext.availLeft},top=${ext.availTop},width=${ext.availWidth},height=${ext.availHeight}`; } catch {} const w = window.open(window.location.pathname + "?tela=aluno", "alt-tela-aluno", feat); try { w?.sessionStorage.setItem("alt-monitor-aluno","1"); w?.moveTo(parseInt(feat.match(/left=(-?\d+)/)?.[1]||"0"), parseInt(feat.match(/top=(-?\d+)/)?.[1]||"0")); } catch {} if (!w) setMonitorAluno(true); }}>
+            <Button size="sm" variant="outline" onClick={async () => { let feat = "popup=yes"; try { const d = await (window as any).getScreenDetails?.(); const ext = d?.screens?.find((x: any) => !x.isPrimary) || d?.screens?.[1]; if (ext) feat = `popup=yes,left=${ext.availLeft},top=${ext.availTop},width=${ext.availWidth},height=${ext.availHeight}`; } catch {} const w = window.open(window.location.pathname + "?tela=aluno", "alt-tela-aluno", feat); try { w?.sessionStorage.setItem("alt-monitor-aluno","1"); w?.moveTo(parseInt(feat.match(/left=(-?\d+)/)?.[1]||"0"), parseInt(feat.match(/top=(-?\d+)/)?.[1]||"0")); w?.focus(); window.setTimeout(() => { try { void w?.document?.documentElement?.requestFullscreen?.().catch(() => {}); } catch { /* a propria tela tenta ao abrir/no primeiro toque */ } }, 900); } catch {} if (!w) setMonitorAluno(true); }}>
               Tela do aluno (2º monitor)
             </Button>
           </div>
@@ -471,52 +505,58 @@ function CatracaPage() {
 
 
         {monitorAluno && (
-          <div className="fixed inset-0 z-[100] grid h-dvh grid-cols-[40%_60%] gap-5 overflow-hidden bg-black p-6 text-white">
-            <section className="flex min-h-0 flex-col items-center justify-center gap-4 text-center">
-              <img src={shark} alt="Mascote ALT FITNESS" className="max-h-[34%] w-auto object-contain" />
-              <div>
-                <p className="text-5xl font-black leading-none">Bem-vindo!</p>
-                <p className="mt-2 text-2xl font-black tracking-widest text-emerald-400">ALT FITNESS</p>
-                <p className="mt-2 text-lg text-white/70">
+          <div ref={monitorRef} className="fixed inset-0 z-[100] grid h-dvh grid-cols-[40%_60%] gap-4 overflow-hidden bg-black p-4 text-white">
+            <section className="flex min-h-0 flex-col items-center justify-center gap-3 overflow-hidden text-center">
+              <img src={shark} alt="Mascote ALT FITNESS" className="max-h-[24dvh] w-auto shrink object-contain" />
+              <div className="shrink-0">
+                <p className="text-4xl font-black leading-none">Bem-vindo!</p>
+                <p className="mt-1.5 text-xl font-black tracking-widest text-emerald-400">ALT FITNESS</p>
+                <p className="mt-1 text-base text-white/70">
                   {relogio.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} · {relogio.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
                 </p>
               </div>
-              <div className="grid w-full max-w-md gap-3 text-left">
-                <div className="rounded-2xl border border-white/25 px-5 py-3">
-                  <p className="text-2xl font-bold">⌨️ 1. Teclado de senhas</p>
-                  <p className="text-lg text-white/70">Digite sua matrícula no teclado de senhas</p>
+              <div className="grid w-full max-w-md shrink-0 gap-2 text-left">
+                <div className="rounded-2xl border border-white/25 px-4 py-2">
+                  <p className="text-xl font-bold leading-tight">⌨️ 1. Teclado de senhas</p>
+                  <p className="text-base leading-snug text-white/70">Digite sua matrícula no teclado de senhas</p>
                 </div>
-                <div className="rounded-2xl border border-white/25 px-5 py-3">
-                  <p className="text-2xl font-bold">📱 2. QR Code</p>
-                  <p className="text-lg text-white/70">Abra o aplicativo ALT Aluno e aproxime o QR Code da câmera</p>
+                <div className="rounded-2xl border border-white/25 px-4 py-2">
+                  <p className="text-xl font-bold leading-tight">📱 2. QR Code</p>
+                  <p className="text-base leading-snug text-white/70">Abra o aplicativo ALT Aluno e aproxime o QR Code da câmera</p>
                 </div>
-                <div className="rounded-2xl border border-white/25 px-5 py-3">
-                  <p className="text-2xl font-bold">🙂 3. Facial</p>
-                  <p className="text-lg text-white/70">Centralize o rosto na moldura e pisque uma vez</p>
+                <div className="rounded-2xl border border-white/25 px-4 py-2">
+                  <p className="text-xl font-bold leading-tight">🙂 3. Facial</p>
+                  <p className="text-base leading-snug text-white/70">Olhe para a câmera e pisque uma vez</p>
                 </div>
               </div>
             </section>
 
-            <section className="relative flex min-h-0 flex-col gap-3">
+            <section className="relative flex min-h-0 flex-col gap-2">
               <div className="flex shrink-0 items-center justify-between">
-                <p className="text-2xl font-bold">🙂 Câmera</p>
-                <Button variant="outline" onClick={() => setMonitorAluno(false)}>✕ Fechar</Button>
+                <p className="text-xl font-bold">🙂 Câmera</p>
+                <div className="flex gap-2">
+                  {!monitorFullscreen && (
+                    <Button size="sm" variant="outline" onClick={() => void monitorRef.current?.requestFullscreen?.().catch(() => {})}>⛶ Tela cheia</Button>
+                  )}
+                  <Button size="sm" variant="outline" onClick={closeMonitorAluno}>✕ Fechar</Button>
+                </div>
               </div>
               <div className="relative min-h-0 flex-1 overflow-hidden rounded-3xl border-2 border-emerald-400/60 bg-white/5">
                 <video autoPlay muted playsInline ref={monitorVideoRef} className="absolute inset-0 h-full w-full object-cover" />
-                <div className="pointer-events-none absolute left-1/2 top-[46%] h-[74%] w-[44%] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border-4 border-dashed border-emerald-400/80" />
-                <FacialRecognizer videoRef={monitorVideoRef} enabled={(f as any).allow_face === true} onIdentify={(matricula) => void identifyAtComputer(matricula, "facial")} onStatus={setMonitorStatus} onGuide={setMonitorGuide} />
-                {lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 60_000 ? (
+                <FacialRecognizer videoRef={monitorVideoRef} enabled={(f as any).allow_face === true} onIdentify={(matricula) => { void identifyAtComputer(matricula, "facial").then(() => window.setTimeout(() => setMonitorStatus("Aproxime o QR Code ou olhe para a câmera."), 4000)); }} onStatus={setMonitorStatus} onGuide={setMonitorGuide} />
+                {lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 60_000 && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 p-6 text-center">
                     <p className={"text-7xl font-black " + (lastSko12Access.allowed ? "text-emerald-400" : "text-red-400")}>{lastSko12Access.allowed ? "LIBERADO" : "ATENÇÃO"}</p>
                     <p className="text-4xl font-bold">{lastSko12Access.name ?? "Matrícula " + lastSko12Access.matricula}</p>
                     <p className="text-2xl text-white/80">{lastSko12Access.allowed ? "Bom treino! Pode passar." : lastSko12Access.message}</p>
                   </div>
-                ) : (
-                  <p className="absolute bottom-4 left-1/2 w-max max-w-[94%] -translate-x-1/2 rounded-full bg-black/80 px-6 py-2 text-center text-xl font-semibold">{monitorGuide}</p>
                 )}
               </div>
-              <p className="shrink-0 text-center text-xl font-semibold text-white/90">{monitorStatus}</p>
+              {/* Uma informacao de cada vez: evento (QR lido/reconhecido) tem
+                  prioridade; senao a orientacao do rosto; senao o convite. */}
+              <p className="flex h-8 shrink-0 items-center justify-center truncate text-center text-lg font-semibold text-white/90">
+                {/lido|reconhecido|indisponível|Nenhum cadastro|não reconhecido/i.test(monitorStatus) ? monitorStatus : (monitorGuide || monitorStatus)}
+              </p>
             </section>
           </div>
         )}

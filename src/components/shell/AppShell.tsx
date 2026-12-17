@@ -56,7 +56,7 @@ export function AppShell() {
 
   const releaseTurnstile = async () => {
     if (releasingTurnstile) return;
-    try { const d = await (window as any).getScreenDetails?.(); const ext = d?.screens?.find((x: any) => !x.isPrimary) || d?.screens?.[1]; const feat = ext ? `popup=yes,left=${ext.availLeft},top=${ext.availTop},width=${ext.availWidth},height=${ext.availHeight}` : "popup=yes"; window.open("/catraca?tela=aluno", "alt-tela-aluno", feat); } catch { try { window.open("/catraca?tela=aluno", "alt-tela-aluno", "popup=yes"); } catch {} }
+    try { const d = await (window as any).getScreenDetails?.(); const ext = d?.screens?.find((x: any) => !x.isPrimary) || d?.screens?.[1]; const feat = ext ? `popup=yes,left=${ext.availLeft},top=${ext.availTop},width=${ext.availWidth},height=${ext.availHeight}` : "popup=yes"; const w = window.open("/catraca?tela=aluno", "alt-tela-aluno", feat); w?.focus(); window.setTimeout(() => { try { void w?.document?.documentElement?.requestFullscreen?.().catch(() => {}); } catch { /* a propria tela do aluno tenta ao abrir/no primeiro toque */ } }, 900); } catch { try { window.open("/catraca?tela=aluno", "alt-tela-aluno", "popup=yes"); } catch {} }
     setReleasingTurnstile(true);
     try {
       const response = await fetch("http://127.0.0.1:3001/liberar", {
