@@ -11,9 +11,12 @@ interface Props {
   actions?: ReactNode;
   className?: string;
   adminOnly?: boolean;
+  /** Janela ampla sobre o fundo (cobre cabecalho/menu/barra de atalhos),
+   *  para telas de trabalho que precisam de espaco, como Alunos. */
+  overlay?: boolean;
 }
 
-export function ModuleWindow({ module, children, actions, className, adminOnly }: Props) {
+export function ModuleWindow({ module, children, actions, className, adminOnly, overlay }: Props) {
   const mod = MODULES[module];
   const Icon = mod.icon;
   const navigate = useNavigate();
@@ -31,16 +34,17 @@ export function ModuleWindow({ module, children, actions, className, adminOnly }
   }, [navigate]);
 
   return (
-    <div className="h-full p-1.5">
+    <div className={overlay ? "fixed inset-2 z-40" : "h-full p-1.5"}>
       <section
         className={cn(
           "flex h-full w-full flex-col overflow-hidden rounded-lg border border-primary-deep/30 bg-card shadow-window",
+          overlay && "shadow-2xl ring-1 ring-black/20",
           className,
         )}
       >
-        <header className="bg-window-title flex items-center gap-2 px-2.5 py-1 text-primary-foreground">
-          <Icon className="h-4 w-4" />
-          <h2 className="text-sm font-bold tracking-wide">
+        <header className={cn("bg-window-title flex items-center gap-2 px-2.5 py-1 text-primary-foreground", overlay && "px-4 py-2")}>
+          <Icon className={overlay ? "h-5 w-5" : "h-4 w-4"} />
+          <h2 className={cn("text-sm font-bold tracking-wide", overlay && "text-base")}>
             {mod.title}
             {mod.fkey && <span className="ml-2 text-xs font-semibold opacity-75">[{mod.fkey}]</span>}
           </h2>

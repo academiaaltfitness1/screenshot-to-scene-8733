@@ -200,6 +200,7 @@ function AlunosPage() {
   return (
     <ModuleWindow
       module="alunos"
+      overlay
       actions={
         <>
           <Button size="sm" variant="outline" title="Professor é cadastrado em Funcionários, com uma senha só para o sistema e para a catraca" onClick={() => navigate({ to: "/funcionarios" })}>
@@ -213,7 +214,8 @@ function AlunosPage() {
     >
       <div className="flex h-full min-h-0">
         <div className="min-w-0 flex-1 overflow-auto">
-          <table className={grid.table}>
+          <table className={`${grid.table} text-[15px] [&_td]:px-4 [&_td]:py-2.5 [&_th]:px-4 [&_th]:py-2.5`}>
+            <colgroup><col className="w-[110px]" /><col /><col className="w-[18%]" /><col className="w-[170px]" /><col className="w-[130px]" /><col className="w-[170px]" /></colgroup>
             <thead className={grid.thead}>
               <tr>
                 <th className={grid.th}>Matrícula</th>
@@ -236,7 +238,7 @@ function AlunosPage() {
                   title="Clique para selecionar, dois cliques para alterar"
                 >
                   <td className={`${grid.td} font-mono font-semibold text-primary-deep`}>{r.matricula}</td>
-                  <td className={grid.td}>{r.name}{r.accessSituation === "professor" && <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-bold text-primary-deep">PROFESSOR</span>}</td>
+                  <td className={`${grid.td} font-semibold`}>{r.name}{r.accessSituation === "professor" && <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-bold text-primary-deep">PROFESSOR</span>}</td>
                   <td className={`${grid.td} uppercase`}>{bairroOf(r.address)}</td>
                   <td className={grid.td}>{r.whatsapp ?? "—"}</td>
                   <td className={grid.td}>{fmtDate(r.valid_until)}</td>
@@ -251,11 +253,11 @@ function AlunosPage() {
             </tbody>
           </table>
         </div>
-        <aside className="flex w-64 shrink-0 flex-col gap-2 overflow-auto border-l border-border bg-card/60 p-2.5">
-          <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Informações</p>
+        <aside className="flex w-[340px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-card/60 p-4 xl:w-[380px]">
+          <p className="text-sm font-bold uppercase tracking-wide text-muted-foreground">Informações</p>
           <div className="flex flex-col items-center gap-1">
-            <StudentPhoto path={selected?.photo_url} className="h-28 w-24" />
-            <p className="text-center text-sm font-semibold leading-tight">{selected ? `${selected.matricula} — ${selected.name}` : "Nenhum aluno selecionado"}</p>
+            <StudentPhoto path={selected?.photo_url} className="h-36 w-32" />
+            <p className="text-center text-base font-semibold leading-tight">{selected ? `${selected.matricula} — ${selected.name}` : "Nenhum aluno selecionado"}</p>
             {selected && <p className="text-center text-xs uppercase text-muted-foreground">{bairroOf(selected.address)}</p>}
           </div>
           <Field label="Procurar aluno">
@@ -263,7 +265,7 @@ function AlunosPage() {
           </Field>
           <Field label="Listar">
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="h-9 w-full bg-card"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-10 w-full bg-card text-[15px]"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="todos">Todos os alunos</SelectItem>
                 <SelectItem value="ativos">Alunos ativos</SelectItem>
@@ -276,24 +278,26 @@ function AlunosPage() {
               </SelectContent>
             </Select>
           </Field>
-          <div className="rounded-md border border-border bg-background/60 p-2 text-[13px] leading-5">
-            <p className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Informações sobre o cadastro de alunos</p>
-            <p className="flex justify-between"><span>Cadastrados:</span><strong className="font-mono">{cadastroCounts.cadastrados}</strong></p>
-            <p className="flex justify-between"><span>Ativos:</span><strong className="font-mono">{cadastroCounts.ativos}</strong></p>
-            <p className="flex justify-between"><span>Inativos:</span><strong className="font-mono">{cadastroCounts.inativos}</strong></p>
-            <p className="flex justify-between"><span>Excluídos:</span><strong className="font-mono">{cadastroCounts.excluidos}</strong></p>
-            <p className="mt-1 text-xs text-muted-foreground">{filtered.length} aluno(s) na lista</p>
+          <div className="rounded-md border border-border bg-background/60 p-3">
+            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-muted-foreground">Informações sobre o cadastro de alunos</p>
+            <div className="grid grid-cols-2 gap-2 text-center">
+              <div className="rounded-md bg-card px-2 py-2"><p className="font-mono text-xl font-bold leading-none">{cadastroCounts.cadastrados}</p><p className="mt-1 text-xs text-muted-foreground">Cadastrados</p></div>
+              <div className="rounded-md bg-card px-2 py-2"><p className="font-mono text-xl font-bold leading-none text-emerald-600">{cadastroCounts.ativos}</p><p className="mt-1 text-xs text-muted-foreground">Ativos</p></div>
+              <div className="rounded-md bg-card px-2 py-2"><p className="font-mono text-xl font-bold leading-none">{cadastroCounts.inativos}</p><p className="mt-1 text-xs text-muted-foreground">Inativos</p></div>
+              <div className="rounded-md bg-card px-2 py-2"><p className="font-mono text-xl font-bold leading-none">{cadastroCounts.excluidos}</p><p className="mt-1 text-xs text-muted-foreground">Excluídos</p></div>
+            </div>
+            <p className="mt-2 text-center text-xs text-muted-foreground">{filtered.length} aluno(s) na lista</p>
           </div>
-          <div className="grid gap-1.5">
+          <div className="grid grid-cols-2 gap-2 [&_button]:h-10 [&_button]:text-sm">
             <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}><Plus /> Cadastrar</Button>
             <Button size="sm" variant="outline" disabled={!selected} onClick={() => selected && setEditing(selected as Student)}><Pencil /> Alterar</Button>
             <Button size="sm" variant="outline" disabled={!selected || selected.status === "inativo"} onClick={() => selected?.id && confirm(`Excluir ${selected.name} da lista ativa? O cadastro fica inativo e o histórico é preservado.`) && excluir.mutate(selected.id)}><Trash2 /> Excluir</Button>
-            <Button size="sm" variant="hero" disabled={!selected} onClick={() => selected && openEnroll(selected.id)}><ClipboardList /> Nova matrícula / Renovar</Button>
+            <Button size="sm" variant="hero" className="col-span-2" disabled={!selected} onClick={() => selected && openEnroll(selected.id)}><ClipboardList /> Nova matrícula / Renovar</Button>
             {activeEnrollment && (
-              <Button size="sm" variant="ghost" onClick={() => confirm("Cancelar a matrícula ativa deste aluno?") && cancelEnrollment.mutate(activeEnrollment.id)}><Ban className="text-destructive" /> Cancelar matrícula</Button>
+              <Button size="sm" variant="ghost" className="col-span-2" onClick={() => confirm("Cancelar a matrícula ativa deste aluno?") && cancelEnrollment.mutate(activeEnrollment.id)}><Ban className="text-destructive" /> Cancelar matrícula</Button>
             )}
             {!activeEnrollment && cancelledEnrollment && (
-              <Button size="sm" variant="ghost" onClick={() => confirm("Reativar a matrícula deste aluno?") && restoreEnrollment.mutate(cancelledEnrollment)}><RefreshCw className="text-emerald-600" /> Reativar matrícula</Button>
+              <Button size="sm" variant="ghost" className="col-span-2" onClick={() => confirm("Reativar a matrícula deste aluno?") && restoreEnrollment.mutate(cancelledEnrollment)}><RefreshCw className="text-emerald-600" /> Reativar matrícula</Button>
             )}
           </div>
           <p className="text-xs text-muted-foreground">Cadastro e matrícula são feitos aqui em Alunos. A tela Matrículas é só para visualizar quem está em cada modalidade.</p>
@@ -372,7 +376,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[96dvh] max-w-4xl overflow-auto p-4">
+      <DialogContent className="max-h-[96dvh] w-[96vw] max-w-6xl overflow-auto p-5">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <DialogTitle>{isNew ? (isProfessor ? "Novo professor" : "Novo aluno") : `${isProfessor ? "Professor" : "Aluno"} ${f.matricula} — ${f.name}`}</DialogTitle>
