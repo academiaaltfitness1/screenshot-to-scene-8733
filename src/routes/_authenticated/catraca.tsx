@@ -660,7 +660,7 @@ function CatracaPage() {
               </div>
               <div className="relative min-h-0 flex-1 overflow-hidden rounded-3xl border-2 border-emerald-400/60 bg-white/5">
                 <video autoPlay muted playsInline ref={monitorVideoRef} className="absolute inset-0 h-full w-full object-cover" />
-                {(monitorAim || monitorGuide) && !(lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 15_000) && (
+                {monitorAim && !monitorGuide && !(lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 15_000) && (
                   <div aria-hidden className="alt-aim pointer-events-none absolute left-1/2 top-1/2 aspect-square w-[36%] max-w-[340px]">
                     <span className="absolute left-0 top-0 h-10 w-10 rounded-tl-2xl border-l-4 border-t-4 border-emerald-300" />
                     <span className="absolute right-0 top-0 h-10 w-10 rounded-tr-2xl border-r-4 border-t-4 border-emerald-300" />

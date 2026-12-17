@@ -120,7 +120,7 @@ export function FaceBoxOverlay({ box, videoRef }: { box: FaceBox | null; videoRe
     width: (box.width * scale / video.clientWidth * 100) + "%",
     height: (box.height * scale / video.clientHeight * 100) + "%",
   };
-  return <div aria-hidden className="pointer-events-none absolute rounded-xl border-[3px] border-emerald-400 shadow-[0_0_0_2px_rgba(0,0,0,0.45)] transition-all duration-150" style={style} />;
+  return <div aria-hidden className="pointer-events-none absolute rounded-xl border-[3px] border-emerald-400 shadow-[0_0_0_2px_rgba(0,0,0,0.45)] " style={style} />;
 }
 
 function cameraErrorMessage(error: any): string {
@@ -159,7 +159,10 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
   const [modelsReady, setModelsReady] = useState(false);
   // Foto congelada da captura: retorno visual imediato de que pegou o rosto.
   // Fica so nesta tela (nao e gravada no banco; grava-se o vetor facial).
-  const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
+  const [capturedPhoto, setCapturedPhoto] = useState(false);
+  const frozenCanvasRef = useRef<HTMLCanvasElement>(null);
+  const capturedRef = useRef(false);
+  const guideRef = useRef("");
   const [captureFailed, setCaptureFailed] = useState(false);
 
   function showStatus(message: string, kind: "info" | "success" | "error" = "info") {
@@ -253,22 +256,37 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
           }, 500);
         } else {
           setStatus("Câmera pronta. Siga a orientação sobre a imagem e capture o rosto.");
+          const guideCanvas = document.createElement("canvas");
           interval = window.setInterval(async () => {
-            if (busyRef.current || capturingRef.current || !videoRef.current || videoRef.current.readyState < 2) return;
+            if (busyRef.current || capturingRef.current || capturedRef.current || document.hidden || !videoRef.current || videoRef.current.readyState < 2) return;
             busyRef.current = true;
             try {
               const api = await loadModels();
-              const detections = await api.detectAllFaces(videoRef.current);
-              if (detections.length === 0) { setFaceBox(null); setGuide("Nenhum rosto encontrado. Posicione o rosto em frente à câmera."); }
-              else if (detections.length > 1) { setFaceBox(null); setGuide("Deixe somente o aluno na frente da câmera."); }
-              else { setFaceBox(detections[0].box); setGuide(faceGuide(detections[0].box, videoRef.current.videoWidth, videoRef.current.videoHeight)); }
+              // Orientacao em quadro reduzido (320px): a deteccao completa no
+              // video inteiro saturava o PC da recepcao e travava o clique
+              // de capturar. A caixa e convertida de volta ao quadro real.
+              const video = videoRef.current;
+              const scale = Math.min(1, 320 / video.videoWidth);
+              guideCanvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+              guideCanvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+              guideCanvas.getContext("2d")?.drawImage(video, 0, 0, guideCanvas.width, guideCanvas.height);
+              const detections = await api.detectAllFaces(guideCanvas);
+              const showGuide = (text: string) => { if (guideRef.current !== text) { guideRef.current = text; setGuide(text); } };
+              if (detections.length === 0) { setFaceBox(null); showGuide("Nenhum rosto encontrado. Posicione o rosto em frente à câmera."); }
+              else if (detections.length > 1) { setFaceBox(null); showGuide("Deixe somente o aluno na frente da câmera."); }
+              else {
+                const b = detections[0].box;
+                const box = { x: b.x / scale, y: b.y / scale, width: b.width / scale, height: b.height / scale };
+                setFaceBox((prev) => prev && Math.abs(prev.x - box.x) < 6 && Math.abs(prev.y - box.y) < 6 && Math.abs(prev.width - box.width) < 6 ? prev : box);
+                showGuide(faceGuide(box, video.videoWidth, video.videoHeight));
+              }
             } catch (error) {
               const message = friendlyFaceError(error, "Não foi possível carregar o módulo facial.");
               setGuide(message);
               showStatus(message + " Confira a internet e clique em Abrir câmera novamente.", "error");
             }
             finally { busyRef.current = false; }
-          }, 600);
+          }, 900);
         }
       } catch (error) {
         showStatus(cameraErrorMessage(error), "error");
@@ -288,7 +306,8 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
     blinkRef.current = 0;
     candidateRef.current = null;
     setMode(nextMode);
-    setCapturedPhoto(null);
+    capturedRef.current = false;
+    setCapturedPhoto(false);
     setCaptureFailed(false);
     showStatus("Abrindo a câmera…");
     setGuide("Posicione o rosto em frente à câmera.");
@@ -308,38 +327,38 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
     if (!consent) { showStatus("Falta confirmar a autorização do aluno. Marque a caixinha de autorização para liberar a captura.", "error"); return; }
     if (!/^\d+$/.test(matricula.trim())) { showStatus("Informe a matrícula numérica do aluno.", "error"); return; }
     if (!videoRef.current || !cameraActive || mode !== "register") { showStatus("Abra a câmera para cadastro antes de capturar.", "error"); return; }
+    const video = videoRef.current;
+    if (video.readyState < 2 || !video.videoWidth) { showStatus("A imagem da webcam ainda não chegou. Aguarde aparecer na tela e capture novamente.", "error"); return; }
+    // Congela NA HORA do clique, desenhando o quadro direto no canvas
+    // visivel: sem codificar imagem e sem esperar deteccao nenhuma.
+    const frozen = frozenCanvasRef.current;
+    if (!frozen) { showStatus("A tela de captura ainda não está pronta. Aguarde um instante e capture novamente.", "error"); return; }
+    frozen.width = video.videoWidth;
+    frozen.height = video.videoHeight;
+    frozen.getContext("2d")?.drawImage(video, 0, 0);
+    capturedRef.current = true;
+    setCapturedPhoto(true);
+    setCaptureFailed(false);
     setWorking(true);
     capturingRef.current = true;
-    showStatus("Capturando o rosto… mantenha o aluno olhando para a câmera.");
+    showStatus("📸 Foto capturada! Registrando o rosto…");
     try {
-      const video = videoRef.current;
-      if (video.readyState < 2 || !video.videoWidth) throw new Error("A imagem da webcam ainda não chegou. Aguarde aparecer na tela e capture novamente.");
-      // Congela a foto na hora do clique: a pessoa ve que a captura pegou,
-      // mesmo enquanto a deteccao/gravacao ainda esta rodando.
-      try {
-        const canvas = document.createElement("canvas");
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        canvas.getContext("2d")?.drawImage(video, 0, 0);
-        setCapturedPhoto(canvas.toDataURL("image/jpeg", 0.85));
-        setCaptureFailed(false);
-        showStatus("📸 Foto capturada! Registrando o rosto… mantenha o aluno olhando para a câmera.");
-      } catch { /* sem foto congelada, o registro continua */ }
+      // Deixa a foto congelada pintar na tela antes da deteccao pesada,
+      // para o retorno ser imediato mesmo se o PC estiver lento.
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const api = await loadModels();
       setModelsReady(true);
-      // Espera o ciclo de orientacao terminar para nao rodar duas deteccoes
-      // ao mesmo tempo no mesmo video (isso podia travar/falhar em silencio).
-      for (let i = 0; i < 30 && busyRef.current; i += 1) await new Promise((resolve) => window.setTimeout(resolve, 100));
-
+      // Detecta na foto congelada (o que a pessoa esta vendo), no maximo
+      // duas tentativas: sem esperar o ciclo de orientacao e sem repetir
+      // a deteccao no video ao vivo, que era o delay gigante.
       let detection: any = null;
       let lastCount = 0;
-      for (let attempt = 0; attempt < 6 && !detection; attempt += 1) {
-        const options = api.SsdMobilenetv1Options ? new api.SsdMobilenetv1Options({ minConfidence: 0.35 }) : undefined;
-        const detections = await api.detectAllFaces(video, options).withFaceLandmarks().withFaceDescriptors();
+      for (const minConfidence of [0.35, 0.2]) {
+        const options = api.SsdMobilenetv1Options ? new api.SsdMobilenetv1Options({ minConfidence }) : undefined;
+        const detections = await api.detectAllFaces(frozen, options).withFaceLandmarks().withFaceDescriptors();
         lastCount = detections.length;
-        if (detections.length === 1 && detections[0].descriptor?.length === 128) detection = detections[0];
-        else if (detections.length > 1) break;
-        else await new Promise((resolve) => window.setTimeout(resolve, 350));
+        if (detections.length === 1 && detections[0].descriptor?.length === 128) { detection = detections[0]; break; }
+        if (detections.length > 1) break;
       }
       if (!detection) {
         throw new Error(lastCount > 1
@@ -393,7 +412,8 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
       const { error } = await (supabase as any).from("student_face_templates").delete().eq("student_id", student.id);
       if (error) throw error;
       setRegistered(false);
-      setCapturedPhoto(null);
+      capturedRef.current = false;
+      setCapturedPhoto(false);
       setCaptureFailed(false);
       setConsent(false);
       showStatus(cameraActive
@@ -435,17 +455,14 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
 
       <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_330px]">
         <div className="relative h-[min(44dvh,360px)] min-h-[230px] overflow-hidden rounded-lg bg-black">
+          {cameraActive && <video ref={videoRef} className="absolute inset-0 h-full w-full object-cover" muted playsInline />}
+          <canvas ref={frozenCanvasRef} aria-label="Foto capturada do aluno" className={"absolute inset-0 h-full w-full object-cover " + (capturedPhoto ? "" : "hidden")} />
           {capturedPhoto ? (
-            <>
-              {cameraActive && <video ref={videoRef} className="absolute inset-0 h-full w-full object-cover" muted playsInline />}
-              <img src={capturedPhoto} alt="Foto capturada do aluno" className="absolute inset-0 h-full w-full object-cover" />
-              <p className={"absolute left-1/2 top-2 w-max max-w-[94%] -translate-x-1/2 rounded-full px-4 py-1.5 text-center text-sm font-black text-white " + (captureFailed ? "bg-red-600/90" : registered && !cameraActive ? "bg-emerald-600/95" : "bg-black/80")}>
-                {captureFailed ? "✕ Não registrou — capture novamente" : registered && !cameraActive ? "✓ Facial cadastrada" : "📸 Foto capturada — registrando…"}
-              </p>
-            </>
+            <p className={"absolute left-1/2 top-2 w-max max-w-[94%] -translate-x-1/2 rounded-full px-4 py-1.5 text-center text-sm font-black text-white " + (captureFailed ? "bg-red-600/90" : registered && !cameraActive ? "bg-emerald-600/95" : "bg-black/80")}>
+              {captureFailed ? "✕ Não registrou — capture novamente" : registered && !cameraActive ? "✓ Facial cadastrada" : "📸 Foto capturada — registrando…"}
+            </p>
           ) : cameraActive ? (
             <>
-              <video ref={videoRef} className="absolute inset-0 h-full w-full object-cover" muted playsInline />
               <FaceBoxOverlay box={faceBox} videoRef={videoRef} />
               <p className="absolute bottom-2 left-1/2 w-max max-w-[94%] -translate-x-1/2 rounded-full bg-black/80 px-4 py-1.5 text-center text-sm font-bold text-white">{guide}</p>
             </>
@@ -528,17 +545,31 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGu
     let candidate: { label: string; count: number } | null = null;
     let lastIdentified: { label: string; at: number } | null = null;
     let templates: any[] | null = null;
+    let lastGuide = "";
+    let boxExpiry = 0;
+    const smallCanvas = document.createElement("canvas");
+    const showGuide = (text: string) => { if (lastGuide !== text) { lastGuide = text; onGuideRef.current?.(text); } };
     const interval = window.setInterval(async () => {
       const video = videoRef.current;
       if (busy || cancelled || document.hidden || !video || video.readyState < 2 || !video.videoWidth) return;
       busy = true;
       try {
         const api = await loadModels();
-        const result = await api.detectSingleFace(video).withFaceLandmarks().withFaceDescriptor();
+        // Quadro reduzido (480px): detectar no video inteiro do monitor 2
+        // travava a tela e o quadradinho ficava atrasado/preso.
+        const scale = Math.min(1, 480 / video.videoWidth);
+        smallCanvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        smallCanvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        smallCanvas.getContext("2d")?.drawImage(video, 0, 0, smallCanvas.width, smallCanvas.height);
+        const result = await api.detectSingleFace(smallCanvas).withFaceLandmarks().withFaceDescriptor();
         if (cancelled) return;
-        if (!result) { setFaceBox(null); onGuideRef.current?.(""); return; }
-        setFaceBox(result.detection.box);
-        onGuideRef.current?.(faceGuide(result.detection.box, video.videoWidth, video.videoHeight, "Perfeito! Pisque uma vez para confirmar."));
+        if (!result) { setFaceBox(null); showGuide(""); return; }
+        const b = result.detection.box;
+        const box = { x: b.x / scale, y: b.y / scale, width: b.width / scale, height: b.height / scale };
+        setFaceBox((prev) => prev && Math.abs(prev.x - box.x) < 8 && Math.abs(prev.y - box.y) < 8 && Math.abs(prev.width - box.width) < 8 ? prev : box);
+        window.clearTimeout(boxExpiry);
+        boxExpiry = window.setTimeout(() => { setFaceBox(null); showGuide(""); }, 2000);
+        showGuide(faceGuide(box, video.videoWidth, video.videoHeight, "Perfeito! Pisque uma vez para confirmar."));
         const ratio = (eyeRatio(result.landmarks.getLeftEye()) + eyeRatio(result.landmarks.getRightEye())) / 2;
         if (ratio < 0.19) blink = 1;
         else if (blink === 1 && ratio > 0.23) blink = 2;
@@ -570,7 +601,7 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGu
         // Modelos/camera ainda carregando: tenta no proximo ciclo.
       } finally { busy = false; }
     }, 900);
-    return () => { cancelled = true; window.clearInterval(interval); setFaceBox(null); onGuideRef.current?.(""); };
+    return () => { cancelled = true; window.clearInterval(interval); window.clearTimeout(boxExpiry); setFaceBox(null); onGuideRef.current?.(""); };
   }, [enabled, videoRef]);
 
   return <FaceBoxOverlay box={faceBox} videoRef={videoRef} />;
