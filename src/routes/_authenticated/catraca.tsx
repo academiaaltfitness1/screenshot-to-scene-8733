@@ -100,8 +100,8 @@ function CatracaPage() {
   // Tela do aluno em tela cheia de verdade (sem barra de endereco nem
   // ferramentas do Windows). O Chrome exige um clique: tentamos ao abrir
   // (a janela nasce do clique em LIBERAR CATRACA) e, se ele barrar, o
-  // primeiro toque na tela do aluno entra em tela cheia. O botao Fechar
-  // continua visivel dentro da tela cheia.
+  // primeiro toque na tela do aluno entra em tela cheia.
+  // Sem botoes na tela do aluno (aluno nao fecha, funcionario nao configura).
   useEffect(() => {
     if (!monitorAluno) return;
     const enter = () => {
@@ -109,24 +109,13 @@ function CatracaPage() {
     };
     const timer = window.setTimeout(enter, 350);
     const onPointer = () => enter();
-    const onChange = () => setMonitorFullscreen(!!document.fullscreenElement);
     document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("fullscreenchange", onChange);
-    onChange();
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("fullscreenchange", onChange);
     };
   }, [monitorAluno]);
 
-  function closeMonitorAluno() {
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => { /* ignore */ });
-    // Janela propria do monitor 2 (aberta pelo LIBERAR CATRACA): fechar a
-    // janela, sem revelar a tela administrativa para o aluno.
-    if (window.opener) { window.close(); return; }
-    setMonitorAluno(false);
-  }
   const [relogio, setRelogio] = useState(() => new Date());
   const [keyboardCode, setKeyboardCode] = useState("");
   const keyboardInputRef = useRef<HTMLInputElement>(null);
@@ -139,7 +128,6 @@ function CatracaPage() {
   const [monitorAim, setMonitorAim] = useState(false);
   const monitorAimUntil = useRef(0);
   const monitorRef = useRef<HTMLDivElement>(null);
-  const [monitorFullscreen, setMonitorFullscreen] = useState(false);
   const keyboardBuffer = useRef("");
   const lastKeyAt = useRef(0);
   // Ultimo reconhecimento do teclado fisico informado pelo agente local.
@@ -643,20 +631,18 @@ function CatracaPage() {
                 </div>
                 <div className="alt-attention rounded-2xl border border-white/25 px-4 py-2" style={{ animationDelay: "2.4s" }}>
                   <p className="text-xl font-bold leading-tight">🙂 3. Facial</p>
-                  <p className="text-base leading-snug text-white/70">Olhe para a câmera e pisque uma vez</p>
+                  <p className="text-base leading-snug text-white/70">Olhe para a câmera por um instante</p>
                 </div>
               </div>
             </section>
 
             <section className="relative flex min-h-0 flex-col gap-2">
-              <div className="flex shrink-0 items-center justify-between">
+              {/* Sem botoes na tela do aluno: aluno nao fecha a tela e
+                  funcionario nao mexe em configuracao. Os antigos botoes
+                  Tela cheia/Fechar apareciam como retangulos brancos sem
+                  texto no fundo preto. Tela cheia entra no primeiro toque. */}
+              <div className="flex shrink-0 items-center">
                 <p className="text-xl font-bold">🙂 Câmera</p>
-                <div className="flex gap-2">
-                  {!monitorFullscreen && (
-                    <Button size="sm" variant="outline" onClick={() => void monitorRef.current?.requestFullscreen?.().catch(() => {})}>⛶ Tela cheia</Button>
-                  )}
-                  <Button size="sm" variant="outline" onClick={closeMonitorAluno}>✕ Fechar</Button>
-                </div>
               </div>
               <div className="relative min-h-0 flex-1 overflow-hidden rounded-3xl border-2 border-emerald-400/60 bg-white/5">
                 <video autoPlay muted playsInline ref={monitorVideoRef} className="absolute inset-0 h-full w-full object-cover" />

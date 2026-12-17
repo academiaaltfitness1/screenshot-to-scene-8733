@@ -423,7 +423,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
       setConsent(false);
       setCameraActive(false);
       setFaceBox(null);
-      showStatus("✓ Cadastro facial registrado e confirmado para " + student.name + ". Ele já pode testar olhando para a câmera na tela do aluno e piscando uma vez.", "success");
+      showStatus("✓ Cadastro facial registrado e confirmado para " + student.name + ". Ele já pode testar olhando para a câmera na tela do aluno por um instante.", "success");
     } catch (error) {
       setCaptureFailed(true);
       showStatus(friendlyFaceError(error, "Não foi possível cadastrar este rosto. Tente capturar novamente."), "error");
@@ -572,69 +572,115 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGu
   useEffect(() => {
     if (!enabled) { setFaceBox(null); onGuideRef.current?.(""); return; }
     let cancelled = false;
-    let busy = false;
-    let blink = 0;
+    let timer = 0;
     let candidate: { label: string; count: number } | null = null;
     let lastIdentified: { label: string; at: number } | null = null;
-    let templates: any[] | null = null;
+    let templates: { matricula: string; name: string; descriptor: Float32Array }[] | null = null;
+    let templatesAt = 0;
+    let faceSince = 0;
+    let unknownShownAt = 0;
     let lastGuide = "";
     let boxExpiry = 0;
     const smallCanvas = document.createElement("canvas");
-    void loadModels().catch(() => { /* tenta de novo no ciclo */ });
     const showGuide = (text: string) => { if (lastGuide !== text) { lastGuide = text; onGuideRef.current?.(text); } };
-    const interval = window.setInterval(async () => {
+
+    // Cadastros e modelos carregam ja na abertura da tela do aluno, em
+    // paralelo: antes os cadastros so eram buscados depois da piscada,
+    // somando espera na frente da camera.
+    async function loadTemplates(force = false) {
+      if (!force && templates && Date.now() - templatesAt < 5 * 60_000) return templates;
+      const { data, error } = await (supabase as any).from("student_face_templates")
+        .select("student_id, descriptor, students(matricula,name)");
+      if (error) throw error;
+      templates = (data ?? [])
+        .filter((row: any) => Array.isArray(row.descriptor) && row.descriptor.length === 128 && row.students?.matricula)
+        .map((row: any) => ({ matricula: String(row.students.matricula), name: row.students?.name ?? "aluno", descriptor: new Float32Array(row.descriptor) }));
+      templatesAt = Date.now();
+      return templates;
+    }
+    void loadModels().catch(() => { /* tenta de novo no ciclo */ });
+    void loadTemplates().catch(() => { /* tenta de novo no ciclo */ });
+
+    // Ciclo auto-agendado: o proximo comeca 250ms depois que o anterior
+    // termina. Antes era intervalo fixo de 900ms com descarte se ocupado
+    // (na pratica 1,8s+ entre leituras) e exigia detectar uma piscada,
+    // que dura ~200ms: quase nunca era capturada, por isso o aluno ficava
+    // parado sem saber se ia reconhecer. Agora a confirmacao e o mesmo
+    // rosto casando 2 vezes seguidas, com margem sobre o segundo colocado
+    // para nao liberar a pessoa errada.
+    async function cycle() {
       const video = videoRef.current;
-      if (busy || cancelled || document.hidden || !video || video.readyState < 2 || !video.videoWidth) return;
-      busy = true;
       try {
+        if (cancelled || document.hidden || !video || video.readyState < 2 || !video.videoWidth) return;
         const api = await loadModels();
-        // Quadro reduzido (480px): detectar no video inteiro do monitor 2
-        // travava a tela e o quadradinho ficava atrasado/preso.
+        const known = await loadTemplates();
+        if (cancelled) return;
+        // Quadro reduzido (480px) com detector leve: rapido sem travar.
         const scale = Math.min(1, 480 / video.videoWidth);
         smallCanvas.width = Math.max(1, Math.round(video.videoWidth * scale));
         smallCanvas.height = Math.max(1, Math.round(video.videoHeight * scale));
         smallCanvas.getContext("2d")?.drawImage(video, 0, 0, smallCanvas.width, smallCanvas.height);
-        const result = await api.detectSingleFace(smallCanvas, tinyOptions(api)).withFaceLandmarks(true).withFaceDescriptor();
+        const result = await api.detectSingleFace(smallCanvas, tinyOptions(api, 0.3)).withFaceLandmarks(true).withFaceDescriptor();
         if (cancelled) return;
-        if (!result) { setFaceBox(null); showGuide(""); return; }
+        if (!result) {
+          candidate = null; faceSince = 0;
+          setFaceBox(null); showGuide("");
+          return;
+        }
         const b = result.detection.box;
         const box = { x: b.x / scale, y: b.y / scale, width: b.width / scale, height: b.height / scale };
         setFaceBox((prev) => prev && Math.abs(prev.x - box.x) < 8 && Math.abs(prev.y - box.y) < 8 && Math.abs(prev.width - box.width) < 8 ? prev : box);
         window.clearTimeout(boxExpiry);
         boxExpiry = window.setTimeout(() => { setFaceBox(null); showGuide(""); }, 2000);
-        showGuide(faceGuide(box, video.videoWidth, video.videoHeight, "Perfeito! Pisque uma vez para confirmar."));
-        const ratio = (eyeRatio(result.landmarks.getLeftEye()) + eyeRatio(result.landmarks.getRightEye())) / 2;
-        if (ratio < 0.19) blink = 1;
-        else if (blink === 1 && ratio > 0.23) blink = 2;
-        if (blink !== 2) return;
-        if (!templates) {
-          const { data, error } = await (supabase as any).from("student_face_templates")
-            .select("student_id, descriptor, students(matricula,name)");
-          if (error) throw error;
-          templates = data ?? [];
-        }
-        const labeled = templates.filter((row: any) => Array.isArray(row.descriptor) && row.students?.matricula)
-          .map((row: any) => new api.LabeledFaceDescriptors(String(row.students.matricula), [new Float32Array(row.descriptor)]));
-        if (!labeled.length) { onStatusRef.current?.("Nenhum cadastro facial encontrado. Cadastre no cadastro do aluno, aba Facial."); blink = 0; return; }
-        const match = new api.FaceMatcher(labeled, 0.48).findBestMatch(result.descriptor);
-        if (match.label === "unknown") {
-          candidate = null; blink = 0;
-          onStatusRef.current?.("Rosto não reconhecido. Tente novamente ou use matrícula/QR Code.");
+        if (!faceSince) faceSince = Date.now();
+        const guide = faceGuide(box, video.videoWidth, video.videoHeight, "Perfeito! Reconhecendo…");
+        if (!known.length) {
+          showGuide(guide);
+          if (Date.now() - unknownShownAt > 15000) {
+            unknownShownAt = Date.now();
+            onStatusRef.current?.("Nenhum cadastro facial encontrado. Cadastre no cadastro do aluno, aba Facial.");
+          }
           return;
         }
-        candidate = candidate && candidate.label === match.label ? { label: match.label, count: candidate.count + 1 } : { label: match.label, count: 1 };
+        // Distancia para cada cadastro (menor = mais parecido).
+        const distances = known.map((row) => {
+          let sum = 0;
+          for (let i = 0; i < 128; i++) { const d = result.descriptor[i] - row.descriptor[i]; sum += d * d; }
+          return { row, distance: Math.sqrt(sum) };
+        }).sort((a, b2) => a.distance - b2.distance);
+        const best = distances[0];
+        const second = distances[1];
+        // Limiar 0,52 (antes 0,48, rigido demais para o detector leve) e
+        // margem de 0,07 sobre o segundo colocado: rosto parecido com dois
+        // cadastros nao libera ninguem.
+        const confident = best.distance <= 0.52 && (!second || second.distance - best.distance >= 0.07 || best.distance <= 0.42);
+        if (!confident) {
+          candidate = null;
+          showGuide(guide === "Perfeito! Reconhecendo…" ? "Perfeito! Mantenha o rosto assim…" : guide);
+          // So avisa "nao reconhecido" depois de alguns segundos de rosto
+          // bem posicionado sem casar, sem repetir a cada ciclo.
+          if (guide.startsWith("Perfeito") && Date.now() - faceSince > 4000 && Date.now() - unknownShownAt > 10000) {
+            unknownShownAt = Date.now();
+            onStatusRef.current?.("Rosto não reconhecido. Tente novamente ou use matrícula/QR Code.");
+          }
+          return;
+        }
+        showGuide("Perfeito! Reconhecendo…");
+        if (lastIdentified && lastIdentified.label === best.row.matricula && Date.now() - lastIdentified.at < 15000) return;
+        candidate = candidate && candidate.label === best.row.matricula ? { label: best.row.matricula, count: candidate.count + 1 } : { label: best.row.matricula, count: 1 };
         if (candidate.count < 2) return;
-        if (lastIdentified && lastIdentified.label === match.label && Date.now() - lastIdentified.at < 15000) return;
-        lastIdentified = { label: match.label, at: Date.now() };
-        candidate = null; blink = 0;
-        const found = templates.find((row: any) => String(row.students?.matricula) === match.label);
-        onStatusRef.current?.("Rosto reconhecido: " + (found?.students?.name ?? "aluno") + ". Validando acesso…");
-        onIdentifyRef.current(match.label);
+        lastIdentified = { label: best.row.matricula, at: Date.now() };
+        candidate = null; faceSince = 0;
+        onStatusRef.current?.("Rosto reconhecido: " + best.row.name + ". Validando acesso…");
+        onIdentifyRef.current(best.row.matricula);
       } catch {
-        // Modelos/camera ainda carregando: tenta no proximo ciclo.
-      } finally { busy = false; }
-    }, 900);
-    return () => { cancelled = true; window.clearInterval(interval); window.clearTimeout(boxExpiry); setFaceBox(null); onGuideRef.current?.(""); };
+        // Modelos/camera/banco ainda carregando: tenta no proximo ciclo.
+      } finally {
+        if (!cancelled) timer = window.setTimeout(() => { void cycle(); }, 250);
+      }
+    }
+    void cycle();
+    return () => { cancelled = true; window.clearTimeout(timer); window.clearTimeout(boxExpiry); setFaceBox(null); onGuideRef.current?.(""); };
   }, [enabled, videoRef]);
 
   return <FaceBoxOverlay box={faceBox} videoRef={videoRef} />;
