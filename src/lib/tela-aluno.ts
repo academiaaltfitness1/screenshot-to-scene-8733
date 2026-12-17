@@ -77,7 +77,8 @@ export function openStudentScreen(): Window | null {
     let href = "";
     try { href = existing.location.href; } catch { href = ""; }
     if (href.includes("tela=aluno")) {
-      try { existing.focus(); } catch { /* ignore */ }
+      // Ja esta aberta e certa: nao focar. Focar a cada clique trocava de
+      // janela, repintava as duas telas e travava a recepcao por instantes.
       return existing;
     }
     try {

@@ -71,16 +71,31 @@ export function friendlyFaceError(error: unknown, fallback = "Não foi possível
   return raw || fallback;
 }
 
+function tinyOptions(api: FaceApi, scoreThreshold = 0.4, inputSize = 320) {
+  return api.TinyFaceDetectorOptions ? new api.TinyFaceDetectorOptions({ inputSize, scoreThreshold }) : undefined;
+}
+
 async function loadModels(): Promise<FaceApi> {
   const api = await loadFaceApi();
   if (!modelsLoading) {
     modelsLoading = (async () => {
       await initBackend(api);
+      // Detector LEVE (tiny): o SSD MobileNet anterior bloqueava a tela do
+      // PC da recepcao por segundos a cada deteccao (orientacao, captura e
+      // monitor 2), e o clique de capturar ficava na fila. O tiny detecta
+      // em fracao de segundo e os modelos sao bem menores de baixar.
       await Promise.all([
-        api.nets.ssdMobilenetv1.loadFromUri(FACE_MODEL_URL),
-        api.nets.faceLandmark68Net.loadFromUri(FACE_MODEL_URL),
+        api.nets.tinyFaceDetector.loadFromUri(FACE_MODEL_URL),
+        api.nets.faceLandmark68TinyNet.loadFromUri(FACE_MODEL_URL),
         api.nets.faceRecognitionNet.loadFromUri(FACE_MODEL_URL),
       ]);
+      // Aquece o detector uma vez: a primeira deteccao compila shaders/JIT
+      // e era parte do delay de quem clicava em capturar logo ao abrir.
+      try {
+        const warm = document.createElement("canvas");
+        warm.width = 320; warm.height = 240;
+        await api.detectAllFaces(warm, tinyOptions(api, 0.4));
+      } catch { /* aquecimento e opcional */ }
       return api;
     })().catch((error) => {
       modelsLoading = null;
@@ -174,6 +189,15 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
     if (fixedMatricula != null) setMatricula(String(fixedMatricula));
   }, [fixedMatricula]);
 
+  // Modelos prontos desde que a aba Facial abre: baixar/inicializar na hora
+  // do clique de capturar era espera de varios segundos com a pessoa parada.
+  useEffect(() => {
+    if (!registerOnly) return;
+    let cancelled = false;
+    void loadModels().then(() => { if (!cancelled) setModelsReady(true); }).catch(() => { if (!cancelled) setModelsReady(false); });
+    return () => { cancelled = true; };
+  }, [registerOnly]);
+
   // Mostra se este aluno ja tem facial gravada, sem precisar capturar de novo
   // para descobrir. Falha de consulta nao bloqueia um novo cadastro.
   useEffect(() => {
@@ -211,7 +235,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
             busyRef.current = true;
             try {
               const api = await loadModels();
-              const result = await api.detectSingleFace(videoRef.current).withFaceLandmarks().withFaceDescriptor();
+              const result = await api.detectSingleFace(videoRef.current, tinyOptions(api)).withFaceLandmarks(true).withFaceDescriptor();
               if (!result) { setFaceBox(null); return; }
               setFaceBox(result.detection.box);
               const landmarks = result.landmarks;
@@ -270,7 +294,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
               guideCanvas.width = Math.max(1, Math.round(video.videoWidth * scale));
               guideCanvas.height = Math.max(1, Math.round(video.videoHeight * scale));
               guideCanvas.getContext("2d")?.drawImage(video, 0, 0, guideCanvas.width, guideCanvas.height);
-              const detections = await api.detectAllFaces(guideCanvas);
+              const detections = await api.detectAllFaces(guideCanvas, tinyOptions(api, 0.4, 256));
               const showGuide = (text: string) => { if (guideRef.current !== text) { guideRef.current = text; setGuide(text); } };
               if (detections.length === 0) { setFaceBox(null); showGuide("Nenhum rosto encontrado. Posicione o rosto em frente à câmera."); }
               else if (detections.length > 1) { setFaceBox(null); showGuide("Deixe somente o aluno na frente da câmera."); }
@@ -351,11 +375,18 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
       // Detecta na foto congelada (o que a pessoa esta vendo), no maximo
       // duas tentativas: sem esperar o ciclo de orientacao e sem repetir
       // a deteccao no video ao vivo, que era o delay gigante.
+      // Detecta numa copia reduzida (480px) da foto congelada com o
+      // detector leve: a imagem registrada e a do clique, e a deteccao
+      // nao segura a tela. Segunda tentativa so se nao achou rosto.
+      const detCanvas = document.createElement("canvas");
+      const detScale = Math.min(1, 480 / frozen.width);
+      detCanvas.width = Math.max(1, Math.round(frozen.width * detScale));
+      detCanvas.height = Math.max(1, Math.round(frozen.height * detScale));
+      detCanvas.getContext("2d")?.drawImage(frozen, 0, 0, detCanvas.width, detCanvas.height);
       let detection: any = null;
       let lastCount = 0;
-      for (const minConfidence of [0.35, 0.2]) {
-        const options = api.SsdMobilenetv1Options ? new api.SsdMobilenetv1Options({ minConfidence }) : undefined;
-        const detections = await api.detectAllFaces(frozen, options).withFaceLandmarks().withFaceDescriptors();
+      for (const scoreThreshold of [0.35, 0.2]) {
+        const detections = await api.detectAllFaces(detCanvas, tinyOptions(api, scoreThreshold)).withFaceLandmarks(true).withFaceDescriptors();
         lastCount = detections.length;
         if (detections.length === 1 && detections[0].descriptor?.length === 128) { detection = detections[0]; break; }
         if (detections.length > 1) break;
@@ -366,27 +397,28 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
           : "Nenhum rosto foi detectado na captura. Melhore a luz, aproxime/afaste conforme a orientação sobre a imagem e tente novamente.");
       }
 
-      const { data: student, error: studentError } = await supabase.from("students").select("id,name,matricula").eq("matricula", Number(matricula)).maybeSingle();
+      // Uma ida ao banco em paralelo + gravacao que ja devolve a linha
+      // gravada: antes eram 4 esperas em fila apos a captura.
+      const [{ data: student, error: studentError }, { data: auth }] = await Promise.all([
+        supabase.from("students").select("id,name,matricula").eq("matricula", Number(matricula)).maybeSingle(),
+        supabase.auth.getUser(),
+      ]);
       if (studentError) throw new Error("Não foi possível conferir o aluno no banco. Confira a internet e tente novamente.");
       if (!student) throw new Error("Matrícula não encontrada. Confira o cadastro do aluno.");
-      const { data: auth } = await supabase.auth.getUser();
-      const { error } = await (supabase as any).from("student_face_templates").upsert({
+      const { data: saved, error } = await (supabase as any).from("student_face_templates").upsert({
         student_id: student.id,
         descriptor: Array.from(detection.descriptor as Float32Array),
         consent_at: new Date().toISOString(),
         consent_text_version: CONSENT_VERSION,
         recorded_by: auth.user?.id ?? null,
         updated_at: new Date().toISOString(),
-      }, { onConflict: "student_id" });
-      if (error) {
-        const detail = String(error.message ?? error);
+      }, { onConflict: "student_id" }).select("student_id").maybeSingle();
+      if (error || !saved) {
+        const detail = String(error?.message ?? error ?? "");
         throw new Error(/row-level security|permission|policy/i.test(detail)
           ? "O rosto foi capturado, mas o banco recusou a gravação por permissão. Entre com um usuário com permissão de catraca e tente novamente."
           : "O rosto foi capturado, mas não foi gravado no banco. Tente capturar novamente.");
       }
-      const { data: saved, error: verifyError } = await (supabase as any).from("student_face_templates")
-        .select("student_id,updated_at").eq("student_id", student.id).maybeSingle();
-      if (verifyError || !saved) throw new Error("A gravação não foi confirmada no banco. Tente capturar novamente; se repetir, avise o administrador.");
       setRegistered(true);
       setConsent(false);
       setCameraActive(false);
@@ -548,6 +580,7 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGu
     let lastGuide = "";
     let boxExpiry = 0;
     const smallCanvas = document.createElement("canvas");
+    void loadModels().catch(() => { /* tenta de novo no ciclo */ });
     const showGuide = (text: string) => { if (lastGuide !== text) { lastGuide = text; onGuideRef.current?.(text); } };
     const interval = window.setInterval(async () => {
       const video = videoRef.current;
@@ -561,7 +594,7 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGu
         smallCanvas.width = Math.max(1, Math.round(video.videoWidth * scale));
         smallCanvas.height = Math.max(1, Math.round(video.videoHeight * scale));
         smallCanvas.getContext("2d")?.drawImage(video, 0, 0, smallCanvas.width, smallCanvas.height);
-        const result = await api.detectSingleFace(smallCanvas).withFaceLandmarks().withFaceDescriptor();
+        const result = await api.detectSingleFace(smallCanvas, tinyOptions(api)).withFaceLandmarks(true).withFaceDescriptor();
         if (cancelled) return;
         if (!result) { setFaceBox(null); showGuide(""); return; }
         const b = result.detection.box;

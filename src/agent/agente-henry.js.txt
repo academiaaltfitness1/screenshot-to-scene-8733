@@ -30,7 +30,7 @@ var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
 var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-26";
+var AGENT_BUILD = "sko12-serial-27";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -312,10 +312,21 @@ function send(text) {
 function clean(msg) {
   return String(msg).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\]\[+]/g, " ").slice(0, 32);
 }
+var somPronto = {};
 function somAcesso(liberado) {
   if (process.platform !== "win32" || CONFIG.som_liberacao === false) return;
   // Liberado: toque profissional alto em duas notas. Bloqueado: um sinal
   // sonoro so (sem batidas repetidas), alto mas sem constranger o aluno.
+  // O arquivo e gerado uma vez so; nas proximas, toca direto sem gerar
+  // amostras de novo no caminho do clique.
+  var arquivoPronto = path.join(DIR, liberado ? "som-liberado.wav" : "som-bloqueado.wav");
+  if (somPronto[arquivoPronto]) {
+    childProcess.execFile("powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
+       "(New-Object System.Media.SoundPlayer '" + arquivoPronto.replace(/'/g, "''") + "').PlaySync()"],
+      { windowsHide: true, timeout: 8000 }, function () {});
+    return;
+  }
   var notas = liberado ? [[392, 200], [587, 380]] : [[392, 560]];
   var taxa = 44100, total = 0, i, j;
   for (i = 0; i < notas.length; i++) total += Math.floor(taxa * notas[i][1] / 1000);
@@ -336,18 +347,20 @@ function somAcesso(liberado) {
       dados.writeInt16LE(valor, pos); pos += 2;
     }
   }
-  var arquivo = path.join(DIR, liberado ? "som-liberado.wav" : "som-bloqueado.wav");
-  try { if (!fs.existsSync(arquivo) || fs.statSync(arquivo).size !== dados.length) fs.writeFileSync(arquivo, dados); } catch (e) { return; }
+  var arquivo = arquivoPronto;
+  try { if (!fs.existsSync(arquivo) || fs.statSync(arquivo).size !== dados.length) fs.writeFileSync(arquivo, dados); somPronto[arquivo] = true; } catch (e) { return; }
   childProcess.execFile("powershell.exe",
     ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
      "(New-Object System.Media.SoundPlayer '" + arquivo.replace(/'/g, "''") + "').PlaySync()"],
     { windowsHide: true, timeout: 8000 }, function () {});
 }
 function release(message, index) {
-  somAcesso(true);
   var secs = Number(cfg("release_seconds", 5));
-  // Preserva o quadro de comando original do agente; nao presumir codigos de sentido.
-  return send((index || "01") + "+REON+00+" + CONFIG.codigo_liberar + "]" + secs + "]" + clean(message) + "]2");
+  // Comando a catraca primeiro; o som sai logo depois, sem segurar a
+  // liberacao. Preserva o quadro de comando original do agente.
+  var ok = send((index || "01") + "+REON+00+" + CONFIG.codigo_liberar + "]" + secs + "]" + clean(message) + "]2");
+  setImmediate(function () { somAcesso(true); });
+  return ok;
 }
 var computerIndex = 0;
 function nextIndex() {
@@ -355,14 +368,16 @@ function nextIndex() {
   return String(computerIndex).padStart(2, "0");
 }
 function releaseByComputer(message) {
-  somAcesso(true);
   var secs = Number(cfg("release_seconds", 5));
   var code = String(CONFIG.codigo_liberar_computador || "4");
-  return send(nextIndex() + "+REON+00+" + code + "]" + secs + "]" + clean(message) + "]}1");
+  var ok = send(nextIndex() + "+REON+00+" + code + "]" + secs + "]" + clean(message) + "]}1");
+  setImmediate(function () { somAcesso(true); });
+  return ok;
 }
 function deny(message, index) {
-  somAcesso(false);
-  return send((index || "01") + "+REON+00+" + CONFIG.codigo_bloquear + "]" + CONFIG.segundos_aviso + "]" + clean(message) + "]1");
+  var ok = send((index || "01") + "+REON+00+" + CONFIG.codigo_bloquear + "]" + CONFIG.segundos_aviso + "]" + clean(message) + "]1");
+  setImmediate(function () { somAcesso(false); });
+  return ok;
 }
 function handleMessage(text) {
   log("<< catraca:", text);
@@ -621,8 +636,12 @@ http.createServer(function (req, res) {
   if (url === "/liberar") {
     if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
     var ok = releaseByComputer("Liberado pela recepcao");
-    pushEvent({ student_id: null, credential: null, source: "remoto", allowed: true, reason: null, direction: "entrada", occurred_at: new Date().toISOString() });
-    return res.end(JSON.stringify({ ok: ok }));
+    // Responde na hora; registrar o evento nao segura o clique.
+    res.end(JSON.stringify({ ok: ok }));
+    setImmediate(function () {
+      pushEvent({ student_id: null, credential: null, source: "remoto", allowed: true, reason: null, direction: "entrada", occurred_at: new Date().toISOString() });
+    });
+    return;
   }
   res.writeHead(404);
   res.end(JSON.stringify({ ok: false }));

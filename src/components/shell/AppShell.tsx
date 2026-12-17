@@ -60,23 +60,31 @@ export function AppShell() {
   const releaseTurnstile = async () => {
     if (releasingTurnstile) return;
     setReleasingTurnstile(true);
-    // Janela unica da tela do aluno: reaproveita a existente sem recarregar.
+    // Comando a catraca PRIMEIRO, sem esperar janela nenhuma: abrir/focar a
+    // tela do aluno antes segurava o clique e a mensagem ficava na tela.
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 4000);
+    const command = fetch("http://127.0.0.1:3001/liberar", {
+      method: "POST",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    // Janela unica da tela do aluno: reaproveita a existente sem recarregar
+    // e sem roubar o foco da recepcao a cada clique.
     try {
-      if (!openStudentScreen()) toast.warning("O Chrome bloqueou a janela da tela do aluno. Permita janelas pop-up para este site e clique em LIBERAR CATRACA de novo.");
+      if (!openStudentScreen()) toast.warning("O Chrome bloqueou a janela da tela do aluno. Permita janelas pop-up para este site e clique em LIBERAR CATRACA de novo.", { duration: 3000 });
     } catch { /* a liberacao continua mesmo sem a janela */ }
     try {
-      const response = await fetch("http://127.0.0.1:3001/liberar", {
-        method: "POST",
-        cache: "no-store",
-      });
+      const response = await command;
       const result = (await response.json().catch(() => ({}))) as { ok?: boolean; message?: string };
       if (!response.ok || !result.ok) {
         throw new Error(result.message || "O agente local não conseguiu enviar o comando à catraca.");
       }
-      toast.success("Comando de liberação enviado.");
+      toast.success("Catraca liberada.", { duration: 1500 });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível comunicar com o agente local.");
+      toast.error(error instanceof Error && error.name !== "AbortError" ? error.message : "O agente local não respondeu. Confira se a janela preta do agente está aberta.", { duration: 4000 });
     } finally {
+      window.clearTimeout(timeout);
       setReleasingTurnstile(false);
     }
   };
