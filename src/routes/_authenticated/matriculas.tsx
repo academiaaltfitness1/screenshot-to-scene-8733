@@ -3,14 +3,13 @@ import { z } from "zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Plus, RefreshCw, Ban, Pencil } from "lucide-react";
+import { Plus, Pencil } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { usePlans } from "@/hooks/use-data";
 import { settingsQuery } from "@/hooks/use-staff";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { Field, ModuleBar, SearchBox, EmptyRow, grid } from "@/components/app/common";
-import { StudentPicker } from "@/components/app/StudentPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +17,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { brl, fmtDate, addMonthsSameDayISO, addDaysISO, errMsg } from "@/lib/format";
+import { brl, fmtDate, addDaysISO, errMsg } from "@/lib/format";
+import type { Plan } from "@/components/app/EnrollDialog";
 import { todayISO, checkAccess, ACCESS_LABEL } from "@/lib/access";
 
 export const Route = createFileRoute("/_authenticated/matriculas")({
@@ -34,30 +34,17 @@ export const Route = createFileRoute("/_authenticated/matriculas")({
   component: MatriculasPage,
 });
 
-type Plan = Tables<"plans">;
 type EnrollmentRow = Tables<"enrollments"> & { students: { name: string; matricula: number } | null };
 type StudentAccessRow = Pick<Tables<"student_overview">, "id" | "status" | "valid_until" | "overdue_since">;
 
 
-interface Draft {
-  student_id: string | null;
-  plan_id: string;
-  start_date: string;
-  price: string;
-  enrollmentFee: string;
-  createBill: boolean;
-  paidNow: boolean;
-  method: string;
-  replaceEnrollmentId?: string;
-}
 
 function MatriculasPage() {
   const search = Route.useSearch();
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   const [onlyActive, setOnlyActive] = useState(true);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const qc = useQueryClient();
+  const [modalityFilter, setModalityFilter] = useState("todas");
   const today = todayISO();
   const { data: plans = [] } = usePlans();
   const { data: settings } = useQuery(settingsQuery);
@@ -94,6 +81,12 @@ function MatriculasPage() {
 
   // "Somente ativas" mostra apenas matrículas vigentes cujo acesso está liberado.
   // A situação financeira é calculada com a mesma regra usada no controle de acesso.
+  const modalityCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    rows.filter((r) => r.status === "ativa").forEach((r) => counts.set(r.modality || "Sem modalidade", (counts.get(r.modality || "Sem modalidade") ?? 0) + 1));
+    return [...counts.entries()].sort((x, y) => y[1] - x[1]);
+  }, [rows]);
+
   const filtered = useMemo(() => {
     const t = q.toLowerCase();
     return rows.filter((r) => {
@@ -106,66 +99,24 @@ function MatriculasPage() {
           )
         : null;
       const regular = r.status === "ativa" && access?.code === "liberado";
-      return (!onlyActive || regular) &&
+      return (!onlyActive || regular) && (modalityFilter === "todas" || (r.modality || "Sem modalidade") === modalityFilter) &&
         (!t || r.students?.name.toLowerCase().includes(t) || String(r.students?.matricula).includes(t));
     });
-  }, [rows, q, onlyActive, accessByStudent, today, tolerance]);
+  }, [rows, q, onlyActive, modalityFilter, accessByStudent, today, tolerance]);
 
-  const restore = useMutation({
-    mutationFn: async (row: EnrollmentRow) => {
-      const { error } = await supabase.from("enrollments").update({ status: "ativa" }).eq("id", row.id);
-      if (error) throw error;
-      await supabase.from("students").update({ status: "ativo" }).eq("id", row.student_id).eq("status", "inativo");
-    },
-    onSuccess: () => {
-      toast.success("Matrícula reativada. Confira o vencimento e a situação financeira do aluno.");
-      ["enrollments", "students-overview", "enrollment-student-access", "home-alerts"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
-    },
-    onError: (e) => toast.error(errMsg(e)),
-  });
 
-  const cancel = useMutation({
-    mutationFn: async (id: string) => {
-      const { error } = await supabase.from("enrollments").update({ status: "cancelada" }).eq("id", id);
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      toast.success("Matrícula cancelada");
-      qc.invalidateQueries({ queryKey: ["enrollments"] });
-      qc.invalidateQueries({ queryKey: ["students-overview"] });
-      qc.invalidateQueries({ queryKey: ["enrollment-student-access"] });
-      qc.invalidateQueries({ queryKey: ["home-alerts"] });
-    },
-    onError: (e) => toast.error(errMsg(e)),
-  });
-
-  function openNew(studentId: string | null = null, planId?: string, start?: string, replaceEnrollmentId?: string) {
-    const p = plans.find((x) => x.id === planId) ?? plans.find((x) => x.active);
-    setDraft({
-      student_id: studentId,
-      plan_id: p?.id ?? "",
-      start_date: start ?? todayISO(),
-      price: String(p?.price ?? ""),
-      enrollmentFee: "10",
-      createBill: true,
-      paidNow: !replaceEnrollmentId,
-      method: "Dinheiro",
-      ...(replaceEnrollmentId ? { replaceEnrollmentId } : {}),
-    });
-  }
 
   useEffect(() => {
-    if (!search.studentId || plans.length === 0) return;
-    openNew(search.studentId);
-    navigate({ to: "/matriculas", search: {}, replace: true });
-  }, [search.studentId, plans]);
+    if (!search.studentId) return;
+    navigate({ to: "/alunos", search: { id: search.studentId, enroll: true }, replace: true });
+  }, [search.studentId, navigate]);
 
   return (
     <ModuleWindow
       module="matriculas"
       actions={
-        <Button size="sm" variant="accent" onClick={() => openNew()}>
-          <Plus /> Nova matrícula
+        <Button size="sm" variant="accent" onClick={() => navigate({ to: "/alunos", search: {} })}>
+          <Plus /> Cadastrar / matricular em Alunos
         </Button>
       }
     >
@@ -182,6 +133,13 @@ function MatriculasPage() {
             <label className="flex items-center gap-2 text-sm">
               <Checkbox checked={onlyActive} onCheckedChange={(v) => setOnlyActive(!!v)} /> Somente ativas
             </label>
+            <span className="text-xs text-muted-foreground">Visualização por modalidade — cadastro e matrícula são feitos em Alunos.</span>
+            <div className="flex flex-wrap gap-1">
+              <Button size="sm" variant={modalityFilter === "todas" ? "accent" : "outline"} onClick={() => setModalityFilter("todas")}>Todas ({modalityCounts.reduce((s, [, n]) => s + n, 0)})</Button>
+              {modalityCounts.map(([mod, n]) => (
+                <Button key={mod} size="sm" variant={modalityFilter === mod ? "accent" : "outline"} onClick={() => setModalityFilter(mod)}>{mod} ({n})</Button>
+              ))}
+            </div>
           </ModuleBar>
           <table className={grid.table}>
             <thead className={grid.thead}>
@@ -235,7 +193,7 @@ function MatriculasPage() {
                               ? "warning"
                               : "success";
                 return (
-                  <tr key={r.id} className={`${grid.tr} cursor-pointer`} onDoubleClick={() => openNew(r.student_id, r.plan_id ?? undefined, today, r.status === "ativa" ? r.id : undefined)} title="Dê dois cliques para alterar a modalidade ou renovar a matrícula">
+                  <tr key={r.id} className={grid.tr}>
                     <td className={`${grid.td} font-mono`}>{r.students?.matricula}</td>
                     <td className={grid.td}>{r.students?.name}</td>
                     <td className={grid.td}>
@@ -248,20 +206,7 @@ function MatriculasPage() {
                       <Badge variant={variant}>{situation}</Badge>
                     </td>
                     <td className={`${grid.td} whitespace-nowrap text-right`}>
-                      {r.status === "ativa" ? (
-                        <div className="flex items-center justify-end gap-1">
-                          <Button size="sm" variant="outline" title="Alterar modalidade ou plano" onClick={() => openNew(r.student_id, r.plan_id ?? undefined, today, r.id)}>
-                            <Pencil /> Alterar
-                          </Button>
-                          <Button size="icon" variant="ghost" title="Cancelar matrícula" onClick={() => confirm("Cancelar esta matrícula?") && cancel.mutate(r.id)}>
-                            <Ban className="text-destructive" />
-                          </Button>
-                        </div>
-                      ) : r.status === "cancelada" ? (
-                        <Button size="icon" variant="ghost" title="Reativar matrícula" onClick={() => confirm("Reativar esta matrícula?") && restore.mutate(r)}>
-                          <RefreshCw className="text-emerald-600" />
-                        </Button>
-                      ) : null}
+                      <Button size="sm" variant="outline" title="Abrir o cadastro em Alunos" onClick={() => navigate({ to: "/alunos", search: { id: r.student_id } })}>Alunos</Button>
                     </td>
                   </tr>
                 );
@@ -273,175 +218,7 @@ function MatriculasPage() {
           <PlansTab plans={plans} />
         </TabsContent>
       </Tabs>
-      {draft && <EnrollDialog draft={draft} setDraft={setDraft} plans={plans} onAfterEnroll={(studentId) => { if (confirm("Matrícula registrada! Deseja montar a prescrição de treino agora?")) navigate({ to: "/treinos", search: { studentId } }); }} />}
     </ModuleWindow>
-  );
-}
-
-function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft; setDraft: (d: Draft | null) => void; plans: Plan[]; onAfterEnroll: (studentId: string) => void }) {
-  const qc = useQueryClient();
-  const plan = plans.find((p) => p.id === draft.plan_id);
-  const end = plan ? addMonthsSameDayISO(draft.start_date, plan.months) : "";
-  const upd = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
-
-  const save = useMutation({
-    mutationFn: async () => {
-      if (!draft.student_id) throw new Error("Selecione o aluno.");
-      if (!plan) throw new Error("Selecione o plano.");
-      const monthlyPrice = Number(draft.price.replace(",", "."));
-      const enrollmentFee = Number(draft.enrollmentFee.replace(",", ".") || 0);
-      const price = monthlyPrice * plan.months + enrollmentFee;
-      const { data: enr, error } = await supabase
-        .from("enrollments")
-        .insert({
-          student_id: draft.student_id,
-          plan_id: plan.id,
-          plan_name: plan.name,
-          modality: plan.modality,
-          start_date: draft.start_date,
-          end_date: end,
-          price,
-        })
-        .select()
-        .single();
-      if (error) throw error;
-      if (draft.createBill) {
-        // Ex.: anual divulgado a R$ 54,90/mês: 1ª parcela R$ 64,90
-        // (mensalidade + R$ 10 de matrícula) e 11 parcelas de R$ 54,90.
-        const installments = Array.from({ length: plan.months }, (_, i) => {
-          const amount = monthlyPrice + (i === 0 ? enrollmentFee : 0);
-          return {
-            student_id: draft.student_id,
-            enrollment_id: enr.id,
-            description: `${plan.name} — parcela ${i + 1}/${plan.months}${i === 0 && enrollmentFee ? " (com taxa de matrícula)" : ""}`,
-            amount,
-            due_date: addMonthsSameDayISO(draft.start_date, i),
-            ...(draft.paidNow && i === 0
-              ? { paid_at: new Date().toISOString(), paid_amount: amount, payment_method: draft.method }
-              : {}),
-          };
-        });
-        const { error: e2 } = await supabase.from("receivables").insert(installments);
-        if (e2) throw e2;
-      }
-      // Na troca de modalidade, encerra a matrícula anterior somente depois
-      // de criar a nova. A matrícula e as cobranças anteriores ficam no histórico.
-      if (draft.replaceEnrollmentId) {
-        const { error: closeError } = await supabase.from("enrollments")
-          .update({ status: "cancelada" }).eq("id", draft.replaceEnrollmentId);
-        if (closeError) throw closeError;
-      }
-      // Reactivate student if they were inactive
-      await supabase.from("students").update({ status: "ativo" }).eq("id", draft.student_id).eq("status", "inativo");
-    },
-    onSuccess: () => {
-      toast.success("Matrícula registrada");
-      ["enrollments", "students-overview", "receivables", "enrollment-student-access", "home-alerts"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
-      setDraft(null);
-      if (draft.student_id) onAfterEnroll(draft.student_id);
-    },
-    onError: (e) => toast.error(errMsg(e)),
-  });
-
-  return (
-    <Dialog open onOpenChange={(o) => !o && setDraft(null)}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{draft.replaceEnrollmentId ? "Alterar modalidade / plano" : "Matrícula / Renovação"}</DialogTitle>
-        </DialogHeader>
-        <div className="grid gap-3">
-          <Field label="Aluno">
-            <StudentPicker value={draft.student_id} onChange={(id) => upd({ student_id: id })} />
-          </Field>
-          {draft.replaceEnrollmentId && <p className="text-xs text-muted-foreground">A nova matrícula será registrada com a modalidade escolhida. A matrícula anterior será mantida no histórico e encerrada automaticamente após a confirmação.</p>}
-          <Field label="Plano">
-            <Select
-              value={draft.plan_id}
-              onValueChange={(v) => upd({ plan_id: v, price: String(plans.find((p) => p.id === v)?.price ?? "") })}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Selecione" />
-              </SelectTrigger>
-              <SelectContent>
-                {plans
-                  .filter((p) => p.active)
-                  .map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name} — {brl(p.price)}/mês
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <div className="grid grid-cols-3 gap-3">
-            <Field label="Início">
-              <Input type="date" value={draft.start_date} onChange={(e) => upd({ start_date: e.target.value })} />
-            </Field>
-            <Field label="Vencimento">
-              <Input value={end ? fmtDate(end) : "—"} disabled />
-            </Field>
-            <Field label="Valor mensal (R$)">
-              <Input value={draft.price} onChange={(e) => upd({ price: e.target.value })} inputMode="decimal" />
-            </Field>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Taxa de matrícula (R$)">
-              <Input value={draft.enrollmentFee} onChange={(e) => upd({ enrollmentFee: e.target.value })} inputMode="decimal" />
-            </Field>
-            <p className="self-end text-sm font-semibold">
-              {plan ? `1ª parcela: ${brl(Number(draft.price.replace(",", ".") || 0) + Number(draft.enrollmentFee.replace(",", ".") || 0))} · ${plan.months - 1} de ${brl(Number(draft.price.replace(",", ".") || 0))}` : ""}
-            </p>
-          </div>
-          <div className="grid gap-2 rounded-md border border-border p-3">
-            <p className="text-sm font-semibold">Situação do pagamento da 1ª parcela</p>
-            <label className="flex cursor-pointer items-center gap-2 text-sm">
-              <input
-                type="radio"
-                name="enrollment-payment-status"
-                checked={draft.paidNow}
-                onChange={() => upd({ createBill: true, paidNow: true })}
-                className="h-4 w-4 accent-primary"
-              />
-              Já foi pago
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 text-sm">
-              <input
-                type="radio"
-                name="enrollment-payment-status"
-                checked={!draft.paidNow}
-                onChange={() => upd({ createBill: true, paidNow: false })}
-                className="h-4 w-4 accent-primary"
-              />
-              Lançar em Contas a Receber (pagamento posterior)
-            </label>
-            {draft.paidNow && (
-              <Field label="Forma de pagamento">
-                <Select value={draft.method} onValueChange={(v) => upd({ method: v })}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {["Dinheiro", "Pix", "Cartão de débito", "Cartão de crédito"].map((m) => (
-                      <SelectItem key={m} value={m}>
-                        {m}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            )}
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setDraft(null)}>
-            Cancelar
-          </Button>
-          <Button variant="hero" onClick={() => save.mutate()} disabled={save.isPending}>
-            Confirmar
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 

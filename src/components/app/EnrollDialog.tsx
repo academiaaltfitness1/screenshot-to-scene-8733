@@ -1,0 +1,203 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
+import { Field } from "@/components/app/common";
+import { StudentPicker } from "@/components/app/StudentPicker";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { brl, fmtDate, addMonthsSameDayISO, errMsg } from "@/lib/format";
+
+export type Plan = Tables<"plans">;
+
+export interface Draft {
+  student_id: string | null;
+  plan_id: string;
+  modality?: string;
+  start_date: string;
+  price: string;
+  enrollmentFee: string;
+  createBill: boolean;
+  paidNow: boolean;
+  method: string;
+  replaceEnrollmentId?: string;
+}
+
+export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft; setDraft: (d: Draft | null) => void; plans: Plan[]; onAfterEnroll: (studentId: string) => void }) {
+  const qc = useQueryClient();
+  const plan = plans.find((p) => p.id === draft.plan_id);
+  const end = plan ? addMonthsSameDayISO(draft.start_date, plan.months) : "";
+  const upd = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
+
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!draft.student_id) throw new Error("Selecione o aluno.");
+      if (!plan) throw new Error("Selecione o plano.");
+      const monthlyPrice = Number(draft.price.replace(",", "."));
+      const enrollmentFee = Number(draft.enrollmentFee.replace(",", ".") || 0);
+      const price = monthlyPrice * plan.months + enrollmentFee;
+      const { data: enr, error } = await supabase
+        .from("enrollments")
+        .insert({
+          student_id: draft.student_id,
+          plan_id: plan.id,
+          plan_name: plan.name,
+          modality: draft.modality || plan.modality,
+          start_date: draft.start_date,
+          end_date: end,
+          price,
+        })
+        .select()
+        .single();
+      if (error) throw error;
+      if (draft.createBill) {
+        // Ex.: anual divulgado a R$ 54,90/mês: 1ª parcela R$ 64,90
+        // (mensalidade + R$ 10 de matrícula) e 11 parcelas de R$ 54,90.
+        const installments = Array.from({ length: plan.months }, (_, i) => {
+          const amount = monthlyPrice + (i === 0 ? enrollmentFee : 0);
+          return {
+            student_id: draft.student_id,
+            enrollment_id: enr.id,
+            description: `${plan.name} — parcela ${i + 1}/${plan.months}${i === 0 && enrollmentFee ? " (com taxa de matrícula)" : ""}`,
+            amount,
+            due_date: addMonthsSameDayISO(draft.start_date, i),
+            ...(draft.paidNow && i === 0
+              ? { paid_at: new Date().toISOString(), paid_amount: amount, payment_method: draft.method }
+              : {}),
+          };
+        });
+        const { error: e2 } = await supabase.from("receivables").insert(installments);
+        if (e2) throw e2;
+      }
+      // Na troca de modalidade, encerra a matrícula anterior somente depois
+      // de criar a nova. A matrícula e as cobranças anteriores ficam no histórico.
+      if (draft.replaceEnrollmentId) {
+        const { error: closeError } = await supabase.from("enrollments")
+          .update({ status: "cancelada" }).eq("id", draft.replaceEnrollmentId);
+        if (closeError) throw closeError;
+      }
+      // Reactivate student if they were inactive
+      await supabase.from("students").update({ status: "ativo" }).eq("id", draft.student_id).eq("status", "inativo");
+    },
+    onSuccess: () => {
+      toast.success("Matrícula registrada");
+      ["enrollments", "students-overview", "receivables", "enrollment-student-access", "home-alerts"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      setDraft(null);
+      if (draft.student_id) onAfterEnroll(draft.student_id);
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && setDraft(null)}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{draft.replaceEnrollmentId ? "Alterar modalidade / plano" : "Matrícula / Renovação"}</DialogTitle>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <Field label="Aluno">
+            <StudentPicker value={draft.student_id} onChange={(id) => upd({ student_id: id })} />
+          </Field>
+          {draft.replaceEnrollmentId && <p className="text-xs text-muted-foreground">A nova matrícula será registrada com a modalidade escolhida. A matrícula anterior será mantida no histórico e encerrada automaticamente após a confirmação.</p>}
+          <Field label="Modalidade">
+            <Select value={draft.modality || plan?.modality || ""} onValueChange={(v) => upd({ modality: v })}>
+              <SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger>
+              <SelectContent>
+                {["Musculação", "Muay Thai", "Musculação + Muay Thai", "Todas as modalidades"].map((mod) => (
+                  <SelectItem key={mod} value={mod}>{mod}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Plano">
+            <Select
+              value={draft.plan_id}
+              onValueChange={(v) => upd({ plan_id: v, price: String(plans.find((p) => p.id === v)?.price ?? "") })}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Selecione" />
+              </SelectTrigger>
+              <SelectContent>
+                {plans
+                  .filter((p) => p.active)
+                  .map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name} — {brl(p.price)}/mês
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <div className="grid grid-cols-3 gap-3">
+            <Field label="Início">
+              <Input type="date" value={draft.start_date} onChange={(e) => upd({ start_date: e.target.value })} />
+            </Field>
+            <Field label="Vencimento">
+              <Input value={end ? fmtDate(end) : "—"} disabled />
+            </Field>
+            <Field label="Valor mensal (R$)">
+              <Input value={draft.price} onChange={(e) => upd({ price: e.target.value })} inputMode="decimal" />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Taxa de matrícula (R$)">
+              <Input value={draft.enrollmentFee} onChange={(e) => upd({ enrollmentFee: e.target.value })} inputMode="decimal" />
+            </Field>
+            <p className="self-end text-sm font-semibold">
+              {plan ? `1ª parcela: ${brl(Number(draft.price.replace(",", ".") || 0) + Number(draft.enrollmentFee.replace(",", ".") || 0))} · ${plan.months - 1} de ${brl(Number(draft.price.replace(",", ".") || 0))}` : ""}
+            </p>
+          </div>
+          <div className="grid gap-2 rounded-md border border-border p-3">
+            <p className="text-sm font-semibold">Situação do pagamento da 1ª parcela</p>
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="enrollment-payment-status"
+                checked={draft.paidNow}
+                onChange={() => upd({ createBill: true, paidNow: true })}
+                className="h-4 w-4 accent-primary"
+              />
+              Já foi pago
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="enrollment-payment-status"
+                checked={!draft.paidNow}
+                onChange={() => upd({ createBill: true, paidNow: false })}
+                className="h-4 w-4 accent-primary"
+              />
+              Lançar em Contas a Receber (pagamento posterior)
+            </label>
+            {draft.paidNow && (
+              <Field label="Forma de pagamento">
+                <Select value={draft.method} onValueChange={(v) => upd({ method: v })}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {["Dinheiro", "Pix", "Cartão de débito", "Cartão de crédito"].map((m) => (
+                      <SelectItem key={m} value={m}>
+                        {m}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setDraft(null)}>
+            Cancelar
+          </Button>
+          <Button variant="hero" onClick={() => save.mutate()} disabled={save.isPending}>
+            Confirmar
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -5,12 +5,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
-import { Plus, Upload, Printer, MessageCircle, Mail } from "lucide-react";
+import { Plus, Upload, Printer, MessageCircle, Mail, Pencil, Trash2, ClipboardList, Ban, RefreshCw } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
-import { Field, ModuleBar, SearchBox, SituationBadge, EmptyRow, grid } from "@/components/app/common";
+import { Field, SearchBox, SituationBadge, EmptyRow, grid } from "@/components/app/common";
 import { StudentPhoto } from "@/components/app/StudentPhoto";
 import { FacialAccess } from "@/components/app/FacialAccess";
 import { Button } from "@/components/ui/button";
@@ -20,11 +20,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { settingsQuery } from "@/hooks/use-staff";
+import { usePlans } from "@/hooks/use-data";
+import { EnrollDialog, type Draft } from "@/components/app/EnrollDialog";
 import { fmtDate, errMsg } from "@/lib/format";
 import { todayISO } from "@/lib/access";
 
 export const Route = createFileRoute("/_authenticated/alunos")({
-  validateSearch: z.object({ id: z.string().optional() }),
+  validateSearch: z.object({ id: z.string().optional(), enroll: z.boolean().optional() }),
   head: () => ({
     meta: [
       { title: "Cadastro de Alunos — ALT FITNESS" },
@@ -46,13 +48,23 @@ const EMPTY: Partial<Student> = { name: "", status: "ativo" };
 const PROFESSOR_MARK = "[PROFESSOR — acesso ilimitado]";
 const isProfessorNotes = (notes?: string | null) => /professor/i.test(notes ?? "");
 
+const bairroOf = (address?: string | null) => {
+  if (!address) return "—";
+  const parts = address.split(/\s[-–]\s|,/).map((p) => p.trim()).filter(Boolean);
+  return parts.length > 1 ? parts[parts.length - 1] : address;
+};
+
 function AlunosPage() {
   const search = Route.useSearch();
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("todos");
   const [editing, setEditing] = useState<Partial<Student> | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [enrollDraft, setEnrollDraft] = useState<Draft | null>(null);
   const { data: settings } = useQuery(settingsQuery);
+  const { data: plans = [] } = usePlans();
   const tolerance = settings?.tolerance_days ?? 5;
 
   const { data: rows = [], isLoading } = useQuery({
@@ -64,13 +76,33 @@ function AlunosPage() {
     },
   });
 
+  function openEnroll(studentId: string | null) {
+    const p = plans.find((x) => x.active);
+    setEnrollDraft({
+      student_id: studentId,
+      plan_id: p?.id ?? "",
+      modality: p && ["Musculação", "Muay Thai"].includes(p.modality) ? p.modality : "Musculação",
+      start_date: todayISO(),
+      price: String(p?.price ?? ""),
+      enrollmentFee: "10",
+      createBill: true,
+      paidNow: true,
+      method: "Dinheiro",
+    });
+  }
+
   useEffect(() => {
     if (search.id && rows.length) {
       const s = rows.find((r) => r.id === search.id);
-      if (s) setEditing(s as Student);
+      if (s) {
+        setSelectedId(s.id);
+        if (search.enroll) openEnroll(s.id);
+        else setEditing(s as Student);
+      }
       navigate({ to: "/alunos", search: {}, replace: true });
     }
-  }, [search.id, rows, navigate]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search.id, search.enroll, rows, navigate]);
 
   const classifiedRows = useMemo(() => {
     const today = todayISO();
@@ -87,6 +119,12 @@ function AlunosPage() {
     });
   }, [rows]);
 
+  const cadastroCounts = useMemo(() => {
+    const inativos = classifiedRows.filter((r) => r.status === "inativo").length;
+    const excluidos = classifiedRows.filter((r) => r.status === "excluido").length;
+    return { cadastrados: classifiedRows.length, ativos: classifiedRows.length - inativos - excluidos, inativos, excluidos };
+  }, [classifiedRows]);
+
   const situationCounts = useMemo(() => ({
     todos: classifiedRows.length,
     regular: classifiedRows.filter((r) => r.accessSituation === "liberado").length,
@@ -100,18 +138,64 @@ function AlunosPage() {
   const filtered = useMemo(() => {
     const t = q.trim().toLowerCase();
     return classifiedRows.filter((r) => {
+      if (statusFilter === "ativos" && (r.status === "inativo" || r.status === "excluido")) return false;
       if (statusFilter === "regular" && r.accessSituation !== "liberado") return false;
       if (statusFilter === "inadimplente" && !["inadimplente", "vencido"].includes(r.accessSituation)) return false;
-      if (statusFilter !== "todos" && statusFilter !== "regular" && statusFilter !== "inadimplente" && r.accessSituation !== statusFilter) return false;
+      if (!["todos", "ativos", "regular", "inadimplente"].includes(statusFilter) && r.accessSituation !== statusFilter) return false;
       if (!t) return true;
       return (
         r.name?.toLowerCase().includes(t) ||
         String(r.matricula).includes(t) ||
         (r.cpf ?? "").includes(t) ||
-        (r.whatsapp ?? "").includes(t)
+        (r.whatsapp ?? "").includes(t) ||
+        (r.address ?? "").toLowerCase().includes(t)
       );
     });
   }, [classifiedRows, q, statusFilter]);
+
+  const selected = classifiedRows.find((r) => r.id === selectedId) ?? filtered[0] ?? null;
+
+  const { data: selectedEnrollments = [] } = useQuery({
+    queryKey: ["student-enrollments", selected?.id],
+    enabled: !!selected?.id,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("enrollments").select("*").eq("student_id", selected!.id!).order("created_at", { ascending: false }).limit(5);
+      if (error) throw error;
+      return data;
+    },
+  });
+  const activeEnrollment = selectedEnrollments.find((e) => e.status === "ativa");
+  const cancelledEnrollment = selectedEnrollments.find((e) => e.status === "cancelada");
+
+  const invalidateStudents = () => ["students-overview", "students-mini", "enrollments", "home-alerts"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+
+  const excluir = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from("students").update({ status: "inativo" }).eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => { toast.success("Aluno excluído da lista ativa (inativado, histórico preservado)"); invalidateStudents(); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  const cancelEnrollment = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from("enrollments").update({ status: "cancelada" }).eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => { toast.success("Matrícula cancelada"); invalidateStudents(); qc.invalidateQueries({ queryKey: ["student-enrollments"] }); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  const restoreEnrollment = useMutation({
+    mutationFn: async (enrollment: { id: string; student_id: string }) => {
+      const { error } = await supabase.from("enrollments").update({ status: "ativa" }).eq("id", enrollment.id);
+      if (error) throw error;
+      await supabase.from("students").update({ status: "ativo" }).eq("id", enrollment.student_id).eq("status", "inativo");
+    },
+    onSuccess: () => { toast.success("Matrícula reativada. Confira o vencimento e a situação financeira do aluno."); invalidateStudents(); qc.invalidateQueries({ queryKey: ["student-enrollments"] }); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
 
   return (
     <ModuleWindow
@@ -122,59 +206,101 @@ function AlunosPage() {
             <Plus /> Novo professor (em Funcionários)
           </Button>
           <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}>
-            <Plus /> Novo aluno
+            <Plus /> Cadastrar aluno
           </Button>
         </>
       }
     >
-      <ModuleBar>
-        <SearchBox value={q} onChange={setQ} placeholder="Nome, matrícula, CPF ou WhatsApp" />
-        <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="h-9 w-40 bg-card">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="todos">Todos ({situationCounts.todos})</SelectItem>
-            <SelectItem value="regular">Regulares ({situationCounts.regular})</SelectItem>
-            <SelectItem value="inadimplente">Inadimplentes ({situationCounts.inadimplente})</SelectItem>
-            <SelectItem value="bloqueado">Bloqueados ({situationCounts.bloqueado})</SelectItem>
-            <SelectItem value="inativo">Inativos ({situationCounts.inativo})</SelectItem>
-            <SelectItem value="sem_matricula">Sem matrícula ({situationCounts.sem_matricula})</SelectItem>
-            <SelectItem value="professor">Professores ({situationCounts.professor})</SelectItem>
-          </SelectContent>
-        </Select>
-        <span className="ml-auto text-xs text-muted-foreground">{filtered.length} aluno(s)</span>
-      </ModuleBar>
-      <table className={grid.table}>
-        <thead className={grid.thead}>
-          <tr>
-            <th className={grid.th}>Matrícula</th>
-            <th className={grid.th}>Nome</th>
-            <th className={grid.th}>WhatsApp</th>
-            <th className={grid.th}>Vencimento</th>
-            <th className={grid.th}>Situação</th>
-          </tr>
-        </thead>
-        <tbody>
-          {isLoading && <EmptyRow cols={5} text="Carregando…" />}
-          {!isLoading && filtered.length === 0 && <EmptyRow cols={6} text="Nenhum aluno encontrado. Clique em “Novo aluno”." />}
-          {filtered.map((r) => (
-            <tr key={r.id} className={`${grid.tr} cursor-pointer`} onDoubleClick={() => setEditing(r as Student)} title="Dê dois cliques para abrir o cadastro">
-              <td className={`${grid.td} font-mono font-semibold text-primary-deep`}>{r.matricula}</td>
-              <td className={grid.td}>{r.name}{r.accessSituation === "professor" && <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-bold text-primary-deep">PROFESSOR</span>}</td>
-              <td className={grid.td}>{r.whatsapp ?? "—"}</td>
-              <td className={grid.td}>{fmtDate(r.valid_until)}</td>
-              <td className={grid.td}>
-                {r.accessSituation === "professor" ? <span className="text-xs font-semibold text-emerald-600">Professor — ilimitado</span> : <SituationBadge
-                  s={{ status: r.status ?? "ativo", valid_until: r.valid_until, overdue_since: r.overdue_since }}
-                  tolerance={tolerance}
-                />}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {editing && <StudentDialog student={editing} onClose={() => setEditing(null)} onEnroll={(id) => navigate({ to: "/matriculas", search: { studentId: id } })} onWorkout={(id) => navigate({ to: "/treinos", search: { studentId: id } })} />}
+      <div className="flex h-full min-h-0">
+        <div className="min-w-0 flex-1 overflow-auto">
+          <table className={grid.table}>
+            <thead className={grid.thead}>
+              <tr>
+                <th className={grid.th}>Matrícula</th>
+                <th className={grid.th}>Nome</th>
+                <th className={grid.th}>Bairro</th>
+                <th className={grid.th}>WhatsApp</th>
+                <th className={grid.th}>Vencimento</th>
+                <th className={grid.th}>Situação</th>
+              </tr>
+            </thead>
+            <tbody>
+              {isLoading && <EmptyRow cols={6} text="Carregando…" />}
+              {!isLoading && filtered.length === 0 && <EmptyRow cols={6} text="Nenhum aluno encontrado. Clique em “Cadastrar”." />}
+              {filtered.map((r) => (
+                <tr
+                  key={r.id}
+                  className={`${grid.tr} cursor-pointer ${selected?.id === r.id ? "bg-primary/15" : ""}`}
+                  onClick={() => setSelectedId(r.id)}
+                  onDoubleClick={() => setEditing(r as Student)}
+                  title="Clique para selecionar, dois cliques para alterar"
+                >
+                  <td className={`${grid.td} font-mono font-semibold text-primary-deep`}>{r.matricula}</td>
+                  <td className={grid.td}>{r.name}{r.accessSituation === "professor" && <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-bold text-primary-deep">PROFESSOR</span>}</td>
+                  <td className={`${grid.td} uppercase`}>{bairroOf(r.address)}</td>
+                  <td className={grid.td}>{r.whatsapp ?? "—"}</td>
+                  <td className={grid.td}>{fmtDate(r.valid_until)}</td>
+                  <td className={grid.td}>
+                    {r.accessSituation === "professor" ? <span className="text-xs font-semibold text-emerald-600">Professor — ilimitado</span> : <SituationBadge
+                      s={{ status: r.status ?? "ativo", valid_until: r.valid_until, overdue_since: r.overdue_since }}
+                      tolerance={tolerance}
+                    />}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <aside className="flex w-64 shrink-0 flex-col gap-2 overflow-auto border-l border-border bg-card/60 p-2.5">
+          <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Informações</p>
+          <div className="flex flex-col items-center gap-1">
+            <StudentPhoto path={selected?.photo_url} className="h-28 w-24" />
+            <p className="text-center text-sm font-semibold leading-tight">{selected ? `${selected.matricula} — ${selected.name}` : "Nenhum aluno selecionado"}</p>
+            {selected && <p className="text-center text-xs uppercase text-muted-foreground">{bairroOf(selected.address)}</p>}
+          </div>
+          <Field label="Procurar aluno">
+            <SearchBox value={q} onChange={setQ} placeholder="Nome, matrícula, CPF, WhatsApp ou bairro" />
+          </Field>
+          <Field label="Listar">
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="h-9 w-full bg-card"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="todos">Todos os alunos</SelectItem>
+                <SelectItem value="ativos">Alunos ativos</SelectItem>
+                <SelectItem value="inativo">Alunos inativos</SelectItem>
+                <SelectItem value="regular">Regulares ({situationCounts.regular})</SelectItem>
+                <SelectItem value="inadimplente">Inadimplentes ({situationCounts.inadimplente})</SelectItem>
+                <SelectItem value="bloqueado">Bloqueados ({situationCounts.bloqueado})</SelectItem>
+                <SelectItem value="sem_matricula">Sem matrícula ({situationCounts.sem_matricula})</SelectItem>
+                <SelectItem value="professor">Professores ({situationCounts.professor})</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <div className="rounded-md border border-border bg-background/60 p-2 text-[13px] leading-5">
+            <p className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Informações sobre o cadastro de alunos</p>
+            <p className="flex justify-between"><span>Cadastrados:</span><strong className="font-mono">{cadastroCounts.cadastrados}</strong></p>
+            <p className="flex justify-between"><span>Ativos:</span><strong className="font-mono">{cadastroCounts.ativos}</strong></p>
+            <p className="flex justify-between"><span>Inativos:</span><strong className="font-mono">{cadastroCounts.inativos}</strong></p>
+            <p className="flex justify-between"><span>Excluídos:</span><strong className="font-mono">{cadastroCounts.excluidos}</strong></p>
+            <p className="mt-1 text-xs text-muted-foreground">{filtered.length} aluno(s) na lista</p>
+          </div>
+          <div className="grid gap-1.5">
+            <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}><Plus /> Cadastrar</Button>
+            <Button size="sm" variant="outline" disabled={!selected} onClick={() => selected && setEditing(selected as Student)}><Pencil /> Alterar</Button>
+            <Button size="sm" variant="outline" disabled={!selected || selected.status === "inativo"} onClick={() => selected?.id && confirm(`Excluir ${selected.name} da lista ativa? O cadastro fica inativo e o histórico é preservado.`) && excluir.mutate(selected.id)}><Trash2 /> Excluir</Button>
+            <Button size="sm" variant="hero" disabled={!selected} onClick={() => selected && openEnroll(selected.id)}><ClipboardList /> Nova matrícula / Renovar</Button>
+            {activeEnrollment && (
+              <Button size="sm" variant="ghost" onClick={() => confirm("Cancelar a matrícula ativa deste aluno?") && cancelEnrollment.mutate(activeEnrollment.id)}><Ban className="text-destructive" /> Cancelar matrícula</Button>
+            )}
+            {!activeEnrollment && cancelledEnrollment && (
+              <Button size="sm" variant="ghost" onClick={() => confirm("Reativar a matrícula deste aluno?") && restoreEnrollment.mutate(cancelledEnrollment)}><RefreshCw className="text-emerald-600" /> Reativar matrícula</Button>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">Cadastro e matrícula são feitos aqui em Alunos. A tela Matrículas é só para visualizar quem está em cada modalidade.</p>
+        </aside>
+      </div>
+      {editing && <StudentDialog student={editing} onClose={() => setEditing(null)} onEnroll={(id) => { setEditing(null); openEnroll(id); }} onWorkout={(id) => navigate({ to: "/treinos", search: { studentId: id } })} />}
+      {enrollDraft && <EnrollDialog draft={enrollDraft} setDraft={setEnrollDraft} plans={plans} onAfterEnroll={(studentId) => { if (confirm("Matrícula registrada! Deseja montar a prescrição de treino agora?")) navigate({ to: "/treinos", search: { studentId } }); }} />}
     </ModuleWindow>
   );
 }
@@ -319,7 +445,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field label="Endereço" className="sm:col-span-2">
+                <Field label="Endereço (rua, número - bairro)" className="sm:col-span-2">
                   <Input value={f.address ?? ""} onChange={(e) => set("address", e.target.value)} />
                 </Field>
               </div>
