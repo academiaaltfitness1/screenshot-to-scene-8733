@@ -27,8 +27,10 @@ var CACHE_FILE = path.join(DIR, "alunos-cache.json");
 var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
+var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
+var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-20";
+var AGENT_BUILD = "sko12-serial-21";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -64,6 +66,47 @@ function addDays(iso, days) {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+/* Regra de acessos por dia: aluno tem 2 acessos (entrada + saida);
+ * professores/funcionarios tem acessos ilimitados. A contagem fica em
+ * acessos-dia.json (sobrevive a reiniciar o agente) e e reconciliada com
+ * a frequencia do servidor no sync (access_today), sem contar em dobro.
+ * Matriculas ilimitadas sao editaveis na tela Catraca (acessos-config.json);
+ * cadastro com "professor"/"acesso ilimitado" nas observacoes tambem vale. */
+var accessDay = readJson(ACCESS_DAY_FILE, { date: "", counts: {} });
+var accessConfig = readJson(ACCESS_CONFIG_FILE, { daily_limit: null, unlimited_matriculas: [] });
+function accessCountsToday() {
+  var today = todayISO();
+  if (accessDay.date !== today) { accessDay = { date: today, counts: {} }; writeJson(ACCESS_DAY_FILE, accessDay); }
+  if (!accessDay.counts) accessDay.counts = {};
+  return accessDay.counts;
+}
+function dailyAccessLimit() {
+  var v = accessConfig.daily_limit;
+  if (v === null || v === undefined || v === "") v = cfg("daily_access_limit", 2);
+  v = Number(v);
+  return isNaN(v) ? 2 : v; /* 0 ou negativo = ilimitado para todos */
+}
+function hasUnlimitedAccess(s) {
+  if (s.unlimited_access === true || s.acessos_ilimitados === true) return true;
+  var kind = String(s.kind || s.tipo || s.cargo || "").toLowerCase();
+  if (kind.indexOf("professor") >= 0 || kind.indexOf("funcionario") >= 0 || kind === "staff" || kind === "admin") return true;
+  var list = Array.isArray(accessConfig.unlimited_matriculas) ? accessConfig.unlimited_matriculas : [];
+  var mat = normalizeMatricula(s.matricula);
+  for (var i = 0; i < list.length; i++) if (normalizeMatricula(list[i]) === mat) return true;
+  return false;
+}
+function accessesToday(s) {
+  var counts = accessCountsToday();
+  var local = Number(counts[s.id] || 0);
+  var server = Number(s.access_today || 0);
+  return Math.max(local, server);
+}
+function registerAccess(s) {
+  if (!s || !s.id) return;
+  var counts = accessCountsToday();
+  counts[s.id] = accessesToday(s) + 1;
+  writeJson(ACCESS_DAY_FILE, accessDay);
+}
 function checkAccess(s) {
   var tol = Number(cfg("tolerance_days", 5));
   var today = todayISO();
@@ -72,6 +115,10 @@ function checkAccess(s) {
   if (!s.valid_until) return { allowed: false, message: "Procure a Recepcao" };
   if (today > addDays(s.valid_until, tol)) return { allowed: false, message: "Mensalidade Vencida" };
   if (s.overdue_since && today > addDays(s.overdue_since, tol)) return { allowed: false, message: "Mensalidade Vencida" };
+  var limit = dailyAccessLimit();
+  if (limit > 0 && !hasUnlimitedAccess(s) && accessesToday(s) >= limit) {
+    return { allowed: false, message: "Limite de acessos de hoje atingido" };
+  }
   return { allowed: true, message: String(cfg("welcome_message", "Bem-vindo")) };
 }
 function findDynamicQr(credential) {
@@ -308,7 +355,7 @@ function handleMessage(text) {
     ev = { student_id: found.s.id, credential: credential, source: found.source };
   }
   var direction = String(fields[3] || "1");
-  if (result.allowed) release(result.message + " " + (found ? found.s.name.split(" ")[0] : ""), index, direction);
+  if (result.allowed) { release(result.message + " " + (found ? found.s.name.split(" ")[0] : ""), index, direction); if (found) registerAccess(found.s); }
   else deny(result.message, index);
   ev.allowed = result.allowed;
   ev.reason = result.allowed ? null : result.message;
@@ -432,7 +479,30 @@ http.createServer(function (req, res) {
     return;
   }
   if (url === "/status") {
-    return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: sko12Status(), sko12_serial: sko12SerialStatus(), ultimo_acesso_sko12: lastSko12Access }));
+    return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, catraca: !!socket && !socket.destroyed && !socket.connecting, internet: online, alunos: (cache.students || []).length, pendentes: queue.length, sko12: sko12Status(), sko12_serial: sko12SerialStatus(), ultimo_acesso_sko12: lastSko12Access, acessos: { daily_limit: dailyAccessLimit(), unlimited_matriculas: accessConfig.unlimited_matriculas || [] } }));
+  }
+  if (url === "/config-acessos" && req.method === "POST") {
+    if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
+    var accessBody = "";
+    req.on("data", function (chunk) { accessBody += chunk; if (accessBody.length > 4096) req.destroy(); });
+    req.on("end", function () {
+      try {
+        var accessPayload = JSON.parse(accessBody || "{}");
+        var limitValue = accessPayload.daily_limit;
+        accessConfig = {
+          daily_limit: limitValue === null || limitValue === undefined || limitValue === "" ? null : Math.max(0, Math.floor(Number(limitValue) || 0)),
+          unlimited_matriculas: (Array.isArray(accessPayload.unlimited_matriculas) ? accessPayload.unlimited_matriculas : [])
+            .map(function (m) { return String(m).trim(); }).filter(function (m) { return /^\d+$/.test(m); }).slice(0, 200),
+        };
+        writeJson(ACCESS_CONFIG_FILE, accessConfig);
+        log("Regra de acessos atualizada: limite diario do aluno =", dailyAccessLimit(), "| matriculas ilimitadas:", accessConfig.unlimited_matriculas.join(", ") || "(nenhuma)");
+        res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, acessos: { daily_limit: dailyAccessLimit(), unlimited_matriculas: accessConfig.unlimited_matriculas } }));
+      } catch (e) {
+        res.writeHead(400);
+        res.end(JSON.stringify({ ok: false, error: "requisicao_invalida" }));
+      }
+    });
+    return;
   }
   if (url === "/identificar" && req.method === "POST") {
     if (!originAllowed(origin, req)) { res.writeHead(403); return res.end(JSON.stringify({ ok: false })); }
@@ -485,6 +555,7 @@ http.createServer(function (req, res) {
           ? releaseByComputer(result.message + " " + String(student.name || "").split(" ")[0])
           : deny(result.message);
         if (sent) {
+          if (result.allowed) registerAccess(student);
           pushEvent({ student_id: student.id, credential: credential, source: source, allowed: result.allowed, reason: result.allowed ? null : result.message, direction: "entrada", occurred_at: new Date().toISOString() });
         }
         var identifyResponse = { ok: sent, allowed: result.allowed, name: student.name, message: result.message };

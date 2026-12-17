@@ -105,6 +105,42 @@ function CatracaPage() {
     at: string; matricula: string; name: string | null; allowed: boolean; message: string;
   } | null>(null);
   const lastSko12SeenAt = useRef<string | null>(null);
+  // Regra de acessos por dia (fica no agente local da recepcao):
+  // aluno 2 acessos/dia (entrada + saida); professores ilimitados.
+  const [dailyLimit, setDailyLimit] = useState("2");
+  const [unlimitedMatriculas, setUnlimitedMatriculas] = useState("");
+  const [savingAccessRule, setSavingAccessRule] = useState(false);
+  useEffect(() => {
+    fetch("http://127.0.0.1:3001/status", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((result) => {
+        if (result?.acessos) {
+          setDailyLimit(String(result.acessos.daily_limit ?? 2));
+          setUnlimitedMatriculas((result.acessos.unlimited_matriculas ?? []).join(", "));
+        }
+      })
+      .catch(() => { /* agente fechado: mantem o padrao 2 acessos/dia */ });
+  }, []);
+  async function saveAccessRule() {
+    setSavingAccessRule(true);
+    try {
+      const response = await fetch("http://127.0.0.1:3001/config-acessos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          daily_limit: Number(dailyLimit),
+          unlimited_matriculas: unlimitedMatriculas.split(/[^0-9]+/).filter(Boolean),
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.ok) throw new Error("O agente local nao aceitou a regra. Confira se o Agente Local atualizado esta aberto.");
+      toast.success("Regra de acessos salva no agente: aluno " + result.acessos.daily_limit + " acessos/dia; professores ilimitados.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Nao foi possivel salvar a regra de acessos.");
+    } finally {
+      setSavingAccessRule(false);
+    }
+  }
 
 
   useEffect(() => {
@@ -206,6 +242,9 @@ function CatracaPage() {
         toast.error(result.message || (result.error === "aluno_nao_encontrado" ? "Código não encontrado." : "Não foi possível comunicar com a catraca."));
         return;
       }
+      // Mostra o resultado tambem na tela do aluno (monitor 2), seja pelo
+      // teclado, QR Code ou facial: e la que a pessoa precisa ver o aviso.
+      setLastSko12Access({ at: new Date().toISOString(), matricula: code, name: result.name ?? null, allowed: !!result.allowed, message: result.message ?? "" });
       toast.success(result.allowed ? "Autorização validada e comando enviado para a catraca: " + result.name + ". Aguarde a confirmação do giro." : "Acesso bloqueado: " + result.message);
     } catch {
       toast.error("Agente local indisponível. Confira se está instalado e aberto no computador da recepção.");
@@ -544,11 +583,15 @@ function CatracaPage() {
               <div className="relative min-h-0 flex-1 overflow-hidden rounded-3xl border-2 border-emerald-400/60 bg-white/5">
                 <video autoPlay muted playsInline ref={monitorVideoRef} className="absolute inset-0 h-full w-full object-cover" />
                 <FacialRecognizer videoRef={monitorVideoRef} enabled={(f as any).allow_face === true} onIdentify={(matricula) => { void identifyAtComputer(matricula, "facial").then(() => window.setTimeout(() => setMonitorStatus("Aproxime o QR Code ou olhe para a câmera."), 4000)); }} onStatus={setMonitorStatus} onGuide={setMonitorGuide} />
-                {lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 60_000 && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 p-6 text-center">
+                {lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 15_000 && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 p-6 text-center">
                     <p className={"text-7xl font-black " + (lastSko12Access.allowed ? "text-emerald-400" : "text-red-400")}>{lastSko12Access.allowed ? "LIBERADO" : "ATENÇÃO"}</p>
                     <p className="text-4xl font-bold">{lastSko12Access.name ?? "Matrícula " + lastSko12Access.matricula}</p>
-                    <p className="text-2xl text-white/80">{lastSko12Access.allowed ? "Bom treino! Pode passar." : lastSko12Access.message}</p>
+                    {lastSko12Access.allowed ? (
+                      <p className="animate-pulse rounded-2xl bg-emerald-500 px-6 py-3 text-4xl font-black text-black">➡️ GIRE A CATRACA — SEJA BEM-VINDO!</p>
+                    ) : (
+                      <p className="text-2xl text-white/80">{lastSko12Access.message}</p>
+                    )}
                   </div>
                 )}
               </div>
@@ -708,6 +751,22 @@ function CatracaPage() {
           <label className="flex items-center gap-2 text-sm"><Checkbox checked={f.allow_qrcode !== false} onCheckedChange={(v) => set("allow_qrcode", v === true)} /> QR Code</label>
           <label className="flex items-center gap-2 text-sm sm:col-span-2"><Checkbox checked={(f as any).allow_face === true} onCheckedChange={(v) => set("allow_face" as keyof Settings, v === true)} /> Reconhecimento facial (cadastro opcional e autorizado)</label>
           <label className="flex items-center gap-2 text-sm sm:col-span-2"><Checkbox checked={f.block_inactive !== false} onCheckedChange={(v) => set("block_inactive", v === true)} /> Bloquear alunos inativos</label>
+        </section>
+
+        <section className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-2">
+          <h3 className="text-base font-bold sm:col-span-2">Acessos por dia</h3>
+          <p className="text-sm text-muted-foreground sm:col-span-2">Aluno tem 2 acessos por dia (um de entrada e um de saída), valendo para teclado, QR Code e facial. Professores e funcionários têm acessos ilimitados: informe as matrículas deles abaixo (ou escreva “professor” nas observações do cadastro). Ao liberar, a tela do aluno mostra piscando “GIRE A CATRACA — SEJA BEM-VINDO!”.</p>
+          <Field label="Acessos por dia do aluno">
+            <Input type="number" min="0" max="20" value={dailyLimit} onChange={(e) => setDailyLimit(e.target.value)} />
+          </Field>
+          <Field label="Matrículas ilimitadas (professores)">
+            <Input value={unlimitedMatriculas} onChange={(e) => setUnlimitedMatriculas(e.target.value)} placeholder="Ex.: 1001, 1002" />
+          </Field>
+          <div className="sm:col-span-2">
+            <Button type="button" variant="outline" onClick={() => void saveAccessRule()} disabled={savingAccessRule}>
+              Salvar regra de acessos no agente
+            </Button>
+          </div>
         </section>
 
         <FacialAccess enabled={(f as any).allow_face === true} onIdentify={(matricula) => void identifyAtComputer(matricula, "facial")} />
