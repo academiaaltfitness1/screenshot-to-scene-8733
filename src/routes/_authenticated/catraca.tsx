@@ -229,11 +229,11 @@ function CatracaPage() {
         // Na abertura da tela so mostra o cartao, sem aviso repetido de acesso antigo.
         if (!firstCheck && Date.now() - new Date(access.at).getTime() < 60_000) {
           if (access.allowed && access.name) {
-            toast.success("SKO-12 reconhecido no ALT FITNESS: " + access.name + " (matrícula " + access.matricula + "). Catraca liberada.", { duration: 10000 });
+            toast.success("SKO-12 reconhecido no ALT FITNESS: " + access.name + ". Catraca liberada.", { duration: 10000 });
           } else if (access.name) {
-            toast.error("SKO-12 reconhecido no ALT FITNESS: " + access.name + " (matrícula " + access.matricula + "). " + access.message, { duration: 10000 });
+            toast.error("SKO-12 reconhecido no ALT FITNESS: " + access.name + ". " + access.message, { duration: 10000 });
           } else {
-            toast.error("SKO-12: matrícula " + access.matricula + " não encontrada no ALT FITNESS.", { duration: 10000 });
+            toast.error("SKO-12: código não encontrado no ALT FITNESS.", { duration: 10000 });
           }
         }
       } catch { /* agente fechado: o selo de conexao ja avisa */ }
@@ -290,7 +290,7 @@ function CatracaPage() {
       }
       // Mostra o resultado tambem na tela do aluno (monitor 2), seja pelo
       // teclado, QR Code ou facial: e la que a pessoa precisa ver o aviso.
-      setLastSko12Access({ at: new Date().toISOString(), matricula: code, name: result.name ?? null, allowed: !!result.allowed, message: result.message ?? "", direction: result.direction ?? null, access_number: result.access_number ?? null });
+      setLastSko12Access({ at: new Date().toISOString(), matricula: "", name: result.name ?? null, allowed: !!result.allowed, message: result.message ?? "", direction: result.direction ?? null, access_number: result.access_number ?? null });
       toast.success(result.allowed ? "Autorização validada e comando enviado para a catraca: " + result.name + ". Aguarde a confirmação do giro." : "Acesso bloqueado: " + result.message);
     } catch {
       toast.error("Agente local indisponível. Confira se está instalado e aberto no computador da recepção.");
@@ -602,10 +602,10 @@ function CatracaPage() {
             <h3 className="text-base font-bold">
               {lastSko12Access.name
                 ? "Teclado SKO-12 reconhecido no ALT FITNESS: " + lastSko12Access.name
-                : "Teclado SKO-12: matrícula não encontrada no ALT FITNESS"}
+                : "Teclado SKO-12: código não encontrado no ALT FITNESS"}
             </h3>
             <p className="text-sm text-muted-foreground">
-              Matrícula {lastSko12Access.matricula} · {fmtDateTime(lastSko12Access.at)} · {lastSko12Access.allowed ? "Catraca liberada pelo ALT FITNESS." : lastSko12Access.message}
+              {fmtDateTime(lastSko12Access.at)} · {lastSko12Access.allowed ? "Catraca liberada pelo ALT FITNESS." : lastSko12Access.message}
             </p>
           </section>
         )}
@@ -672,7 +672,7 @@ function CatracaPage() {
                 {lastSko12Access && Date.now() - new Date(lastSko12Access.at).getTime() < 15_000 && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 p-6 text-center">
                     <p className={"text-7xl font-black " + (lastSko12Access.allowed ? (lastSko12Access.direction === "saida" ? "text-sky-400" : "text-emerald-400") : "text-red-400")}>{lastSko12Access.allowed ? "LIBERADO" : "ATENÇÃO"}</p>
-                    <p className="text-4xl font-bold">{lastSko12Access.name ?? "Matrícula " + lastSko12Access.matricula}</p>
+                    <p className="text-4xl font-bold">{lastSko12Access.name ?? "Não identificado"}</p>
                     {lastSko12Access.allowed ? (
                       <p className={"animate-pulse rounded-2xl px-6 py-3 text-4xl font-black text-black " + (lastSko12Access.direction === "saida" ? "bg-sky-400" : "bg-emerald-500")}>{lastSko12Access.direction === "saida" ? "➡️ GIRE A CATRACA — ATÉ LOGO!" : "➡️ GIRE A CATRACA — SEJA BEM-VINDO!"}</p>
                     ) : (
@@ -841,7 +841,7 @@ function CatracaPage() {
 
         <section className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-2">
           <h3 className="text-base font-bold sm:col-span-2">Acessos por dia</h3>
-          <p className="text-sm text-muted-foreground sm:col-span-2">Aluno tem 2 acessos por dia (um de entrada e um de saída), valendo para teclado, QR Code e facial. Professor cadastrado em Funcionários (cargo Professor, uma senha só de 6 dígitos para o sistema e para a catraca) passa ilimitado, sem plano nem vencimento. A lista abaixo continua valendo para outras matrículas ilimitadas. Ao liberar, a tela do aluno mostra piscando “GIRE A CATRACA — SEJA BEM-VINDO!” na entrada e “GIRE A CATRACA — ATÉ LOGO!” na saída.</p>
+          <p className="text-sm text-muted-foreground sm:col-span-2">Aluno tem 2 acessos por dia (um de entrada e um de saída), valendo para teclado, QR Code e facial. Professor e administrador cadastrados em Funcionários (uma senha só de 6 dígitos para o sistema e para a catraca) passam ilimitado, sem plano nem vencimento. A lista abaixo continua valendo para outras matrículas ilimitadas. Ao liberar, a tela do aluno mostra piscando “GIRE A CATRACA — SEJA BEM-VINDO!” na entrada e “GIRE A CATRACA — ATÉ LOGO!” na saída.</p>
           <Field label="Acessos por dia do aluno">
             <Input type="number" min="0" max="20" value={dailyLimit} onChange={(e) => setDailyLimit(e.target.value)} />
           </Field>

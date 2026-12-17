@@ -65,7 +65,7 @@ export const Route = createFileRoute("/api/public/agent/sync")({
           return new Date(parts + "T00:00:00-03:00").toISOString();
         })();
 
-        const [{ data: settings }, { data: students }, { data: qrSecrets }, { data: todayAccess }, { data: profiles }] = await Promise.all([
+        const [{ data: settings }, { data: students }, { data: qrSecrets }, { data: todayAccess }, { data: allProfiles }, { data: adminRoles }] = await Promise.all([
           (db as any).from("settings").select("tolerance_days, turnstile_ip, turnstile_port, release_seconds, block_inactive, welcome_message, allow_card, allow_matricula, allow_password, allow_qrcode, allow_sko12, allow_face, dynamic_qr_enabled").eq("id", 1).single(),
           db.from("student_overview").select("id, matricula, name, status, access_password, card_number, qr_code, valid_until, overdue_since, notes").limit(5000),
           db.from("student_qr_secrets").select("student_id, secret"),
@@ -74,7 +74,8 @@ export const Route = createFileRoute("/api/public/agent/sync")({
             .gte("occurred_at", startOfDaySaoPaulo)
             .not("student_id", "is", null)
             .limit(10000),
-          db.from("profiles").select("id, full_name, cargo, active").ilike("cargo", "%professor%"),
+          db.from("profiles").select("id, full_name, cargo, active"),
+          db.from("user_roles").select("user_id").eq("role", "admin"),
         ]);
 
         // This private, agent-token-protected endpoint is the only client allowed to receive QR secrets.
@@ -98,21 +99,24 @@ export const Route = createFileRoute("/api/public/agent/sync")({
           unlimited_access: /professor|funcion[aá]rio|acesso ilimitado/i.test(String((student as any).notes ?? "")),
         }));
 
-        // Professor cadastrado em Funcionarios: uma senha so (6 digitos)
+        // Professor e administrador cadastrados em Funcionarios: uma
+        // senha so (6 digitos)
         // vale para o sistema e para a catraca. Ele vai ao agente como
         // cadastro ilimitado (sem plano/vencimento/limite diario); quem ja
         // foi cadastrado por Alunos continua na lista acima, igual.
+        const adminIds = new Set((adminRoles ?? []).map((r: any) => r.user_id));
+        const profiles = (allProfiles ?? []).filter((p: any) => /professor/i.test(String(p.cargo ?? "")) || adminIds.has(p.id));
         const staffProfessors: any[] = [];
-        if ((profiles ?? []).length) {
+        if (profiles.length) {
           // Busca so os professores (poucos), sem listar todos os usuarios
           // do sistema a cada sync completo do agente.
           const catracaByUser = new Map<string, string>();
-          await Promise.all((profiles ?? []).map(async (prof: any) => {
+          await Promise.all(profiles.map(async (prof: any) => {
             const { data: got } = await (db as any).auth.admin.getUserById(prof.id);
             const pw = (got?.user?.app_metadata as any)?.catraca_password;
             if (typeof pw === "string" && /^\d{6}$/.test(pw)) catracaByUser.set(prof.id, pw);
           }));
-          for (const prof of profiles ?? []) {
+          for (const prof of profiles) {
             const pw = catracaByUser.get(prof.id);
             if (!pw) continue; // professor antigo sem senha de catraca: salvar em Funcionarios preenchendo a senha
             staffProfessors.push({
@@ -127,9 +131,9 @@ export const Route = createFileRoute("/api/public/agent/sync")({
               qr_secret: null,
               valid_until: null,
               overdue_since: null,
-              notes: "[PROFESSOR — Funcionários]",
+              notes: adminIds.has(prof.id) && !/professor/i.test(String(prof.cargo ?? "")) ? "[ADMINISTRADOR — Funcionários]" : "[PROFESSOR — Funcionários]",
               access_today: accessTodayByCredential.get("funcionario:" + prof.id) ?? 0,
-              kind: "professor",
+              kind: adminIds.has(prof.id) && !/professor/i.test(String(prof.cargo ?? "")) ? "admin" : "professor",
               unlimited_access: true,
             });
           }

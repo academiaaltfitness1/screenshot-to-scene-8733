@@ -36,6 +36,9 @@ async function verifyPin(pin: string, stored: string) {
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 const isProfessorCargo = (cargo: string) => /professor/i.test(cargo);
+/** Professor e administrador: uma senha so (6 digitos) vale para o
+ *  sistema e para a catraca, com acesso ilimitado. */
+const hasCatracaPassword = (cargo: string, admin?: boolean) => isProfessorCargo(cargo) || !!admin;
 async function technicalPassword() {
   const { randomBytes } = await import("node:crypto");
   return randomBytes(48).toString("base64url");
@@ -89,7 +92,7 @@ const MODULE_KEYS = [
 ] as const;
 
 
-const SENHA_REPETIDA_MSG = "Esta senha já está em uso por outro professor. Escolha outra senha de 6 dígitos para este professor — cada professor precisa de uma senha diferente, senão a catraca reconhece a pessoa errada.";
+const SENHA_REPETIDA_MSG = "Esta senha já está em uso por outro professor ou administrador. Escolha outra senha de 6 dígitos — cada um precisa de uma senha diferente, senão a catraca reconhece a pessoa errada.";
 
 /** Trava: dois professores nao podem ter a mesma senha (sistema/catraca),
  *  nem a senha do professor pode coincidir com a senha da catraca ou a
@@ -119,7 +122,7 @@ async function assertProfessorPasswordAvailable(
     .limit(1);
   if (clashError) throw new Error("Não foi possível conferir se a senha já está em uso. Tente novamente.");
   if ((clash ?? []).length) {
-    throw new Error("Esta senha já está em uso por um aluno (senha da catraca ou matrícula). Escolha outra senha de 6 dígitos para este professor, senão a catraca reconhece a pessoa errada.");
+    throw new Error("Esta senha já está em uso por um aluno (senha da catraca ou matrícula). Escolha outra senha de 6 dígitos, senão a catraca reconhece a pessoa errada.");
   }
 }
 
@@ -138,7 +141,7 @@ export const assertCatracaPasswordNotProfessor = createServerFn({ method: "POST"
       const users = listed?.users ?? [];
       for (const u of users) {
         if ((u.app_metadata as { catraca_password?: string } | undefined)?.catraca_password === data.password) {
-          throw new Error("Esta senha da catraca já está em uso por um professor. Escolha outra senha para este aluno, senão a catraca reconhece a pessoa errada.");
+          throw new Error("Esta senha da catraca já está em uso por um professor ou administrador. Escolha outra senha para este aluno, senão a catraca reconhece a pessoa errada.");
         }
       }
       if (users.length < 1000) break;
@@ -162,12 +165,13 @@ export const createEmployee = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     await assertAdmin(context as never);
-    // Professor: uma senha so (6 digitos) vale para o sistema e para a catraca.
-    if (isProfessorCargo(data.cargo) && !/^\d{6}$/.test(data.password)) {
-      throw new Error("Professor: a senha deve ter 6 dígitos — a mesma vale para entrar no sistema e para a catraca.");
+    // Professor/administrador: uma senha so (6 digitos) vale para o
+    // sistema e para a catraca.
+    if (hasCatracaPassword(data.cargo, data.admin) && !/^\d{6}$/.test(data.password)) {
+      throw new Error("Professor/administrador: a senha deve ter 6 dígitos — a mesma vale para entrar no sistema e para a catraca.");
     }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    if (isProfessorCargo(data.cargo)) {
+    if (hasCatracaPassword(data.cargo, data.admin)) {
       await assertProfessorPasswordAvailable(supabaseAdmin, data.password);
     }
     const email = data.email || `equipe-${crypto.randomUUID().slice(0, 8)}@equipe.altfitness.com.br`;
@@ -175,7 +179,7 @@ export const createEmployee = createServerFn({ method: "POST" })
       email,
       password: await technicalPassword(),
       email_confirm: true,
-      app_metadata: { kind: "staff", pin_hash: await hashPin(data.password), ...(isProfessorCargo(data.cargo) ? { catraca_password: data.password } : {}) },
+      app_metadata: { kind: "staff", pin_hash: await hashPin(data.password), ...(hasCatracaPassword(data.cargo, data.admin) ? { catraca_password: data.password } : {}) },
       user_metadata: { kind: "staff", full_name: data.full_name, cargo: data.cargo },
     });
     if (error || !created.user) throw new Error(error?.message.includes("already") ? "Este e-mail já está cadastrado." : error?.message ?? "Erro ao criar");
@@ -235,23 +239,23 @@ export const updateEmployee = createServerFn({ method: "POST" })
     // vez ao salvar, para ela passar a valer tambem na catraca.
     const { data: current } = await supabaseAdmin.auth.admin.getUserById(data.userId);
     const currentMeta = { ...((current.user?.app_metadata ?? {}) as Record<string, unknown>) };
-    if (isProfessorCargo(data.cargo)) {
+    if (hasCatracaPassword(data.cargo, data.admin)) {
       if (data.password && !/^\d{6}$/.test(data.password)) {
-        throw new Error("Professor: a senha deve ter 6 dígitos — a mesma vale para entrar no sistema e para a catraca.");
+        throw new Error("Professor/administrador: a senha deve ter 6 dígitos — a mesma vale para entrar no sistema e para a catraca.");
       }
       if (!data.password && !currentMeta["catraca_password"]) {
-        throw new Error("Professor: preencha a senha de 6 dígitos (a mesma do sistema) para ela valer também na catraca.");
+        throw new Error("Professor/administrador: preencha a senha de 6 dígitos (a mesma do sistema) para ela valer também na catraca.");
       }
       const effectivePassword = data.password || String(currentMeta["catraca_password"] ?? "");
       if (/^\d{6}$/.test(effectivePassword)) {
         await assertProfessorPasswordAvailable(supabaseAdmin, effectivePassword, data.userId);
       }
     }
-    if (data.password || (!isProfessorCargo(data.cargo) && currentMeta["catraca_password"])) {
+    if (data.password || (!hasCatracaPassword(data.cargo, data.admin) && currentMeta["catraca_password"])) {
       const meta: Record<string, unknown> = { ...currentMeta, kind: "staff" };
       if (data.password) meta["pin_hash"] = await hashPin(data.password);
-      if (isProfessorCargo(data.cargo) && data.password) meta["catraca_password"] = data.password;
-      if (!isProfessorCargo(data.cargo)) delete meta["catraca_password"];
+      if (hasCatracaPassword(data.cargo, data.admin) && data.password) meta["catraca_password"] = data.password;
+      if (!hasCatracaPassword(data.cargo, data.admin)) delete meta["catraca_password"];
       const { error } = await supabaseAdmin.auth.admin.updateUserById(data.userId, {
         password: await technicalPassword(),
         app_metadata: meta,

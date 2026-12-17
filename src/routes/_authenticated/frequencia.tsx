@@ -135,7 +135,7 @@ function FrequenciaPage() {
             {rows.map((r) => (
               <tr key={r.id} className={`${grid.tr} ${r.allowed ? "" : "bg-destructive/5"}`}>
                 <td className={`${grid.td} tabular-nums`}>{new Date(r.occurred_at).toLocaleTimeString("pt-BR")}</td>
-                <td className={`${grid.td} font-mono`}>{r.students?.matricula ?? r.credential ?? "—"}</td>
+                <td className={`${grid.td} font-mono`}>{r.students?.matricula ?? (String(r.credential ?? "").startsWith("funcionario:") ? "Funcionário" : "—")}</td>
                 <td className={grid.td}>{r.students?.name ?? <span className="text-muted-foreground">Não identificado</span>}</td>
                 <td className={`${grid.td} capitalize`}>{r.direction}</td>
                 <td className={grid.td}>{SOURCE[r.source] ?? r.source}</td>
