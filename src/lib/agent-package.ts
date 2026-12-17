@@ -109,9 +109,10 @@ try {
   try {
    $b = $porta.ReadByte()
   } catch [System.TimeoutException] {
-   if ($buffer.Length -gt 0 -and ((Get-Date)-$ultimo).TotalMilliseconds -gt 1500) {
-    Registrar ("Matricula por tempo esgotado: "+$buffer)
-    try { Invoke-RestMethod -Uri ("http://127.0.0.1:"+$AgentPort+"/identificar") -Method Post -ContentType "application/json" -Body (@{credential=$buffer;source="sko12-serial"} | ConvertTo-Json) | Out-Null } catch { Registrar ("Falha ao enviar ao agente: "+$_.Exception.Message) }
+   # Sem envio automatico por tempo: so a tecla verde de confirmacao envia.
+   # Digitacao abandonada e apenas limpa depois de 20s, sem liberar nada.
+   if ($buffer.Length -gt 0 -and ((Get-Date)-$ultimo).TotalMilliseconds -gt 20000) {
+    Registrar ("Digitacao abandonada limpa sem confirmacao (tecla verde nao apertada): "+$buffer)
     $buffer = ""
    }
    continue
@@ -123,7 +124,7 @@ try {
   if ($b -ge 48 -and $b -le 57) { $buffer += [char]$b }
   elseif ($b -eq 13 -or $b -eq 10 -or $chr -eq "#" -or $chr -eq "E") {
    if ($buffer.Length -gt 0) {
-    Registrar ("Matricula digitada: "+$buffer)
+    Registrar ("Confirmacao recebida (tecla verde, byte 0x"+$hex+"). Matricula digitada: "+$buffer)
     try { Invoke-RestMethod -Uri ("http://127.0.0.1:"+$AgentPort+"/identificar") -Method Post -ContentType "application/json" -Body (@{credential=$buffer;source="sko12-serial"} | ConvertTo-Json) | Out-Null } catch { Registrar ("Falha ao enviar ao agente: "+$_.Exception.Message) }
     $buffer = ""
    }
@@ -312,7 +313,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-serial-24";
+export const AGENT_BUILD = "sko12-serial-25";
 
 export const OUTDATED_AGENT_MESSAGE =
   "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +

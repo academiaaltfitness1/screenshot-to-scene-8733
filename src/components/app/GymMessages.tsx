@@ -402,7 +402,7 @@ export function BirthdayEntryPrompt() {
   });
 
   useEffect(() => {
-    if (!birthdays.length) return;
+    if (!birthdays.length || studentScreen) return;
     let cancelled = false;
     async function check() {
       try {
@@ -428,9 +428,9 @@ export function BirthdayEntryPrompt() {
       } catch { /* agente fechado */ }
     }
     void check();
-    const timer = window.setInterval(check, 2000);
+    const timer = window.setInterval(() => { if (!document.hidden) void check(); }, 5000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [birthdays]);
+  }, [birthdays, studentScreen]);
 
   if (!queue.length || studentScreen) return null;
   const speakBirthday = (item: { id: string; name: string }) => {

@@ -30,7 +30,7 @@ var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
 var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-24";
+var AGENT_BUILD = "sko12-serial-25";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -226,14 +226,16 @@ function api(method, route, body) {
     return r.json();
   });
 }
+var lastSyncErrorLogAt = 0;
 function sync(onlyCommands) {
   return api("GET", "/api/public/agent/sync" + (onlyCommands ? "?only=commands" : ""))
     .then(function (data) {
       if (!online) log("Internet OK - sincronizado com a nuvem.");
       online = true;
       if (!onlyCommands) {
-        cache = { settings: data.settings, students: data.students };
-        writeJson(CACHE_FILE, cache);
+        var newCache = { settings: data.settings, students: data.students };
+        if (JSON.stringify(newCache) !== JSON.stringify(cache)) { cache = newCache; writeJson(CACHE_FILE, cache); }
+        else cache = newCache;
       }
       var commandIds = [];
       (data.commands || []).forEach(function (command) {
@@ -247,7 +249,10 @@ function sync(onlyCommands) {
       return ack.then(flushQueue);
     })
     .catch(function (e) {
-      log("Falha na sincronizacao com a API ALT FITNESS (" + e.message + "). Verifique system_url e token do agente; usando a copia local dos alunos.");
+      if (Date.now() - lastSyncErrorLogAt > 60000) {
+        lastSyncErrorLogAt = Date.now();
+        log("Falha na sincronizacao com a API ALT FITNESS (" + e.message + "). Verifique system_url e token do agente; usando a copia local dos alunos.");
+      }
       online = false;
     });
 }
@@ -257,15 +262,18 @@ function pushEvent(ev) {
   flushQueue();
   keepSko12TecladoAlive();
 }
+var flushingQueue = false;
 function flushQueue() {
-  if (!queue.length) return Promise.resolve();
+  if (!queue.length || flushingQueue) return Promise.resolve();
+  flushingQueue = true;
   var sending = queue.slice(0, 200);
   return api("POST", "/api/public/agent/events", { events: sending })
     .then(function () {
       queue = queue.slice(sending.length);
       writeJson(QUEUE_FILE, queue);
     })
-    .catch(function () {});
+    .catch(function () {})
+    .then(function () { flushingQueue = false; if (queue.length) flushQueue(); });
 }
 
 /* ---------------- Protocolo Henry (TCP) ----------------
@@ -328,7 +336,7 @@ function somAcesso(liberado) {
     }
   }
   var arquivo = path.join(DIR, liberado ? "som-liberado.wav" : "som-bloqueado.wav");
-  try { fs.writeFileSync(arquivo, dados); } catch (e) { return; }
+  try { if (!fs.existsSync(arquivo) || fs.statSync(arquivo).size !== dados.length) fs.writeFileSync(arquivo, dados); } catch (e) { return; }
   childProcess.execFile("powershell.exe",
     ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
      "(New-Object System.Media.SoundPlayer '" + arquivo.replace(/'/g, "''") + "').PlaySync()"],
@@ -640,6 +648,7 @@ var sko12 = { running: false, startedByAgent: false, alreadyOpen: false, pid: nu
 var sko12Child = null;
 var sko12InputChild = null;
 var sko12InputLastStart = 0;
+var sko12InputBackoffMs = 5000;
 var sko12InputStatus = { running: false, error: null, device: String(CONFIG.sko12_hid_device || "VID_03EB&PID_2421") };
 var sko12Checking = false;
 var sko12Waiters = [];
@@ -763,7 +772,7 @@ function ensureSko12Teclado(manual, callback) {
 function keepSko12TecladoAlive() {
   if (sko12Modo === "alt") return;
   if (!sko12Enabled() || CONFIG.sko12_auto_ativar === false) return;
-  if (Date.now() - sko12LastKeepAlive < 5000) return;
+  if (Date.now() - sko12LastKeepAlive < 15000) return;
   sko12LastKeepAlive = Date.now();
   ensureSko12Teclado(false);
 }
@@ -775,7 +784,7 @@ function ensureSko12InputCapture() {
   if (process.platform !== "win32" || CONFIG.sko12_input_capture === false) return;
   if (sko12InputChild && sko12InputChild.exitCode === null && sko12InputChild.signalCode === null) return;
   var now = Date.now();
-  if (now - sko12InputLastStart < 5000) return;
+  if (now - sko12InputLastStart < sko12InputBackoffMs) return;
   sko12InputLastStart = now;
   var script = path.join(DIR, "sko12-rawinput.ps1");
   if (!fs.existsSync(script)) {
@@ -801,7 +810,12 @@ function ensureSko12InputCapture() {
   child.once("exit", function (code) {
     if (sko12InputChild === child) sko12InputChild = null;
     sko12InputStatus.running = false;
-    if (code !== 0) { sko12InputStatus.error = "Capturador HID encerrou com codigo " + code; log("SKO-12: " + sko12InputStatus.error + ". Nova tentativa automatica em 5 segundos."); }
+    // Saida rapida repetida (ex.: dispositivo ausente) nao pode respawnar
+    // PowerShell compilando C# a cada 5s e pesar o computador da recepcao:
+    // a espera dobra ate 2 minutos e volta ao normal se rodar por 1 minuto.
+    if (Date.now() - sko12InputLastStart < 60000) sko12InputBackoffMs = Math.min(sko12InputBackoffMs * 2, 120000);
+    else sko12InputBackoffMs = 5000;
+    if (code !== 0) { sko12InputStatus.error = "Capturador HID encerrou com codigo " + code; log("SKO-12: " + sko12InputStatus.error + ". Nova tentativa automatica em " + Math.round(sko12InputBackoffMs / 1000) + " segundos."); }
   });
 }
 function ensureNumLock() {
@@ -827,7 +841,7 @@ function sko12AutoStartEnabled() {
 if (sko12AutoStartEnabled()) {
   log('SKO-12: conferindo o scaTeclado.exe na abertura do agente (' + sko12ExePath() + ').');
   setTimeout(function () { ensureSko12Teclado(false); }, 1500);
-  setInterval(function () { if (sko12Modo !== "alt") ensureSko12Teclado(false); }, 15000);
+  setInterval(function () { if (sko12Modo !== "alt") ensureSko12Teclado(false); }, 30000);
   ensureSko12InputCapture();
   setInterval(ensureSko12InputCapture, 5000);
 }

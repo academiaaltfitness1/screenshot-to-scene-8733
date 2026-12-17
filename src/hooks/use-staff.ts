@@ -60,6 +60,6 @@ export const settingsQuery = queryOptions({
     return data;
   },
   // Keep the desktop footer's agent heartbeat current without requiring a manual F5.
-  refetchInterval: 10_000,
-  refetchIntervalInBackground: true,
+  refetchInterval: 30_000,
+  refetchIntervalInBackground: false,
 });

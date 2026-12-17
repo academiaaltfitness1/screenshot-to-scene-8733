@@ -49,10 +49,12 @@ function getSko12Digit(event: { key: string; code: string }): string | null {
 function CatracaPage() {
   const qc = useQueryClient();
   const { staff } = useStaff();
-  const { data, isLoading } = useQuery({ ...settingsQuery, refetchInterval: 10_000 });
+  const [monitorAluno, setMonitorAluno] = useState(() => { try { return sessionStorage.getItem("alt-monitor-aluno") === "1" || new URLSearchParams(window.location.search).get("tela") === "aluno"; } catch { return false; } });
+  // Na janela do aluno as configuracoes mudam raramente: consultar a cada
+  // 30s em vez de 10s alivia o computador da recepcao sem mudar o uso.
+  const { data, isLoading } = useQuery({ ...settingsQuery, refetchInterval: monitorAluno ? 30_000 : 10_000 });
   const [f, setF] = useState<Partial<Settings>>({});
   const [cameraActive, setCameraActive] = useState(false);
-  const [monitorAluno, setMonitorAluno] = useState(() => { try { return sessionStorage.getItem("alt-monitor-aluno") === "1" || new URLSearchParams(window.location.search).get("tela") === "aluno"; } catch { return false; } });
   useEffect(() => {
     try { sessionStorage.setItem("alt-monitor-aluno", monitorAluno ? "1" : "0"); } catch { /* ignore */ }
     window.dispatchEvent(new Event("alt-monitor-aluno"));

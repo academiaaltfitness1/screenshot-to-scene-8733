@@ -23,12 +23,27 @@ export const Route = createFileRoute("/api/public/agent/sync")({
         // Heartbeat must depend only on agent_last_seen, which exists in the base schema.
         // agent_version was added by a later migration and must not prevent the online signal
         // from updating when that optional column is absent or its schema cache is stale.
-        const { data: heartbeat, error: heartbeatError } = await (db as any)
-          .from("settings")
-          .update({ agent_last_seen: new Date().toISOString() })
-          .eq("id", 1)
-          .select("id")
-          .maybeSingle();
+        // Sync de comandos roda a cada 5s: nao gravar heartbeat toda vez
+        // (update constante pesa o banco e dispara refetch no site).
+        // So atualiza se o ultimo sinal tiver mais de 45s.
+        let heartbeat: any = null;
+        let heartbeatError: any = null;
+        if (onlyCommands) {
+          const { data: current, error: currentError } = await (db as any)
+            .from("settings").select("id, agent_last_seen").eq("id", 1).maybeSingle();
+          heartbeatError = currentError;
+          heartbeat = current;
+          const lastSeen = current?.agent_last_seen ? new Date(current.agent_last_seen).getTime() : 0;
+          if (current && Date.now() - lastSeen > 45_000) {
+            const upd = await (db as any).from("settings")
+              .update({ agent_last_seen: new Date().toISOString() }).eq("id", 1).select("id").maybeSingle();
+            heartbeat = upd.data; heartbeatError = upd.error;
+          }
+        } else {
+          const upd = await (db as any).from("settings")
+            .update({ agent_last_seen: new Date().toISOString() }).eq("id", 1).select("id").maybeSingle();
+          heartbeat = upd.data; heartbeatError = upd.error;
+        }
         if (heartbeatError) {
           console.error("[agent/sync] heartbeat update failed:", heartbeatError.message);
           return Response.json({ error: "heartbeat_update_failed" }, { status: 500 });
@@ -89,16 +104,14 @@ export const Route = createFileRoute("/api/public/agent/sync")({
         // foi cadastrado por Alunos continua na lista acima, igual.
         const staffProfessors: any[] = [];
         if ((profiles ?? []).length) {
+          // Busca so os professores (poucos), sem listar todos os usuarios
+          // do sistema a cada sync completo do agente.
           const catracaByUser = new Map<string, string>();
-          for (let page = 1; page <= 10; page++) {
-            const { data: listed, error: listError } = await (db as any).auth.admin.listUsers({ page, perPage: 1000 });
-            if (listError || !listed?.users?.length) break;
-            for (const u of listed.users) {
-              const pw = (u.app_metadata as any)?.catraca_password;
-              if (typeof pw === "string" && /^\d{6}$/.test(pw)) catracaByUser.set(u.id, pw);
-            }
-            if (listed.users.length < 1000) break;
-          }
+          await Promise.all((profiles ?? []).map(async (prof: any) => {
+            const { data: got } = await (db as any).auth.admin.getUserById(prof.id);
+            const pw = (got?.user?.app_metadata as any)?.catraca_password;
+            if (typeof pw === "string" && /^\d{6}$/.test(pw)) catracaByUser.set(prof.id, pw);
+          }));
           for (const prof of profiles ?? []) {
             const pw = catracaByUser.get(prof.id);
             if (!pw) continue; // professor antigo sem senha de catraca: salvar em Funcionarios preenchendo a senha
