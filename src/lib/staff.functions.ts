@@ -88,6 +88,64 @@ const MODULE_KEYS = [
   "pagar", "caixa", "avaliacao", "treinos", "sistema", "backup", "catraca", "relatorios", "comunicados",
 ] as const;
 
+
+const SENHA_REPETIDA_MSG = "Esta senha já está em uso por outro professor. Escolha outra senha de 6 dígitos para este professor — cada professor precisa de uma senha diferente, senão a catraca reconhece a pessoa errada.";
+
+/** Trava: dois professores nao podem ter a mesma senha (sistema/catraca),
+ *  nem a senha do professor pode coincidir com a senha da catraca ou a
+ *  matricula de um aluno, senao o teclado de senhas reconhece a pessoa
+ *  errada. Nao expoe a senha de ninguem na mensagem. */
+async function assertProfessorPasswordAvailable(
+  supabaseAdmin: any,
+  password: string,
+  excludeUserId?: string,
+) {
+  for (let page = 1; page <= 10; page++) {
+    const { data: listed, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw new Error("Não foi possível conferir se a senha já está em uso. Tente novamente.");
+    const users = listed?.users ?? [];
+    for (const u of users) {
+      if (excludeUserId && u.id === excludeUserId) continue;
+      if ((u.app_metadata as { catraca_password?: string } | undefined)?.catraca_password === password) {
+        throw new Error(SENHA_REPETIDA_MSG);
+      }
+    }
+    if (users.length < 1000) break;
+  }
+  const { data: clash, error: clashError } = await supabaseAdmin
+    .from("student_overview")
+    .select("id")
+    .or(`access_password.eq.${password},matricula.eq.${password}`)
+    .limit(1);
+  if (clashError) throw new Error("Não foi possível conferir se a senha já está em uso. Tente novamente.");
+  if ((clash ?? []).length) {
+    throw new Error("Esta senha já está em uso por um aluno (senha da catraca ou matrícula). Escolha outra senha de 6 dígitos para este professor, senão a catraca reconhece a pessoa errada.");
+  }
+}
+
+/** Usado pelo cadastro de alunos: a senha da catraca do aluno nao pode ser
+ *  igual a senha de um professor de Funcionarios. */
+export const assertCatracaPasswordNotProfessor = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z.object({ password: z.string().trim().min(1).max(20) }).parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    for (let page = 1; page <= 10; page++) {
+      const { data: listed, error } = await (supabaseAdmin as any).auth.admin.listUsers({ page, perPage: 1000 });
+      if (error) throw new Error("Não foi possível conferir se a senha já está em uso. Tente novamente.");
+      const users = listed?.users ?? [];
+      for (const u of users) {
+        if ((u.app_metadata as { catraca_password?: string } | undefined)?.catraca_password === data.password) {
+          throw new Error("Esta senha da catraca já está em uso por um professor. Escolha outra senha para este aluno, senão a catraca reconhece a pessoa errada.");
+        }
+      }
+      if (users.length < 1000) break;
+    }
+    return { ok: true };
+  });
+
 export const createEmployee = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
@@ -109,6 +167,9 @@ export const createEmployee = createServerFn({ method: "POST" })
       throw new Error("Professor: a senha deve ter 6 dígitos — a mesma vale para entrar no sistema e para a catraca.");
     }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    if (isProfessorCargo(data.cargo)) {
+      await assertProfessorPasswordAvailable(supabaseAdmin, data.password);
+    }
     const email = data.email || `equipe-${crypto.randomUUID().slice(0, 8)}@equipe.altfitness.com.br`;
     const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
       email,
@@ -180,6 +241,10 @@ export const updateEmployee = createServerFn({ method: "POST" })
       }
       if (!data.password && !currentMeta["catraca_password"]) {
         throw new Error("Professor: preencha a senha de 6 dígitos (a mesma do sistema) para ela valer também na catraca.");
+      }
+      const effectivePassword = data.password || String(currentMeta["catraca_password"] ?? "");
+      if (/^\d{6}$/.test(effectivePassword)) {
+        await assertProfessorPasswordAvailable(supabaseAdmin, effectivePassword, data.userId);
       }
     }
     if (data.password || (!isProfessorCargo(data.cargo) && currentMeta["catraca_password"])) {

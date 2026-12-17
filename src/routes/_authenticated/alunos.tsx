@@ -1,4 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { assertCatracaPasswordNotProfessor } from "@/lib/staff.functions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
@@ -185,8 +187,13 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
   const set = <K extends keyof Student>(k: K, v: Student[K] | null) => setF((p) => ({ ...p, [k]: v }));
   const isNew = !f.id;
 
+  const checkCatracaPassword = useServerFn(assertCatracaPasswordNotProfessor);
   const save = useMutation({
     mutationFn: async () => {
+      // Trava: senha da catraca do aluno nao pode ser igual a de professor.
+      if ((f.access_password ?? "").trim()) {
+        await checkCatracaPassword({ data: { password: (f.access_password ?? "").trim() } });
+      }
       if (!f.name?.trim()) throw new Error(isProfessor ? "Informe o nome do professor." : "Informe o nome do aluno.");
       if (isProfessor && (f.access_password ?? "").replace(/\D/g, "").length < 4) throw new Error("Informe a senha da catraca do professor (mínimo 4 números), na aba Acesso / Catraca.");
       const payload = {
