@@ -76,9 +76,14 @@ function FuncionariosPage() {
       module="funcionarios"
       actions={
         staff?.isAdmin && (
-          <Button size="sm" variant="accent" onClick={() => setEdit({ cargo: "Recepção", active: true, permissions: PRESETS["Recepção"] ?? [], isAdmin: false })}>
-            <Plus /> Novo funcionário
-          </Button>
+          <>
+            <Button size="sm" variant="outline" onClick={() => setEdit({ cargo: "Professor", active: true, permissions: PRESETS["Professor"] ?? [], isAdmin: false })}>
+              <Plus /> Novo professor
+            </Button>
+            <Button size="sm" variant="accent" onClick={() => setEdit({ cargo: "Recepção", active: true, permissions: PRESETS["Recepção"] ?? [], isAdmin: false })}>
+              <Plus /> Novo funcionário
+            </Button>
+          </>
         )
       }
     >
@@ -97,7 +102,7 @@ function FuncionariosPage() {
           {rows.map((e) => (
             <tr key={e.id} className={`${grid.tr} ${staff?.isAdmin ? "cursor-pointer" : ""}`} onClick={() => staff?.isAdmin && setEdit(e)}>
               <td className={`${grid.td} font-semibold`}>{e.full_name}</td>
-              <td className={grid.td}>{e.cargo}</td>
+              <td className={grid.td}>{e.cargo}{/professor/i.test(e.cargo) && <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-bold text-primary-deep">CATRACA ILIMITADA</span>}</td>
               <td className={grid.td}>
                 {e.isAdmin ? (
                   <Badge variant="accent">
@@ -127,6 +132,7 @@ function EmpDialog({ emp, onClose, selfId }: { emp: Partial<Emp> & { password?: 
   const update = useServerFn(updateEmployee);
   const del = useServerFn(deleteEmployee);
   const isNew = !f.id;
+  const isProfessor = /professor/i.test(f.cargo ?? "");
   const perms = new Set(f.permissions ?? []);
 
   const toggle = (k: ModuleKey) => {
@@ -171,7 +177,7 @@ function EmpDialog({ emp, onClose, selfId }: { emp: Partial<Emp> & { password?: 
     },
     onError: (e) => {
       const m = errMsg(e);
-      toast.error(m.includes("password") || m.includes("String must") ? "Confira nome (mín. 2 letras) e senha (mín. 6 caracteres)." : m);
+      toast.error(m.includes("Professor:") ? m : m.includes("password") || m.includes("String must") ? "Confira nome (mín. 2 letras) e senha (professor: 6 dígitos; demais: mín. 6 caracteres)." : m);
     },
   });
 
@@ -192,7 +198,7 @@ function EmpDialog({ emp, onClose, selfId }: { emp: Partial<Emp> & { password?: 
       <DialogContent className="max-h-[92vh] max-w-2xl overflow-auto">
         <DialogHeader>
           <DialogTitle>{isNew ? "Novo funcionário" : f.full_name}</DialogTitle>
-          <DialogDescription>O funcionário entra escolhendo o nome na lista da tela de entrada e digitando a senha.</DialogDescription>
+          <DialogDescription>{isProfessor ? "Professor é cadastrado aqui, em Funcionários: uma senha só, de 6 dígitos, vale para entrar no sistema e para a catraca (acesso ilimitado, sem plano nem vencimento)." : "O funcionário entra escolhendo o nome na lista da tela de entrada e digitando a senha."}</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Nome">
@@ -218,8 +224,9 @@ function EmpDialog({ emp, onClose, selfId }: { emp: Partial<Emp> & { password?: 
               <Input type="email" value={f.emailNew ?? ""} onChange={(e) => setF({ ...f, emailNew: e.target.value })} />
             </Field>
           )}
-          <Field label={isNew ? "Senha (mín. 6)" : "Nova senha (deixe em branco p/ manter)"}>
-            <Input type="password" autoComplete="new-password" minLength={6} maxLength={100} value={f.password ?? ""} onChange={(e) => setF({ ...f, password: e.target.value })} />
+          <Field label={isProfessor ? (isNew ? "Senha do professor — sistema e catraca (6 dígitos)" : "Senha do professor — sistema e catraca (6 dígitos; em branco mantém)") : isNew ? "Senha (mín. 6)" : "Nova senha (deixe em branco p/ manter)"}>
+            <Input type="password" autoComplete="new-password" minLength={6} maxLength={isProfessor ? 6 : 100} inputMode={isProfessor ? "numeric" : undefined} placeholder={isProfessor ? "6 números" : undefined} value={f.password ?? ""} onChange={(e) => setF({ ...f, password: isProfessor ? e.target.value.replace(/\D/g, "").slice(0, 6) : e.target.value })} />
+            {isProfessor && <p className="mt-1 text-xs text-muted-foreground">A mesma senha entra no sistema e libera a catraca no teclado de senhas, ilimitado. Professor antigo: preencha a senha uma vez ao salvar para ativar a catraca.</p>}
           </Field>
           <div className="flex items-center gap-6 sm:col-span-2">
             <label className="flex items-center gap-2 text-sm">

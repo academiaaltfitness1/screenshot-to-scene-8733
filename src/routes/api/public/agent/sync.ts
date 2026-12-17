@@ -40,8 +40,8 @@ export const Route = createFileRoute("/api/public/agent/sync")({
         if (onlyCommands) return Response.json({ commands: cmds });
 
         // Regra de acessos: aluno tem 2 acessos por dia (entrada + saida);
-        // professores/funcionarios ilimitados (matriculas configuradas no
-        // agente pela tela Catraca). A contagem de hoje vem da frequencia
+        // professor de Funcionarios ilimitado (senha unica sistema/catraca),
+        // idem matriculas configuradas no agente pela tela Catraca. A contagem de hoje vem da frequencia
         // ja registrada, para o agente nao zerar se reiniciar/reinstalar.
         const startOfDaySaoPaulo = (() => {
           const parts = new Intl.DateTimeFormat("en-CA", {
@@ -50,22 +50,26 @@ export const Route = createFileRoute("/api/public/agent/sync")({
           return new Date(parts + "T00:00:00-03:00").toISOString();
         })();
 
-        const [{ data: settings }, { data: students }, { data: qrSecrets }, { data: todayAccess }] = await Promise.all([
+        const [{ data: settings }, { data: students }, { data: qrSecrets }, { data: todayAccess }, { data: profiles }] = await Promise.all([
           (db as any).from("settings").select("tolerance_days, turnstile_ip, turnstile_port, release_seconds, block_inactive, welcome_message, allow_card, allow_matricula, allow_password, allow_qrcode, allow_sko12, allow_face, dynamic_qr_enabled").eq("id", 1).single(),
           db.from("student_overview").select("id, matricula, name, status, access_password, card_number, qr_code, valid_until, overdue_since, notes").limit(5000),
           db.from("student_qr_secrets").select("student_id, secret"),
-          db.from("attendance").select("student_id")
+          db.from("attendance").select("student_id, credential")
             .eq("allowed", true)
             .gte("occurred_at", startOfDaySaoPaulo)
             .not("student_id", "is", null)
             .limit(10000),
+          db.from("profiles").select("id, full_name, cargo, active").ilike("cargo", "%professor%"),
         ]);
 
         // This private, agent-token-protected endpoint is the only client allowed to receive QR secrets.
         const secretByStudent = new Map((qrSecrets ?? []).map((row) => [row.student_id, row.secret]));
         const accessTodayByStudent = new Map<string, number>();
+        const accessTodayByCredential = new Map<string, number>();
         for (const row of todayAccess ?? []) {
           if (row.student_id) accessTodayByStudent.set(row.student_id, (accessTodayByStudent.get(row.student_id) ?? 0) + 1);
+          const cred = (row as any).credential as string | null;
+          if (cred) accessTodayByCredential.set(cred, (accessTodayByCredential.get(cred) ?? 0) + 1);
         }
         const agentStudents = (students ?? []).map((student) => ({
           ...student,
@@ -79,9 +83,48 @@ export const Route = createFileRoute("/api/public/agent/sync")({
           unlimited_access: /professor|funcion[aá]rio|acesso ilimitado/i.test(String((student as any).notes ?? "")),
         }));
 
+        // Professor cadastrado em Funcionarios: uma senha so (6 digitos)
+        // vale para o sistema e para a catraca. Ele vai ao agente como
+        // cadastro ilimitado (sem plano/vencimento/limite diario); quem ja
+        // foi cadastrado por Alunos continua na lista acima, igual.
+        const staffProfessors: any[] = [];
+        if ((profiles ?? []).length) {
+          const catracaByUser = new Map<string, string>();
+          for (let page = 1; page <= 10; page++) {
+            const { data: listed, error: listError } = await (db as any).auth.admin.listUsers({ page, perPage: 1000 });
+            if (listError || !listed?.users?.length) break;
+            for (const u of listed.users) {
+              const pw = (u.app_metadata as any)?.catraca_password;
+              if (typeof pw === "string" && /^\d{6}$/.test(pw)) catracaByUser.set(u.id, pw);
+            }
+            if (listed.users.length < 1000) break;
+          }
+          for (const prof of profiles ?? []) {
+            const pw = catracaByUser.get(prof.id);
+            if (!pw) continue; // professor antigo sem senha de catraca: salvar em Funcionarios preenchendo a senha
+            staffProfessors.push({
+              id: prof.id,
+              staff: true,
+              matricula: "FUNC-" + String(prof.id).slice(0, 8),
+              name: prof.full_name,
+              status: prof.active ? "ativo" : "inativo",
+              access_password: pw,
+              card_number: null,
+              qr_code: null,
+              qr_secret: null,
+              valid_until: null,
+              overdue_since: null,
+              notes: "[PROFESSOR — Funcionários]",
+              access_today: accessTodayByCredential.get("funcionario:" + prof.id) ?? 0,
+              kind: "professor",
+              unlimited_access: true,
+            });
+          }
+        }
+
         return Response.json({
           settings: { ...(settings ?? {}), daily_access_limit: 2 },
-          students: agentStudents,
+          students: [...agentStudents, ...staffProfessors],
           commands: [],
         });
       },

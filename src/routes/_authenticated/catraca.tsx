@@ -789,7 +789,7 @@ function CatracaPage() {
 
         <section className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-2">
           <h3 className="text-base font-bold sm:col-span-2">Acessos por dia</h3>
-          <p className="text-sm text-muted-foreground sm:col-span-2">Aluno tem 2 acessos por dia (um de entrada e um de saída), valendo para teclado, QR Code e facial. Professor cadastrado como professor (Alunos → Novo professor, com a senha dele) passa ilimitado, sem plano nem vencimento. A lista abaixo continua valendo para outras matrículas ilimitadas. Ao liberar, a tela do aluno mostra piscando “GIRE A CATRACA — SEJA BEM-VINDO!” na entrada e “GIRE A CATRACA — ATÉ LOGO!” na saída.</p>
+          <p className="text-sm text-muted-foreground sm:col-span-2">Aluno tem 2 acessos por dia (um de entrada e um de saída), valendo para teclado, QR Code e facial. Professor cadastrado em Funcionários (cargo Professor, uma senha só de 6 dígitos para o sistema e para a catraca) passa ilimitado, sem plano nem vencimento. A lista abaixo continua valendo para outras matrículas ilimitadas. Ao liberar, a tela do aluno mostra piscando “GIRE A CATRACA — SEJA BEM-VINDO!” na entrada e “GIRE A CATRACA — ATÉ LOGO!” na saída.</p>
           <Field label="Acessos por dia do aluno">
             <Input type="number" min="0" max="20" value={dailyLimit} onChange={(e) => setDailyLimit(e.target.value)} />
           </Field>

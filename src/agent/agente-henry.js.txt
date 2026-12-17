@@ -30,7 +30,7 @@ var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
 var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-23";
+var AGENT_BUILD = "sko12-serial-24";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -94,6 +94,13 @@ function hasUnlimitedAccess(s) {
   var mat = normalizeMatricula(s.matricula);
   for (var i = 0; i < list.length; i++) if (normalizeMatricula(list[i]) === mat) return true;
   return false;
+}
+/* Professor de Funcionarios: a senha unica (sistema e catraca) nunca vai
+ * para o historico; o evento usa student_id nulo (frequencia e de aluno)
+ * e credencial mascarada com o id do funcionario. */
+function eventFor(s, credential, source) {
+  if (s && s.staff) return { student_id: null, credential: "funcionario:" + s.id, source: source === "sko12" ? "teclado" : source };
+  return { student_id: s ? s.id : null, credential: credential, source: source === "sko12" ? "teclado" : source };
 }
 function accessesToday(s) {
   var counts = accessCountsToday();
@@ -368,7 +375,7 @@ function handleMessage(text) {
       accessStudent = Object.assign({}, accessStudent, { status: "ativo" });
     }
     result = checkAccess(accessStudent);
-    ev = { student_id: found.s.id, credential: credential, source: found.source };
+    ev = eventFor(found.s, credential, found.source);
   }
   var direction = String(fields[3] || "1");
   var info = found && result.allowed ? nextAccessInfo(found.s) : null;
@@ -575,7 +582,8 @@ http.createServer(function (req, res) {
           : deny(result.message);
         if (sent) {
           if (result.allowed) registerAccess(student);
-          pushEvent({ student_id: student.id, credential: credential, source: source, allowed: result.allowed, reason: result.allowed ? null : result.message, direction: info ? info.direction : "entrada", occurred_at: new Date().toISOString() });
+          var ev2 = eventFor(student, credential, source);
+          pushEvent({ student_id: ev2.student_id, credential: ev2.credential, source: ev2.source, allowed: result.allowed, reason: result.allowed ? null : result.message, direction: info ? info.direction : "entrada", occurred_at: new Date().toISOString() });
         }
         var identifyResponse = { ok: sent, allowed: result.allowed, name: student.name, message: result.message, direction: info ? info.direction : null, access_number: info ? info.access_number : null };
         if (dupKey) lastIdentify = { key: dupKey, at: Date.now(), response: identifyResponse };

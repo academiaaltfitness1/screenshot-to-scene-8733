@@ -35,6 +35,7 @@ async function verifyPin(pin: string, stored: string) {
   const actual = scryptSync(pin, Buffer.from(saltHex, "hex"), 64);
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
+const isProfessorCargo = (cargo: string) => /professor/i.test(cargo);
 async function technicalPassword() {
   const { randomBytes } = await import("node:crypto");
   return randomBytes(48).toString("base64url");
@@ -103,13 +104,17 @@ export const createEmployee = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     await assertAdmin(context as never);
+    // Professor: uma senha so (6 digitos) vale para o sistema e para a catraca.
+    if (isProfessorCargo(data.cargo) && !/^\d{6}$/.test(data.password)) {
+      throw new Error("Professor: a senha deve ter 6 dígitos — a mesma vale para entrar no sistema e para a catraca.");
+    }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const email = data.email || `equipe-${crypto.randomUUID().slice(0, 8)}@equipe.altfitness.com.br`;
     const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
       email,
       password: await technicalPassword(),
       email_confirm: true,
-      app_metadata: { kind: "staff", pin_hash: await hashPin(data.password) },
+      app_metadata: { kind: "staff", pin_hash: await hashPin(data.password), ...(isProfessorCargo(data.cargo) ? { catraca_password: data.password } : {}) },
       user_metadata: { kind: "staff", full_name: data.full_name, cargo: data.cargo },
     });
     if (error || !created.user) throw new Error(error?.message.includes("already") ? "Este e-mail já está cadastrado." : error?.message ?? "Erro ao criar");
@@ -164,11 +169,27 @@ export const updateEmployee = createServerFn({ method: "POST" })
       throw new Error("Você não pode remover seu próprio acesso de administrador.");
     }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    if (data.password) {
-      const { data: current } = await supabaseAdmin.auth.admin.getUserById(data.userId);
+    // Professor: uma senha so (6 digitos) para sistema e catraca. Professor
+    // antigo (cadastrado antes desta regra) precisa preencher a senha uma
+    // vez ao salvar, para ela passar a valer tambem na catraca.
+    const { data: current } = await supabaseAdmin.auth.admin.getUserById(data.userId);
+    const currentMeta = { ...((current.user?.app_metadata ?? {}) as Record<string, unknown>) };
+    if (isProfessorCargo(data.cargo)) {
+      if (data.password && !/^\d{6}$/.test(data.password)) {
+        throw new Error("Professor: a senha deve ter 6 dígitos — a mesma vale para entrar no sistema e para a catraca.");
+      }
+      if (!data.password && !currentMeta["catraca_password"]) {
+        throw new Error("Professor: preencha a senha de 6 dígitos (a mesma do sistema) para ela valer também na catraca.");
+      }
+    }
+    if (data.password || (!isProfessorCargo(data.cargo) && currentMeta["catraca_password"])) {
+      const meta: Record<string, unknown> = { ...currentMeta, kind: "staff" };
+      if (data.password) meta["pin_hash"] = await hashPin(data.password);
+      if (isProfessorCargo(data.cargo) && data.password) meta["catraca_password"] = data.password;
+      if (!isProfessorCargo(data.cargo)) delete meta["catraca_password"];
       const { error } = await supabaseAdmin.auth.admin.updateUserById(data.userId, {
         password: await technicalPassword(),
-        app_metadata: { ...(current.user?.app_metadata ?? {}), kind: "staff", pin_hash: await hashPin(data.password) },
+        app_metadata: meta,
       });
       if (error) throw new Error(error.message);
     }

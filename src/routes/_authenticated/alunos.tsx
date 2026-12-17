@@ -38,9 +38,9 @@ type Student = Tables<"students">;
 type Overview = Tables<"student_overview">;
 
 const EMPTY: Partial<Student> = { name: "", status: "ativo" };
-// Professor e cadastrado como professor, sem coluna nova no banco: o
-// marcador fica nas observacoes e o sync/agente reconhecem. Professor
-// passa ilimitado na catraca, sem plano nem vencimento, com a senha dele.
+// Professor e cadastrado em Funcionarios (senha unica sistema/catraca).
+// Cadastros antigos de professor feitos aqui em Alunos (marcador nas
+// observacoes) continuam passando ilimitado, sem plano nem vencimento.
 const PROFESSOR_MARK = "[PROFESSOR — acesso ilimitado]";
 const isProfessorNotes = (notes?: string | null) => /professor/i.test(notes ?? "");
 
@@ -116,8 +116,8 @@ function AlunosPage() {
       module="alunos"
       actions={
         <>
-          <Button size="sm" variant="outline" onClick={() => setEditing({ ...EMPTY, notes: PROFESSOR_MARK })}>
-            <Plus /> Novo professor
+          <Button size="sm" variant="outline" title="Professor é cadastrado em Funcionários, com uma senha só para o sistema e para a catraca" onClick={() => navigate({ to: "/funcionarios" })}>
+            <Plus /> Novo professor (em Funcionários)
           </Button>
           <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}>
             <Plus /> Novo aluno
@@ -271,7 +271,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                       <SelectItem value="professor">Professor — acesso ilimitado, sem plano nem vencimento</SelectItem>
                     </SelectContent>
                   </Select>
-                  {isProfessor && <p className="mt-1 text-xs text-muted-foreground">Professor não precisa de plano/matrícula: passa ilimitado na catraca com a matrícula gerada ou com a senha dele (aba Acesso / Catraca), QR Code ou facial.</p>}
+                  {isProfessor && <p className="mt-1 text-xs text-muted-foreground">Professor novo é cadastrado em Funcionários (uma senha só para sistema e catraca). Este cadastro antigo continua passando ilimitado com a matrícula gerada ou a senha dele.</p>}
                 </Field>
                 <Field label="Nome completo" className="sm:col-span-2">
                   <Input value={f.name ?? ""} onChange={(e) => set("name", e.target.value)} autoFocus />
