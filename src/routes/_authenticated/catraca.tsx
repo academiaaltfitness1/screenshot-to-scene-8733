@@ -50,8 +50,8 @@ function CatracaPage() {
   const { staff } = useStaff();
   const { data, isLoading } = useQuery({ ...settingsQuery, refetchInterval: 10_000 });
   const [f, setF] = useState<Partial<Settings>>({});
-  const [cameraActive, setCameraActive] = useState(() => { try { return sessionStorage.getItem("alt-monitor-aluno") === "1"; } catch { return false; } });
-  const [monitorAluno, setMonitorAluno] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [monitorAluno, setMonitorAluno] = useState(() => { try { return sessionStorage.getItem("alt-monitor-aluno") === "1" || new URLSearchParams(window.location.search).get("tela") === "aluno"; } catch { return false; } });
   useEffect(() => {
     try { sessionStorage.setItem("alt-monitor-aluno", monitorAluno ? "1" : "0"); } catch { /* ignore */ }
     window.dispatchEvent(new Event("alt-monitor-aluno"));
@@ -361,7 +361,7 @@ function CatracaPage() {
             <Button size="sm" onClick={() => release.mutate()} disabled={release.isPending}>
               <Unlock /> Liberar catraca remotamente
             </Button>
-            <Button size="sm" variant="outline" onClick={async () => { let feat = "popup=yes"; try { const d = await (window as any).getScreenDetails?.(); const ext = d?.screens?.find((x: any) => !x.isPrimary) || d?.screens?.[1]; if (ext) feat = `popup=yes,left=${ext.availLeft},top=${ext.availTop},width=${ext.availWidth},height=${ext.availHeight}`; } catch {} const w = window.open(window.location.href, "alt-tela-aluno", feat); try { w?.sessionStorage.setItem("alt-monitor-aluno","1"); w?.moveTo(parseInt(feat.match(/left=(-?\d+)/)?.[1]||"0"), parseInt(feat.match(/top=(-?\d+)/)?.[1]||"0")); } catch {} if (!w) setMonitorAluno(true); }}>
+            <Button size="sm" variant="outline" onClick={async () => { let feat = "popup=yes"; try { const d = await (window as any).getScreenDetails?.(); const ext = d?.screens?.find((x: any) => !x.isPrimary) || d?.screens?.[1]; if (ext) feat = `popup=yes,left=${ext.availLeft},top=${ext.availTop},width=${ext.availWidth},height=${ext.availHeight}`; } catch {} const w = window.open(window.location.pathname + "?tela=aluno", "alt-tela-aluno", feat); try { w?.sessionStorage.setItem("alt-monitor-aluno","1"); w?.moveTo(parseInt(feat.match(/left=(-?\d+)/)?.[1]||"0"), parseInt(feat.match(/top=(-?\d+)/)?.[1]||"0")); } catch {} if (!w) setMonitorAluno(true); }}>
               Tela do aluno (2º monitor)
             </Button>
           </div>
