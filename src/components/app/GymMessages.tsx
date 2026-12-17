@@ -4,7 +4,7 @@ import { Cake, Megaphone, Play, Plus, Trash2, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { synthesizeSpeech } from "@/lib/tts.functions";
-import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio } from "@/assets/vozes";
+import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio } from "@/assets/vozes";
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentGain: GainNode | null = null;
@@ -51,6 +51,7 @@ const VOZ1_GRAVADA: Record<string, string> = {
   toalha: toalhaAudio,
   fechamento: fechamentoAudio,
   teste: testeAudio,
+  aniversario: aniversarioAudio,
 };
 export function stopGymVoice() {
   duckMusic("voltar");
@@ -83,6 +84,7 @@ type Config = {
   randomMode: boolean;
   birthdayText: string;
   volume: number;
+  customText?: string;
 };
 
 const DEFAULTS: Config = {
@@ -124,7 +126,12 @@ function loadConfig(): Config {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULTS;
     const parsed = JSON.parse(raw);
-    return { ...DEFAULTS, ...parsed, presets: Array.isArray(parsed.presets) && parsed.presets.length ? parsed.presets : DEFAULTS.presets };
+    const saved: Preset[] = Array.isArray(parsed.presets) ? parsed.presets : [];
+    // Mantem tudo que foi salvo (horario de fechamento, marcacoes, volume,
+    // anuncio automatico) e garante as mensagens padrao que faltarem.
+    const presets = [...saved];
+    for (const d of DEFAULTS.presets) if (!presets.some((x) => x.id === d.id)) presets.push(d);
+    return { ...DEFAULTS, ...parsed, presets: presets.length ? presets : DEFAULTS.presets };
   } catch {
     return DEFAULTS;
   }
@@ -159,8 +166,17 @@ export async function speakGymMessage(text: string, volumePercent = 100) {
 
 export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: boolean; onClose?: () => void }) {
   const [open, setOpen] = useState(defaultOpen);
-  const [config, setConfig] = useState<Config>(() => loadConfig());
-  const [customText, setCustomText] = useState("");
+  const [config, setConfig] = useState<Config>(DEFAULTS);
+  const [configLoaded, setConfigLoaded] = useState(false);
+  const customText = config.customText ?? "";
+  const setCustomText = (text: string) => setConfig((c) => ({ ...c, customText: text }));
+  useEffect(() => {
+    setConfig(loadConfig());
+    setConfigLoaded(true);
+    const onStorage = (e: StorageEvent) => { if (e.key === STORAGE_KEY) setConfig(loadConfig()); };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   const [birthdayName, setBirthdayName] = useState("");
   const lastAutoAt = useRef<number>(
     Number(localStorage.getItem("alt-gym-messages-last-auto") || Date.now()),
@@ -170,8 +186,9 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const autoBag = useRef<string[]>([]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
-  }, [config]);
+    if (!configLoaded) return;
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch { /* ignore */ }
+  }, [config, configLoaded]);
 
   const { data: birthdays = [] } = useQuery({
     queryKey: ["gym-birthdays-today"],
@@ -344,7 +361,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             <Input className="h-8 max-w-64" value={birthdayName} onChange={(e) => setBirthdayName(e.target.value)} placeholder="Nome do aniversariante" />
             <textarea className="min-h-16 rounded border border-border bg-background p-2 text-sm" value={config.birthdayText} onChange={(e) => setConfig((c) => ({ ...c, birthdayText: e.target.value }))} />
             <p className="text-xs text-muted-foreground">Use {"{nome}"} onde a voz deve falar o nome. Prévia: {birthdayMessage}</p>
-            <Button size="sm" variant="accent" className="w-fit" onClick={() => speakGymMessage(birthdayMessage, config.volume)}>
+            <Button size="sm" variant="accent" className="w-fit" onClick={() => { if (config.birthdayText === DEFAULTS.birthdayText && speakRecordedVoice1("aniversario", config.volume)) return; void speakGymMessage(birthdayMessage, config.volume); }}>
               <Play /> Falar feliz aniversário
             </Button>
           </div>
@@ -419,7 +436,9 @@ export function BirthdayEntryPrompt() {
   const speakBirthday = (item: { id: string; name: string }) => {
     const config = loadConfig();
     const firstName = item.name.split(" ")[0] ?? item.name;
-    void speakGymMessage(config.birthdayText.replaceAll("{nome}", firstName), config.volume);
+    if (!(config.birthdayText === DEFAULTS.birthdayText && speakRecordedVoice1("aniversario", config.volume))) {
+      void speakGymMessage(config.birthdayText.replaceAll("{nome}", firstName), config.volume);
+    }
     try {
       const key = `alt-aniversario-enviado-${new Date().toISOString().slice(0, 10)}`;
       const sent = JSON.parse(localStorage.getItem(key) ?? "[]");

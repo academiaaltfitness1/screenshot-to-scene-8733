@@ -28,7 +28,7 @@ var QUEUE_FILE = path.join(DIR, "eventos-pendentes.json");
 var LOG_FILE = path.join(DIR, "agente.log");
 var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-18";
+var AGENT_BUILD = "sko12-serial-19";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -237,7 +237,7 @@ function somAcesso(liberado) {
   if (process.platform !== "win32" || CONFIG.som_liberacao === false) return;
   // Liberado: toque profissional alto em duas notas. Bloqueado: nota unica,
   // baixa e curta, para nao expor o aluno na academia.
-  var notas = liberado ? [[392, 200], [587, 380]] : [[392, 320], [392, 420]];
+  var notas = liberado ? [[392, 200], [587, 380]] : [[392, 380], [392, 380], [392, 560]];
   var taxa = 44100, total = 0, i, j;
   for (i = 0; i < notas.length; i++) total += Math.floor(taxa * notas[i][1] / 1000);
   var dados = Buffer.alloc(44 + total * 2);
@@ -246,12 +246,14 @@ function somAcesso(liberado) {
   dados.writeUInt32LE(taxa, 24); dados.writeUInt32LE(taxa * 2, 28);
   dados.writeUInt16LE(2, 32); dados.writeUInt16LE(16, 34);
   dados.write("data", 36); dados.writeUInt32LE(total * 2, 40);
-  var pos = 44, volume = liberado ? 0.95 : 0.98;
+  var pos = 44, volume = liberado ? 0.95 : 0.99;
   for (i = 0; i < notas.length; i++) {
     var freq = notas[i][0], amostras = Math.floor(taxa * notas[i][1] / 1000);
     for (j = 0; j < amostras; j++) {
       var envelope = Math.min(1, j / 800) * Math.min(1, (amostras - j) / 4000);
-      var valor = Math.round(Math.sin(2 * Math.PI * freq * j / taxa) * 32767 * volume * envelope);
+      var onda = Math.sin(2 * Math.PI * freq * j / taxa);
+      if (!liberado) onda = (onda + 0.55 * Math.sin(4 * Math.PI * freq * j / taxa) + 0.3 * Math.sin(6 * Math.PI * freq * j / taxa)) / 1.85;
+      var valor = Math.round(onda * 32767 * volume * envelope);
       dados.writeInt16LE(valor, pos); pos += 2;
     }
   }
