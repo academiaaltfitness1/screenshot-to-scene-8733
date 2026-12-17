@@ -33,7 +33,7 @@ function loadFaceApi(): Promise<FaceApi> {
       script.async = true;
       script.dataset["altFaceApi"] = "true";
       script.onload = () => window.faceapi ? resolve(window.faceapi) : reject(new Error("Biblioteca facial não inicializou."));
-      script.onerror = () => reject(new Error("Falha ao baixar o módulo facial. Verifique a internet."));
+      script.onerror = () => { faceApiLoading = null; script.remove(); reject(new Error("Falha ao baixar o módulo facial. Verifique a internet e tente novamente.")); };
       document.head.appendChild(script);
     });
   }
@@ -110,6 +110,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
   const blinkRef = useRef(0);
   const candidateRef = useRef<{ label: string; count: number } | null>(null);
   const busyRef = useRef(false);
+  const capturingRef = useRef(false);
   const [mode, setMode] = useState<FaceMode>("register");
   const [cameraActive, setCameraActive] = useState(false);
   const [matricula, setMatricula] = useState(fixedMatricula != null ? String(fixedMatricula) : "");
@@ -118,6 +119,36 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
   const [working, setWorking] = useState(false);
   const [guide, setGuide] = useState("Posicione o rosto em frente à câmera.");
   const [faceBox, setFaceBox] = useState<FaceBox | null>(null);
+  const [statusKind, setStatusKind] = useState<"info" | "success" | "error">("info");
+  const [registered, setRegistered] = useState(false);
+  const [modelsReady, setModelsReady] = useState(false);
+
+  function showStatus(message: string, kind: "info" | "success" | "error" = "info") {
+    setStatus(message);
+    setStatusKind(kind);
+  }
+
+  useEffect(() => {
+    if (fixedMatricula != null) setMatricula(String(fixedMatricula));
+  }, [fixedMatricula]);
+
+  // Mostra se este aluno ja tem facial gravada, sem precisar capturar de novo
+  // para descobrir. Falha de consulta nao bloqueia um novo cadastro.
+  useEffect(() => {
+    if (!registerOnly || fixedMatricula == null) return;
+    let cancelled = false;
+    void (async () => {
+      const { data: student } = await supabase.from("students").select("id,name").eq("matricula", Number(fixedMatricula)).maybeSingle();
+      if (cancelled || !student) return;
+      const { data: template, error } = await (supabase as any).from("student_face_templates").select("student_id,updated_at").eq("student_id", student.id).maybeSingle();
+      if (cancelled || error) return;
+      if (template) {
+        setRegistered(true);
+        showStatus("Reconhecimento facial já cadastrado para " + student.name + ". Para trocar, abra a câmera, confirme a autorização e capture novamente.", "success");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [fixedMatricula, registerOnly]);
 
   useEffect(() => {
     if (!cameraActive) return;
@@ -184,7 +215,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
         } else {
           setStatus("Câmera pronta. Siga a orientação sobre a imagem e capture o rosto.");
           interval = window.setInterval(async () => {
-            if (busyRef.current || !videoRef.current || videoRef.current.readyState < 2) return;
+            if (busyRef.current || capturingRef.current || !videoRef.current || videoRef.current.readyState < 2) return;
             busyRef.current = true;
             try {
               const api = await loadModels();
@@ -192,12 +223,16 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
               if (detections.length === 0) { setFaceBox(null); setGuide("Nenhum rosto encontrado. Posicione o rosto em frente à câmera."); }
               else if (detections.length > 1) { setFaceBox(null); setGuide("Deixe somente o aluno na frente da câmera."); }
               else { setFaceBox(detections[0].box); setGuide(faceGuide(detections[0].box, videoRef.current.videoWidth, videoRef.current.videoHeight)); }
-            } catch { setGuide("Carregando o reconhecimento facial… mantenha o rosto em frente à câmera."); }
+            } catch (error) {
+              const message = error instanceof Error ? error.message : "Não foi possível carregar o módulo facial.";
+              setGuide(message);
+              showStatus(message + " Confira a internet e clique em Abrir câmera novamente.", "error");
+            }
             finally { busyRef.current = false; }
           }, 600);
         }
       } catch (error) {
-        setStatus(cameraErrorMessage(error));
+        showStatus(cameraErrorMessage(error), "error");
         setCameraActive(false);
       }
     }
@@ -214,100 +249,190 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
     blinkRef.current = 0;
     candidateRef.current = null;
     setMode(nextMode);
-    setStatus("Abrindo a câmera…");
+    showStatus("Abrindo a câmera…");
     setGuide("Posicione o rosto em frente à câmera.");
     setFaceBox(null);
     setCameraActive(true);
-    void loadModels().catch((error) => {
-      setStatus((error instanceof Error ? error.message : "Não foi possível carregar o módulo facial.") + " A câmera continua aberta; confira a internet e tente capturar novamente.");
+    void loadModels().then(() => {
+      setModelsReady(true);
+      if (nextMode === "register") showStatus("Câmera e reconhecimento prontos. Confirme a autorização e capture o rosto.");
+    }).catch((error) => {
+      setModelsReady(false);
+      showStatus((error instanceof Error ? error.message : "Não foi possível carregar o módulo facial.") + " A câmera continua aberta; confira a internet e tente capturar novamente.", "error");
     });
   }
 
   async function registerFace() {
-    if (!consent) { setStatus("Confirme primeiro que o aluno recebeu as informações e autorizou o cadastro."); return; }
-    if (!/^\d+$/.test(matricula.trim())) { setStatus("Informe a matrícula numérica do aluno."); return; }
-    if (!videoRef.current || !cameraActive || mode !== "register") { setStatus("Abra a câmera no modo de cadastro antes de capturar."); return; }
+    if (working) return;
+    if (!consent) { showStatus("Falta confirmar a autorização do aluno. Marque a caixinha de autorização para liberar a captura.", "error"); return; }
+    if (!/^\d+$/.test(matricula.trim())) { showStatus("Informe a matrícula numérica do aluno.", "error"); return; }
+    if (!videoRef.current || !cameraActive || mode !== "register") { showStatus("Abra a câmera para cadastro antes de capturar.", "error"); return; }
     setWorking(true);
+    capturingRef.current = true;
+    showStatus("Capturando o rosto… mantenha o aluno olhando para a câmera.");
     try {
+      const video = videoRef.current;
+      if (video.readyState < 2 || !video.videoWidth) throw new Error("A imagem da webcam ainda não chegou. Aguarde aparecer na tela e capture novamente.");
       const api = await loadModels();
-      const detections = await api.detectAllFaces(videoRef.current).withFaceLandmarks().withFaceDescriptors();
-      if (detections.length !== 1) throw new Error(detections.length === 0 ? "Nenhum rosto detectado. Ajuste a iluminação e tente novamente." : "Deixe apenas o aluno na frente da câmera.");
-      const { data: student, error: studentError } = await supabase.from("students").select("id,name,matricula").eq("matricula", Number(matricula)).single();
-      if (studentError || !student) throw new Error("Matrícula não encontrada.");
+      setModelsReady(true);
+      // Espera o ciclo de orientacao terminar para nao rodar duas deteccoes
+      // ao mesmo tempo no mesmo video (isso podia travar/falhar em silencio).
+      for (let i = 0; i < 30 && busyRef.current; i += 1) await new Promise((resolve) => window.setTimeout(resolve, 100));
+
+      let detection: any = null;
+      let lastCount = 0;
+      for (let attempt = 0; attempt < 6 && !detection; attempt += 1) {
+        const options = api.SsdMobilenetv1Options ? new api.SsdMobilenetv1Options({ minConfidence: 0.35 }) : undefined;
+        const detections = await api.detectAllFaces(video, options).withFaceLandmarks().withFaceDescriptors();
+        lastCount = detections.length;
+        if (detections.length === 1 && detections[0].descriptor?.length === 128) detection = detections[0];
+        else if (detections.length > 1) break;
+        else await new Promise((resolve) => window.setTimeout(resolve, 350));
+      }
+      if (!detection) {
+        throw new Error(lastCount > 1
+          ? "Foram encontrados vários rostos. Deixe somente o aluno na frente da câmera e capture novamente."
+          : "Nenhum rosto foi detectado na captura. Melhore a luz, aproxime/afaste conforme a orientação sobre a imagem e tente novamente.");
+      }
+
+      const { data: student, error: studentError } = await supabase.from("students").select("id,name,matricula").eq("matricula", Number(matricula)).maybeSingle();
+      if (studentError) throw new Error("Não foi possível conferir o aluno no banco: " + studentError.message);
+      if (!student) throw new Error("Matrícula não encontrada. Confira o cadastro do aluno.");
       const { data: auth } = await supabase.auth.getUser();
       const { error } = await (supabase as any).from("student_face_templates").upsert({
         student_id: student.id,
-        descriptor: Array.from(detections[0].descriptor as Float32Array),
+        descriptor: Array.from(detection.descriptor as Float32Array),
         consent_at: new Date().toISOString(),
         consent_text_version: CONSENT_VERSION,
         recorded_by: auth.user?.id ?? null,
         updated_at: new Date().toISOString(),
       }, { onConflict: "student_id" });
-      if (error) throw error;
-      setStatus("Cadastro facial registrado para " + student.name + ". A imagem é processada temporariamente no navegador; somente o vetor biométrico é gravado no banco com acesso restrito pela permissão de catraca.");
+      if (error) {
+        const detail = String(error.message ?? error);
+        throw new Error(/row-level security|permission|policy/i.test(detail)
+          ? "O rosto foi capturado, mas o banco recusou a gravação por permissão. Entre com um usuário com permissão de catraca e tente novamente."
+          : "O rosto foi capturado, mas não foi gravado no banco: " + detail);
+      }
+      const { data: saved, error: verifyError } = await (supabase as any).from("student_face_templates")
+        .select("student_id,updated_at").eq("student_id", student.id).maybeSingle();
+      if (verifyError || !saved) throw new Error("A gravação não foi confirmada no banco. Tente capturar novamente; se repetir, avise o administrador.");
+      setRegistered(true);
       setConsent(false);
       setCameraActive(false);
+      setFaceBox(null);
+      showStatus("✓ Cadastro facial registrado e confirmado para " + student.name + ". Ele já pode testar olhando para a câmera na tela do aluno e piscando uma vez.", "success");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Não foi possível cadastrar este rosto.");
+      showStatus(error instanceof Error ? error.message : "Não foi possível cadastrar este rosto.", "error");
     } finally {
+      capturingRef.current = false;
       setWorking(false);
     }
   }
 
   async function removeFace() {
-    if (!/^\d+$/.test(matricula.trim())) { setStatus("Informe a matrícula para remover o cadastro."); return; }
+    if (!/^\d+$/.test(matricula.trim())) { showStatus("Informe a matrícula para remover o cadastro.", "error"); return; }
     if (!window.confirm("Remover o cadastro facial deste aluno?")) return;
     setWorking(true);
     try {
-      const { data: student, error: studentError } = await supabase.from("students").select("id").eq("matricula", Number(matricula)).single();
-      if (studentError || !student) throw new Error("Matrícula não encontrada.");
+      const { data: student, error: studentError } = await supabase.from("students").select("id").eq("matricula", Number(matricula)).maybeSingle();
+      if (studentError) throw new Error("Não foi possível conferir o aluno no banco: " + studentError.message);
+      if (!student) throw new Error("Matrícula não encontrada.");
       const { error } = await (supabase as any).from("student_face_templates").delete().eq("student_id", student.id);
       if (error) throw error;
-      setStatus("Cadastro facial removido. O aluno continua podendo entrar por matrícula, senha ou QR Code.");
+      setRegistered(false);
+      showStatus("Cadastro facial removido. O aluno continua podendo entrar por matrícula, senha ou QR Code.", "success");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Não foi possível remover o cadastro.");
+      showStatus(error instanceof Error ? error.message : "Não foi possível remover o cadastro.", "error");
     } finally {
       setWorking(false);
     }
   }
 
   return (
-    <section className="grid gap-3 rounded-lg border border-border bg-card p-4">
+    <section className="grid gap-2 rounded-lg border border-border bg-card p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="font-bold">Reconhecimento facial</h3>
-          <p className="text-xs text-muted-foreground">Cadastro individual autorizado e identificação pela webcam da recepção.</p>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <h3 className="font-bold leading-tight">Reconhecimento facial</h3>
+          <p className="text-xs text-muted-foreground">Cadastro individual autorizado pela webcam da recepção.</p>
         </div>
-        <Badge variant={enabled ? "success" : "secondary"}>{enabled ? "Experimental ativa" : "Desativada"}</Badge>
-      </div>
-      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-        <Input value={matricula} disabled={fixedMatricula != null} onChange={(event) => setMatricula(event.target.value.replace(/\D/g, "").slice(0, 12))} placeholder="Matrícula do aluno para cadastrar/remover o rosto" inputMode="numeric" />
-        <Button variant="outline" disabled={working || !matricula.trim()} onClick={removeFace}>Remover cadastro facial</Button>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={working} onClick={() => start("register")}>Abrir câmera para cadastro</Button>
-        {!registerOnly && <Button disabled={!enabled || working} onClick={() => start("recognize")}>Iniciar reconhecimento facial</Button>}
-        {cameraActive && <Button variant="destructive" onClick={() => { setCameraActive(false); setFaceBox(null); }}>Parar câmera</Button>}
-      </div>
-      {cameraActive && (
-        <div className="relative mx-auto w-full max-w-xl overflow-hidden rounded-lg bg-black">
-          <video ref={videoRef} className="aspect-[4/3] w-full object-cover" muted playsInline />
-          <FaceBoxOverlay box={faceBox} videoRef={videoRef} />
-          <p className="absolute bottom-2 left-1/2 w-max max-w-[94%] -translate-x-1/2 rounded-full bg-black/80 px-4 py-1.5 text-center text-sm font-bold text-white">{guide}</p>
+        <div className="flex gap-1.5">
+          {registered && <Badge variant="success">Facial cadastrada</Badge>}
+          <Badge variant={enabled ? "success" : "secondary"}>{enabled ? "Ativa" : "Desativada"}</Badge>
         </div>
-      )}
-      {mode === "register" && cameraActive && (
-        <div className="grid gap-2 rounded-md border p-3">
-          <label className="flex items-start gap-2 text-sm">
-            <Checkbox checked={consent} onCheckedChange={(value) => setConsent(value === true)} />
-            <span>Confirmo que o aluno foi informado sobre a finalidade de controle de acesso, que o cadastro é opcional, que existem outras formas de entrada e que ele autorizou expressamente o uso do dado biométrico facial. A autorização pode ser retirada e o cadastro excluído.</span>
-          </label>
-          <p className="text-xs text-muted-foreground">Texto sugerido para apresentar ao aluno (a confirmação abaixo registra o atendente que recebeu a autorização, não substitui o registro/termo de autorização do aluno): “Autorizo a Academia ALT FITNESS a utilizar meu dado biométrico facial exclusivamente para identificação e controle de acesso. Sei que o cadastro é opcional, posso utilizar matrícula ou QR Code e posso solicitar a exclusão do cadastro.”</p>
-          <Button disabled={!consent || working} onClick={registerFace}>Capturar rosto e registrar autorização</Button>
+      </div>
+
+      <p
+        role="status"
+        className={
+          "rounded-md border px-3 py-2 text-sm font-semibold leading-snug " +
+          (statusKind === "success"
+            ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+            : statusKind === "error"
+              ? "border-destructive/50 bg-destructive/10 text-destructive"
+              : "border-border bg-muted/40 text-foreground")
+        }
+      >
+        {status}
+      </p>
+
+      <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_330px]">
+        <div className="relative h-[min(44dvh,360px)] min-h-[230px] overflow-hidden rounded-lg bg-black">
+          {cameraActive ? (
+            <>
+              <video ref={videoRef} className="absolute inset-0 h-full w-full object-cover" muted playsInline />
+              <FaceBoxOverlay box={faceBox} videoRef={videoRef} />
+              <p className="absolute bottom-2 left-1/2 w-max max-w-[94%] -translate-x-1/2 rounded-full bg-black/80 px-4 py-1.5 text-center text-sm font-bold text-white">{guide}</p>
+            </>
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-white">
+              <p className="text-base font-bold">{registered ? "Facial já registrada" : "Câmera fechada"}</p>
+              <p className="max-w-sm text-sm text-white/75">
+                {registered
+                  ? "Para trocar o cadastro, abra a câmera, confirme a autorização e capture novamente."
+                  : "Deixe a webcam livre (feche/minimize a janelinha do SCA e a tela do aluno, se estiverem usando a câmera) e clique em Abrir câmera para cadastro."}
+              </p>
+            </div>
+          )}
         </div>
-      )}
-      <p className="text-sm text-muted-foreground" role="status">{status}</p>
-      <p className="text-xs text-muted-foreground">Privacidade e segurança: a câmera é processada no próprio navegador; a biblioteca e os modelos são baixados do CDN jsDelivr, mas o vídeo não é enviado ao CDN. O módulo grava um vetor biométrico, não a fotografia, e o banco limita o acesso à permissão de catraca. A confirmação registra o atendente que declarou ter recebido a autorização. ATENÇÃO: a biblioteca facial utilizada está arquivada e este módulo é experimental; não habilite como meio oficial de acesso antes de substituir/avaliar a dependência e realizar auditoria e testes. A piscada é uma verificação básica de presença, não uma certificação anti-fraude; mantenha matrícula/QR como alternativas.</p>
+
+        <div className="grid gap-2">
+          <div className="grid grid-cols-[1fr_auto] gap-2">
+            <Input className="h-9" value={matricula} disabled={fixedMatricula != null} onChange={(event) => setMatricula(event.target.value.replace(/\D/g, "").slice(0, 12))} placeholder="Matrícula do aluno" inputMode="numeric" />
+            <Button className="h-9" size="sm" variant="outline" disabled={working || !matricula.trim()} onClick={removeFace}>Remover facial</Button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button className="h-9" size="sm" variant="outline" disabled={working} onClick={() => start("register")}>
+              {registered ? "Abrir câmera para recadastrar" : "Abrir câmera para cadastro"}
+            </Button>
+            {!registerOnly && <Button className="h-9" size="sm" disabled={!enabled || working} onClick={() => start("recognize")}>Iniciar reconhecimento</Button>}
+            {cameraActive && <Button className="h-9" size="sm" variant="destructive" onClick={() => { setCameraActive(false); setFaceBox(null); }}>Parar câmera</Button>}
+          </div>
+
+          {mode === "register" && (
+            <div className="grid gap-2 rounded-md border p-2.5">
+              <label className="flex items-start gap-2 text-[13px] leading-snug">
+                <Checkbox className="mt-0.5" checked={consent} onCheckedChange={(value) => setConsent(value === true)} />
+                <span><b>Autorização do aluno:</b> confirmo que ele foi informado, sabe que é opcional (pode usar matrícula/QR) e autorizou expressamente o uso do dado biométrico facial para controle de acesso. Pode pedir a exclusão depois.</span>
+              </label>
+              <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer font-semibold">Texto para apresentar ao aluno</summary>
+                <p className="mt-1">“Autorizo a Academia ALT FITNESS a utilizar meu dado biométrico facial exclusivamente para identificação e controle de acesso. Sei que o cadastro é opcional, posso utilizar matrícula ou QR Code e posso solicitar a exclusão do cadastro.” A confirmação registra o atendente que recebeu a autorização e não substitui o termo/registro do aluno.</p>
+              </details>
+              <Button className="h-10 w-full text-sm font-bold" disabled={working} onClick={registerFace}>
+                {working ? "Capturando e gravando…" : "Capturar rosto e registrar"}
+              </Button>
+              {!cameraActive && <p className="text-xs text-muted-foreground">Primeiro abra a câmera; a orientação aparece sobre a imagem.</p>}
+              {cameraActive && !consent && <p className="text-xs font-semibold text-amber-600 dark:text-amber-400">Marque a autorização acima para capturar.</p>}
+              {cameraActive && consent && !modelsReady && <p className="text-xs text-muted-foreground">Carregando o reconhecimento facial… a captura aguarda ficar pronto.</p>}
+            </div>
+          )}
+
+          <details className="text-xs leading-snug text-muted-foreground">
+            <summary className="cursor-pointer font-semibold">Privacidade e segurança</summary>
+            <p className="mt-1">A câmera é processada no próprio navegador; biblioteca/modelos vêm do CDN jsDelivr, mas o vídeo não é enviado ao CDN. Grava-se um vetor biométrico, não a fotografia, com acesso limitado pela permissão de catraca. Módulo experimental: a piscada é verificação básica de presença, não certificação anti-fraude; mantenha matrícula/QR como alternativas.</p>
+          </details>
+        </div>
+      </div>
     </section>
   );
 }
@@ -328,6 +453,36 @@ export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus, onGu
   const onGuideRef = useRef(onGuide);
   useEffect(() => { onGuideRef.current = onGuide; }, [onGuide]);
   const [faceBox, setFaceBox] = useState<FaceBox | null>(null);
+  const [statusKind, setStatusKind] = useState<"info" | "success" | "error">("info");
+  const [registered, setRegistered] = useState(false);
+  const [modelsReady, setModelsReady] = useState(false);
+
+  function showStatus(message: string, kind: "info" | "success" | "error" = "info") {
+    setStatus(message);
+    setStatusKind(kind);
+  }
+
+  useEffect(() => {
+    if (fixedMatricula != null) setMatricula(String(fixedMatricula));
+  }, [fixedMatricula]);
+
+  // Mostra se este aluno ja tem facial gravada, sem precisar capturar de novo
+  // para descobrir. Falha de consulta nao bloqueia um novo cadastro.
+  useEffect(() => {
+    if (!registerOnly || fixedMatricula == null) return;
+    let cancelled = false;
+    void (async () => {
+      const { data: student } = await supabase.from("students").select("id,name").eq("matricula", Number(fixedMatricula)).maybeSingle();
+      if (cancelled || !student) return;
+      const { data: template, error } = await (supabase as any).from("student_face_templates").select("student_id,updated_at").eq("student_id", student.id).maybeSingle();
+      if (cancelled || error) return;
+      if (template) {
+        setRegistered(true);
+        showStatus("Reconhecimento facial já cadastrado para " + student.name + ". Para trocar, abra a câmera, confirme a autorização e capture novamente.", "success");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [fixedMatricula, registerOnly]);
 
   useEffect(() => {
     if (!enabled) { setFaceBox(null); onGuideRef.current?.(""); return; }

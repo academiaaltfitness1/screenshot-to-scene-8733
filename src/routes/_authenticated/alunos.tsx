@@ -246,7 +246,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[92vh] max-w-3xl overflow-auto">
+      <DialogContent className="max-h-[96dvh] max-w-4xl overflow-auto p-4">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <DialogTitle>{isNew ? (isProfessor ? "Novo professor" : "Novo aluno") : `${isProfessor ? "Professor" : "Aluno"} ${f.matricula} — ${f.name}`}</DialogTitle>
@@ -359,8 +359,8 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
             </div>
           </TabsContent>
           {!isNew && f.matricula != null && (
-            <TabsContent value="facial" className="mt-4 grid gap-3">
-              <p className="text-sm text-muted-foreground">Cadastre aqui o reconhecimento facial deste aluno (matrícula {f.matricula}). Depois ele entra olhando para a câmera na tela do aluno do monitor 2, piscando uma vez.</p>
+            <TabsContent value="facial" className="mt-2 grid gap-2">
+              <p className="text-xs text-muted-foreground">Facial deste aluno (matrícula {f.matricula}): abra a câmera, confirme a autorização e capture — tudo nesta tela, sem rolar.</p>
               <FacialAccess enabled onIdentify={() => {}} fixedMatricula={f.matricula} registerOnly />
             </TabsContent>
           )}
