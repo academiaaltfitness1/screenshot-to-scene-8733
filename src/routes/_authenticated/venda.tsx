@@ -83,7 +83,7 @@ function VendaPage() {
   const list = products.filter((p) => p.active && p.name.toLowerCase().includes(q.toLowerCase()));
 
   return (
-    <ModuleWindow module="vendas">
+    <ModuleWindow module="vendas" overlay>
       <div className="grid h-full lg:grid-cols-[1fr_380px]">
         <div className="p-3">
           <SearchBox value={q} onChange={setQ} placeholder="Buscar produto" />

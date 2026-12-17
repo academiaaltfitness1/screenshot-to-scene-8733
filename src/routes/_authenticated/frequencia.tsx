@@ -100,9 +100,9 @@ function FrequenciaPage() {
   const blocked = rows.filter((r) => !r.allowed).length;
 
   return (
-    <ModuleWindow module="frequencia">
+    <ModuleWindow module="frequencia" overlay>
       <ModuleBar>
-        <Input type="date" className="h-9 w-40 bg-card" value={day} onChange={(e) => setDay(e.target.value)} />
+        <Input type="date" className="h-8 w-40 bg-card text-[13px]" value={day} onChange={(e) => setDay(e.target.value)} />
         <div className="w-72">
           <StudentPicker value={student} onChange={setStudent} placeholder="Registrar manualmente…" />
         </div>
@@ -152,8 +152,8 @@ function FrequenciaPage() {
             ))}
           </tbody>
         </table>
-        <aside className="border-l border-border bg-muted/40 p-3">
-          <h3 className="mb-2 flex items-center gap-2 text-lg font-bold">
+        <aside className="border-l border-border bg-muted/40 p-2">
+          <h3 className="mb-1.5 flex items-center gap-2 text-sm font-bold">
             <Users className="h-4 w-4 text-primary" /> Na academia agora ({present.length})
           </h3>
           <ul className="space-y-1 text-sm">

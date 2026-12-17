@@ -43,6 +43,7 @@ function TurmasPage() {
   return (
     <ModuleWindow
       module="turmas"
+      overlay
       actions={
         <Button size="sm" variant="accent" onClick={() => setEdit({ modality: "Muay Thai", weekdays: "Seg, Qua, Sex", start_time: "19:00", end_time: "20:00", capacity: 20, active: true })}>
           <Plus /> Nova turma

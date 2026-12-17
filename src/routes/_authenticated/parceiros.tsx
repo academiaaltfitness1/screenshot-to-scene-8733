@@ -48,8 +48,8 @@ function ParceirosPage() {
   };
 
   return (
-    <ModuleWindow module="parceiros">
-      <div className="mx-auto grid max-w-3xl gap-3 p-4">
+    <ModuleWindow module="parceiros" overlay>
+      <div className="mx-auto grid max-w-4xl gap-2 p-3">
         <p className="text-sm text-muted-foreground">
           A validação é feita no site de cada parceiro. Clique no aplicativo: ele abre na aba de cima do navegador,
           sempre na <strong>mesma aba fixa</strong> e já logado. Depois é só voltar para a aba do ALT FITNESS.

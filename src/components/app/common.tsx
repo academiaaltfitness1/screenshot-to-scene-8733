@@ -17,7 +17,7 @@ export function Field({ label, children, className }: { label: string; children:
 
 export function ModuleBar({ children }: { children: ReactNode }) {
   return (
-    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-1.5 border-b border-border bg-toolbar-gradient px-2 py-1.5">
+    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-1.5 border-b border-border bg-toolbar-gradient px-2 py-1">
       {children}
     </div>
   );
@@ -26,8 +26,8 @@ export function ModuleBar({ children }: { children: ReactNode }) {
 export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
   return (
     <div className="relative w-full max-w-xs">
-      <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-      <Input className="h-9 bg-card pl-8" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder ?? "Pesquisar…"} />
+      <Search className="absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" />
+      <Input className="h-8 bg-card pl-8 text-[13px]" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder ?? "Pesquisar…"} />
     </div>
   );
 }
@@ -61,7 +61,7 @@ export function EmptyRow({ cols, text }: { cols: number; text: string }) {
 export const grid = {
   table: "w-full text-[13px]",
   thead: "sticky top-0 bg-secondary text-left text-xs uppercase tracking-wide text-secondary-foreground",
-  th: "px-2.5 py-1.5 font-semibold",
+  th: "px-2 py-1 font-semibold",
   tr: "border-b border-border hover:bg-primary/5",
-  td: "px-2.5 py-1.5",
+  td: "px-2 py-1 leading-tight",
 };

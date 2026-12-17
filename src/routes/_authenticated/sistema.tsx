@@ -119,6 +119,7 @@ function SistemaPage() {
   return (
     <ModuleWindow
       module="sistema"
+      overlay
       actions={
         <Button size="sm" variant="accent" onClick={() => save.mutate()}>
           <Save /> Salvar

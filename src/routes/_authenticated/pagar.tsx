@@ -76,6 +76,7 @@ function PagarPage() {
   return (
     <ModuleWindow
       module="pagar"
+      overlay
       actions={
         <Button size="sm" variant="accent" onClick={() => setEdit({ category: "Despesas gerais", due_date: today })}>
           <Plus /> Nova conta

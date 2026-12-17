@@ -39,6 +39,7 @@ function ProdutosPage() {
   return (
     <ModuleWindow
       module="produtos"
+      overlay
       actions={
         <Button size="sm" variant="accent" onClick={() => setEdit({ category: "Geral", active: true, stock: 0, min_stock: 0 })}>
           <Plus /> Novo produto

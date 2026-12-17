@@ -66,7 +66,7 @@ function ReceberPage() {
     return { open: open.reduce((a, r) => a + Number(r.amount), 0), overdue: open.filter((r) => r.due_date < today).reduce((a, r) => a + Number(r.amount), 0) };
   }, [rows, today]);
   return (
-    <ModuleWindow module="receber" actions={<Button size="sm" variant="accent" onClick={() => setCreating(true)}><Plus /> Novo lançamento</Button>}>
+    <ModuleWindow module="receber" overlay actions={<Button size="sm" variant="accent" onClick={() => setCreating(true)}><Plus /> Novo lançamento</Button>}>
       <ModuleBar>
         <Select value={filter} onValueChange={(v) => setFilter(v as Filter)}><SelectTrigger className="h-9 w-36 bg-card"><SelectValue /></SelectTrigger><SelectContent>
           <SelectItem value="abertas">A receber (todos em aberto)</SelectItem><SelectItem value="hoje">Vence hoje</SelectItem><SelectItem value="a_vencer">A vencer</SelectItem><SelectItem value="pendentes">Pendentes</SelectItem><SelectItem value="vencidas">Vencidos</SelectItem><SelectItem value="pagas">Pagas</SelectItem><SelectItem value="todas">Todas</SelectItem>

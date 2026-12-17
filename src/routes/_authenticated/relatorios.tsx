@@ -143,10 +143,10 @@ function VencimentosReport() {
   }), [filtered]);
 
   return (
-    <ModuleWindow module="relatorios">
-      <div className="space-y-3 p-3">
+    <ModuleWindow module="relatorios" overlay>
+      <div className="space-y-2 p-2">
         <div>
-          <h2 className="text-lg font-bold">Vencimentos de Alunos</h2>
+          <h2 className="text-base font-bold">Vencimentos de Alunos</h2>
           <p className="text-sm text-muted-foreground">Use a Régua do dia para disparar as mensagens: 3, 2 e 1 dia antes, no dia, e 1, 2 e 3 dias depois se não pagou. “Venceu e não pagou” é cobrança; “Já pagos” é só consulta de quem pagou.</p>
         </div>
         <div className="flex justify-end"><Button size="sm" variant="outline" onClick={() => setShowMessageSettings((value) => !value)}><Settings2 className="mr-2 h-4 w-4" />{showMessageSettings ? "Fechar modelos" : "Configurar mensagens"}</Button></div>

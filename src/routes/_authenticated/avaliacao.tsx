@@ -62,6 +62,7 @@ function AvaliacaoPage() {
   return (
     <ModuleWindow
       module="avaliacao"
+      overlay
       actions={
         student && (
           <Button size="sm" variant="accent" onClick={() => setEdit({ student_id: student, assessed_at: todayISO(), height: last?.height ?? null })}>

@@ -166,7 +166,7 @@ export function AppShell() {
       {/* Controle pequeno enquanto a voz fala com o painel minimizado. */}
       <GymVoiceMiniControl hidden={showMessages} />
 
-      <AppMenuBar />
+      <AppMenuBar onOpenMessages={() => setShowMessages(true)} />
 
       {/* Barra de atalhos com ícones */}
       <nav className="bg-toolbar-gradient border-b border-border">
@@ -198,6 +198,7 @@ export function AppShell() {
                   <Icon className="h-4 w-4" />
                 </span>
                 {mod.label}
+                {mod.fkey && <span className="text-[9px] font-bold tabular-nums opacity-60">{mod.fkey}</span>}
               </button>
             );
           })}

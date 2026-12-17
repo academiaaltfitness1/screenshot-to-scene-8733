@@ -114,6 +114,7 @@ function MatriculasPage() {
   return (
     <ModuleWindow
       module="matriculas"
+      overlay
       actions={
         <Button size="sm" variant="accent" onClick={() => navigate({ to: "/alunos", search: {} })}>
           <Plus /> Cadastrar / matricular em Alunos

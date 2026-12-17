@@ -74,6 +74,7 @@ function FuncionariosPage() {
   return (
     <ModuleWindow
       module="funcionarios"
+      overlay
       actions={
         staff?.isAdmin && (
           <>

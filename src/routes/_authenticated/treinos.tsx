@@ -394,6 +394,7 @@ function TreinosPage() {
     <div className="fixed z-50" style={{ top: windowTop, left: windowLeft, width: "min(1180px, calc(100vw - 16px))", height: `min(88dvh, calc(100dvh - ${windowTop + 8}px))` }} onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
     <ModuleWindow
       module="treinos"
+      overlay
       className="h-full w-full [&_header]:cursor-move [&_header]:select-none [&_header]:touch-none"
       actions={
         student && (

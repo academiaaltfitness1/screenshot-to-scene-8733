@@ -11,5 +11,5 @@ export const Route = createFileRoute("/_authenticated/comunicados")({
 });
 
 function ComunicadosPage() {
-  return <ModuleWindow module="comunicados"><div className="p-3"><AnnouncementManager /></div></ModuleWindow>;
+  return <ModuleWindow module="comunicados" overlay><div className="p-3"><AnnouncementManager /></div></ModuleWindow>;
 }

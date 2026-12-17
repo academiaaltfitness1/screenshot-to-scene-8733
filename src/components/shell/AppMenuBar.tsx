@@ -19,12 +19,20 @@ import { staffSignIn } from "@/lib/staff.functions";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;
 
+// Ordem dos menus igual a referencia que Ademar usa, ligando cada item a
+// funcao que ja existe no ALT (nada apagado; catraca/teclado/agente intocados).
 const MENUS: { label: string; items: (ModuleKey | "-")[] }[] = [
-  { label: "Controle", items: ["alunos", "matriculas", "frequencia", "parceiros", "turmas", "-", "funcionarios", "produtos"] },
-  { label: "Financeiro", items: ["vendas", "receber", "pagar", "caixa"] },
+  {
+    label: "Controle",
+    items: [
+      "alunos", "matriculas", "frequencia", "turmas", "funcionarios", "produtos",
+      "-", "vendas", "receber", "pagar", "caixa", "-", "avaliacao", "treinos",
+    ],
+  },
+  { label: "Financeiro", items: ["vendas", "receber", "pagar", "caixa", "-", "relatorios"] },
 ];
 
-export function AppMenuBar() {
+export function AppMenuBar({ onOpenMessages }: { onOpenMessages?: () => void }) {
   const navigate = useNavigate();
   const { can } = useStaff();
   const signOut = useSignOut();
@@ -32,6 +40,7 @@ export function AppMenuBar() {
   const signInFn = useServerFn(staffSignIn);
   const [search, setSearch] = useState(false);
   const [about, setAbout] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [selected, setSelected] = useState<{ id: string; full_name: string; cargo: string } | null>(null);
   const [password, setPassword] = useState("");
@@ -112,19 +121,27 @@ export function AppMenuBar() {
           <MenubarTrigger className="px-2 py-0.5">Pesquisa</MenubarTrigger>
           <MenubarContent>
             <MenubarItem onSelect={() => setSearch(true)}>Pesquisar aluno…</MenubarItem>
-            {item("frequencia")}
+            <MenubarSeparator />
+            {item("alunos")}{item("matriculas")}{item("frequencia")}{item("produtos")}{item("funcionarios")}
           </MenubarContent>
         </MenubarMenu>
         <MenubarMenu>
           <MenubarTrigger className="px-2 py-0.5">Utilitários</MenubarTrigger>
           <MenubarContent>
-            {item("sistema")}{item("comunicados")}{item("backup")}{item("catraca")}
+            <MenubarItem disabled={!can("relatorios")} onSelect={() => navigate({ to: "/relatorios" })}>Auditoria / Relatórios</MenubarItem>
+            <MenubarItem disabled={!can("turmas")} onSelect={() => navigate({ to: "/turmas" })}>Agenda de turmas</MenubarItem>
+            {item("backup")}
+            <MenubarItem disabled={!can("comunicados")} onSelect={() => navigate({ to: "/comunicados" })}>E-mail / SMS / Comunicados</MenubarItem>
+            <MenubarItem onSelect={() => onOpenMessages?.()}>Mensagens faladas</MenubarItem>
+            {item("sistema")}
+            <MenubarItem disabled={!can("alunos")} onSelect={() => navigate({ to: "/alunos" })}>Telefones (cadastro de alunos)</MenubarItem>
+            <MenubarItem disabled={!can("catraca")} onSelect={() => navigate({ to: "/catraca" })}>Terminal / Catraca</MenubarItem>
           </MenubarContent>
         </MenubarMenu>
         <MenubarMenu>
           <MenubarTrigger className="px-2 py-0.5">Aplicativos</MenubarTrigger>
           <MenubarContent>
-            {item("avaliacao")}{item("treinos")}
+            {item("avaliacao")}{item("treinos")}{item("parceiros")}
             <MenubarSeparator />
             <MenubarItem onSelect={() => navigate({ to: "/admin-mobile" })}>ALT ADMIN (celular)</MenubarItem>
             <MenubarItem onSelect={() => window.open("/aluno", "_blank")}>App do Aluno (celular)</MenubarItem>
@@ -132,11 +149,18 @@ export function AppMenuBar() {
         </MenubarMenu>
         <MenubarMenu>
           <MenubarTrigger className="px-2 py-0.5">Relatórios</MenubarTrigger>
-          <MenubarContent>{item("relatorios")}</MenubarContent>
+          <MenubarContent>
+            {item("relatorios")}
+            <MenubarSeparator />
+            {item("matriculas")}{item("frequencia")}{item("receber")}{item("pagar")}{item("caixa")}
+          </MenubarContent>
         </MenubarMenu>
         <MenubarMenu>
           <MenubarTrigger className="px-2 py-0.5">Informações</MenubarTrigger>
-          <MenubarContent><MenubarItem onSelect={() => setAbout(true)}>Sobre o sistema</MenubarItem></MenubarContent>
+          <MenubarContent>
+            <MenubarItem onSelect={() => setAbout(true)}>Sobre o sistema</MenubarItem>
+            <MenubarItem onSelect={() => setShortcuts(true)}>Atalhos do teclado (F1 a F12)</MenubarItem>
+          </MenubarContent>
         </MenubarMenu>
         <MenubarMenu>
           <MenubarTrigger className="px-2 py-0.5" onClick={signOut}>Sair</MenubarTrigger>
@@ -185,6 +209,22 @@ export function AppMenuBar() {
             <DialogTitle className="text-2xl">ACADEMIA ALT FITNESS</DialogTitle>
             <DialogDescription>Sistema de Gestão · catraca Henry Primme Acesso SF · App do Aluno. Sem custo de licença por usuário.</DialogDescription>
           </DialogHeader>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={shortcuts} onOpenChange={setShortcuts}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Atalhos do teclado</DialogTitle>
+            <DialogDescription>Pressione a tecla para abrir a tela. Esc fecha a janela e volta ao painel.</DialogDescription>
+          </DialogHeader>
+          <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-[13px]">
+            {(["alunos","matriculas","frequencia","turmas","funcionarios","produtos","vendas","receber","pagar","caixa","avaliacao","treinos"] as ModuleKey[]).map((key) => (
+              <li key={key} className="flex justify-between border-b border-border/60 py-0.5">
+                <span>{MODULES[key].label}</span>
+                <strong className="tabular-nums">{MODULES[key].fkey}</strong>
+              </li>
+            ))}
+          </ul>
         </DialogContent>
       </Dialog>
     </>

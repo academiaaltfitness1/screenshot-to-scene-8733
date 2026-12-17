@@ -70,20 +70,20 @@ function BackupPage() {
   }
 
   return (
-    <ModuleWindow module="backup">
-      <div className="mx-auto max-w-xl space-y-5 p-8">
+    <ModuleWindow module="backup" overlay>
+      <div className="mx-auto max-w-xl space-y-3 p-4">
         <p className="text-sm text-muted-foreground">
           Os dados ficam guardados com segurança na nuvem. Mesmo assim, recomendamos baixar uma cópia toda semana e guardar em um pen drive
           ou no Google Drive.
         </p>
-        <div className="rounded-lg border border-border bg-card p-5 shadow-tile">
+        <div className="rounded-lg border border-border bg-card p-3 shadow-tile">
           <h3 className="text-lg font-bold">Backup completo</h3>
           <p className="mb-3 text-sm text-muted-foreground">Todos os cadastros, matrículas, financeiro, frequência, avaliações e treinos (arquivo .json).</p>
           <Button variant="hero" onClick={full} disabled={busy}>
             {busy ? <Loader2 className="animate-spin" /> : <Download />} Baixar backup completo
           </Button>
         </div>
-        <div className="rounded-lg border border-border bg-card p-5 shadow-tile">
+        <div className="rounded-lg border border-border bg-card p-3 shadow-tile">
           <h3 className="text-lg font-bold">Lista de alunos (Excel)</h3>
           <p className="mb-3 text-sm text-muted-foreground">Planilha .csv que abre no Excel ou Google Planilhas.</p>
           <Button variant="outline" onClick={studentsCsv}>

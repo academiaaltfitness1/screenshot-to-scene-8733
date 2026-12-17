@@ -95,11 +95,11 @@ function CaixaPage() {
   });
 
   return (
-    <ModuleWindow module="caixa">
+    <ModuleWindow module="caixa" overlay>
       {isLoading ? (
         <p className="p-6 text-sm text-muted-foreground">Carregando…</p>
       ) : !session ? (
-        <div className="mx-auto max-w-sm space-y-4 p-8 text-center">
+        <div className="mx-auto max-w-sm space-y-3 p-4 text-center">
           <Lock className="mx-auto h-12 w-12 text-muted-foreground" />
           <h3 className="text-2xl font-bold">Caixa fechado</h3>
           <Field label="Valor inicial (troco)">
