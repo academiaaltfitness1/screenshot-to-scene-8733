@@ -361,7 +361,7 @@ function CatracaPage() {
             <Button size="sm" onClick={() => release.mutate()} disabled={release.isPending}>
               <Unlock /> Liberar catraca remotamente
             </Button>
-            <Button size="sm" variant="outline" onClick={() => { const w = window.open(window.location.href, "alt-tela-aluno", "popup=yes"); try { w?.sessionStorage.setItem("alt-monitor-aluno","1"); } catch {} if (!w) setMonitorAluno(true); }}>
+            <Button size="sm" variant="outline" onClick={async () => { let feat = "popup=yes"; try { const d = await (window as any).getScreenDetails?.(); const ext = d?.screens?.find((x: any) => !x.isPrimary) || d?.screens?.[1]; if (ext) feat = `popup=yes,left=${ext.availLeft},top=${ext.availTop},width=${ext.availWidth},height=${ext.availHeight}`; } catch {} const w = window.open(window.location.href, "alt-tela-aluno", feat); try { w?.sessionStorage.setItem("alt-monitor-aluno","1"); w?.moveTo(parseInt(feat.match(/left=(-?\d+)/)?.[1]||"0"), parseInt(feat.match(/top=(-?\d+)/)?.[1]||"0")); } catch {} if (!w) setMonitorAluno(true); }}>
               Tela do aluno (2º monitor)
             </Button>
           </div>
