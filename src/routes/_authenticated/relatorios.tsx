@@ -22,7 +22,7 @@ export const Route = createFileRoute("/_authenticated/relatorios")({
       { name: "description", content: "Consulte mensalidades por data e situação." },
     ],
   }),
-  component: VencimentosReport,
+  component: RelatoriosPage,
 });
 
 type StatusFilter = "todos" | "recebidos" | "hoje" | "a_vencer" | "vencidos" | "regua";
@@ -33,6 +33,214 @@ const defaultTemplates: MessageTemplates = {
   vencidos: "Olá {nome}! Aqui é da {academia}. Sua mensalidade de {valor} venceu em {vencimento} e está em aberto. Regularize para continuar treinando sem interrupção.{pix}",
   recebidos: "Olá {nome}! Aqui é da {academia}. Confirmamos o recebimento da sua mensalidade de {valor}, com vencimento em {vencimento}. Obrigado!",
 };
+
+// ---- Central de Relatorios (menu lateral estilo referencia, dados existentes) ----
+type ReportKey = "vencimentos"|"aniversariantes"|"alunos"|"funcionarios"|"produtos"|"matriculas"|"planos"|"turmas"|"freq_aluno"|"freq_turma"|"mais_frequentes"|"liberacoes"|"receber"|"pagar"|"caixa"|"plano_contas"|"banco"|"cartao_cheque"|"visitantes"|"etiquetas";
+const REPORT_GROUPS: { label: string; items: { key: ReportKey; label: string }[] }[] = [
+  { label: "Cadastro", items: [
+    { key: "aniversariantes", label: "Aniversariantes" }, { key: "alunos", label: "Alunos" },
+    { key: "funcionarios", label: "Funcionários" }, { key: "produtos", label: "Produtos" },
+    { key: "matriculas", label: "Matrículas" }, { key: "planos", label: "Planos" },
+    { key: "turmas", label: "Turmas" }, { key: "visitantes", label: "Visitantes" },
+    { key: "etiquetas", label: "Etiquetas" },
+  ]},
+  { label: "Frequência", items: [
+    { key: "freq_aluno", label: "Frequência por aluno" }, { key: "freq_turma", label: "Frequência por turma" },
+    { key: "mais_frequentes", label: "Alunos mais frequentes" }, { key: "liberacoes", label: "Liberações da catraca" },
+  ]},
+  { label: "Financeiro", items: [
+    { key: "vencimentos", label: "Vencimentos / Régua" }, { key: "receber", label: "Contas a Receber" },
+    { key: "pagar", label: "Contas a Pagar" }, { key: "caixa", label: "Controle do Caixa" },
+    { key: "plano_contas", label: "Plano de Contas" }, { key: "banco", label: "Conta Bancária / Pix" },
+    { key: "cartao_cheque", label: "Cartão / Cheque" },
+  ]},
+];
+type Row = Record<string, unknown>;
+const str = (v: unknown) => v == null || v === "" ? "—" : String(v);
+const money = (v: unknown) => brl(Number(v ?? 0));
+const dateBR = (v: unknown) => v ? fmtDate(String(v).slice(0, 10)) : "—";
+const dateTimeBR = (v: unknown) => v ? new Date(String(v)).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—";
+
+function GenericReport({ report }: { report: Exclude<ReportKey, "vencimentos"> }) {
+  const [start, setStart] = useState(""); const [end, setEnd] = useState("");
+  const [q, setQ] = useState(""); const [situation, setSituation] = useState("todas");
+  const [sort, setSort] = useState("nome");
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["report", report],
+    queryFn: async (): Promise<{ cols: string[]; rows: string[][]; total?: string }> => {
+      const sb = supabase as never as { from: (t: string) => any };
+      const all = async (t: string, sel = "*") => { const { data, error } = await sb.from(t).select(sel).limit(5000); if (error) throw error; return (data ?? []) as Row[]; };
+      const inPeriod = (v: unknown) => { const d = String(v ?? "").slice(0, 10); return (!start || d >= start) && (!end || d <= end); };
+      switch (report) {
+        case "aniversariantes": {
+          const rows = (await all("students", "name,matricula,birth_date,whatsapp,status")).filter((r) => r.birth_date);
+          return { cols: ["Dia", "Aluno", "Matrícula", "Nascimento", "WhatsApp", "Situação"], rows: rows.map((r) => [String(r.birth_date).slice(8, 10) + "/" + String(r.birth_date).slice(5, 7), str(r.name), str(r.matricula), dateBR(r.birth_date), str(r.whatsapp), str(r.status)]) };
+        }
+        case "alunos": case "etiquetas": {
+          const rows = await all("students", "name,matricula,whatsapp,status,birth_date,address");
+          return { cols: ["Matrícula", "Aluno", "WhatsApp", "Nascimento", "Endereço", "Situação"], rows: rows.map((r) => [str(r.matricula), str(r.name), str(r.whatsapp), dateBR(r.birth_date), str(r.address), str(r.status)]) };
+        }
+        case "funcionarios": {
+          const rows = await all("profiles", "full_name,cargo,active");
+          return { cols: ["Funcionário", "Cargo", "Situação"], rows: rows.map((r) => [str(r.full_name), str(r.cargo), r.active === false ? "Inativo" : "Ativo"]) };
+        }
+        case "produtos": {
+          const rows = await all("products");
+          return { cols: ["Produto", "Categoria", "Preço", "Custo", "Estoque", "Mínimo", "Situação"], rows: rows.map((r) => [str(r.name), str(r.category), money(r.price), money(r.cost), str(r.stock), str(r.min_stock), r.active === false ? "Inativo" : "Ativo"]) };
+        }
+        case "matriculas": {
+          const rows = await all("enrollments", "*, students(name, matricula)");
+          return { cols: ["Aluno", "Matrícula", "Plano", "Modalidade", "Início", "Fim", "Valor", "Situação"], rows: rows.filter((r) => inPeriod(r.start_date)).map((r) => [str((r.students as Row)?.name), str((r.students as Row)?.matricula), str(r.plan_name), str(r.modality), dateBR(r.start_date), dateBR(r.end_date), money(r.price), str(r.status)]) };
+        }
+        case "planos": {
+          const rows = await all("plans");
+          return { cols: ["Plano", "Modalidade", "Meses", "Preço", "Situação"], rows: rows.map((r) => [str(r.name), str(r.modality), str(r.months), money(r.price), r.active === false ? "Inativo" : "Ativo"]) };
+        }
+        case "turmas": case "freq_turma": {
+          const rows = await all("classes", "*, profiles(full_name), class_students(student_id)");
+          return { cols: ["Turma", "Modalidade", "Dias", "Horário", "Professor", "Alunos", "Capacidade"], rows: rows.map((r) => [str(r.name), str(r.modality), str(r.weekdays), `${str(r.start_time)}–${str(r.end_time)}`, str((r.profiles as Row)?.full_name), String(((r.class_students as unknown[]) ?? []).length), str(r.capacity)]) };
+        }
+        case "freq_aluno": case "mais_frequentes": case "liberacoes": case "visitantes": {
+          const rows = (await all("attendance", "*, students(name, matricula)")).filter((r) => inPeriod(r.occurred_at));
+          if (report === "liberacoes" || report === "visitantes") {
+            const list = report === "visitantes" ? rows.filter((r) => !r.student_id) : rows;
+            return { cols: ["Data/hora", "Aluno", "Matrícula", "Entrada/Saída", "Origem", "Liberado"], rows: list.map((r) => [dateTimeBR(r.occurred_at), str((r.students as Row)?.name ?? "Visitante / não identificado"), str((r.students as Row)?.matricula), str(r.direction), str(r.source), r.allowed ? "Sim" : "Não"]) };
+          }
+          const counts = new Map<string, { name: string; mat: string; n: number; last: string }>();
+          rows.filter((r) => r.allowed && r.direction === "entrada").forEach((r) => {
+            const key = str(r.student_id); const cur = counts.get(key) ?? { name: str((r.students as Row)?.name), mat: str((r.students as Row)?.matricula), n: 0, last: "" };
+            cur.n += 1; if (String(r.occurred_at) > cur.last) cur.last = String(r.occurred_at); counts.set(key, cur);
+          });
+          const list = [...counts.values()].sort((a, b) => b.n - a.n);
+          return { cols: ["Aluno", "Matrícula", "Entradas no período", "Última entrada"], rows: list.map((r) => [r.name, r.mat, String(r.n), dateTimeBR(r.last)]) };
+        }
+        case "receber": case "banco": case "cartao_cheque": {
+          let rows = (await all("receivables", "*, students(name, matricula)")).filter((r) => inPeriod(r.due_date));
+          if (report === "banco") rows = rows.filter((r) => /pix|banc|transfer/i.test(str(r.payment_method)));
+          if (report === "cartao_cheque") rows = rows.filter((r) => /cart|cheque/i.test(str(r.payment_method)));
+          const total = rows.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+          return { cols: ["Vencimento", "Aluno", "Descrição / plano de conta", "Valor", "Pagamento", "Forma", "Situação"], total: money(total),
+            rows: rows.map((r) => [dateBR(r.due_date), str((r.students as Row)?.name), str(r.description), money(r.amount), dateBR(r.paid_at), str(r.payment_method), r.paid_at ? "Recebido" : "Em aberto"]) };
+        }
+        case "pagar": {
+          const rows = (await all("payables")).filter((r) => inPeriod(r.due_date));
+          const total = rows.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+          return { cols: ["Vencimento", "Descrição", "Plano de conta", "Valor", "Pagamento", "Forma", "Situação"], total: money(total),
+            rows: rows.map((r) => [dateBR(r.due_date), str(r.description), str(r.category), money(r.amount), dateBR(r.paid_at), str(r.payment_method), r.paid_at ? "Pago" : "Em aberto"]) };
+        }
+        case "caixa": {
+          const rows = (await all("cash_movements")).filter((r) => inPeriod(r.created_at));
+          const total = rows.reduce((s, r) => s + (r.type === "saida" ? -Number(r.amount ?? 0) : Number(r.amount ?? 0)), 0);
+          return { cols: ["Data/hora", "Tipo", "Descrição", "Forma", "Valor"], total: money(total),
+            rows: rows.map((r) => [dateTimeBR(r.created_at), str(r.type), str(r.description), str(r.method), money(r.amount)]) };
+        }
+        case "plano_contas": {
+          const [pay, rec] = await Promise.all([all("payables"), all("receivables")]);
+          const groups = new Map<string, { n: number; total: number }>();
+          pay.forEach((r) => { const k = "Pagar · " + str(r.category); const g = groups.get(k) ?? { n: 0, total: 0 }; g.n += 1; g.total += Number(r.amount ?? 0); groups.set(k, g); });
+          rec.forEach((r) => { const k = "Receber · " + str(r.description); const g = groups.get(k) ?? { n: 0, total: 0 }; g.n += 1; g.total += Number(r.amount ?? 0); groups.set(k, g); });
+          return { cols: ["Plano de conta", "Lançamentos", "Total"], rows: [...groups.entries()].map(([k, g]) => [k, String(g.n), money(g.total)]) };
+        }
+      }
+    },
+  });
+  const rows = useMemo(() => {
+    let list = data?.rows ?? [];
+    if (q) list = list.filter((r) => r.join(" ").toLowerCase().includes(q.toLowerCase()));
+    if (situation !== "todas") list = list.filter((r) => r.join(" ").toLowerCase().includes(situation));
+    const sorted = [...list];
+    if (sort === "nome") sorted.sort((a, b) => (a[1] ?? a[0]).localeCompare(b[1] ?? b[0], "pt-BR"));
+    if (sort === "data") sorted.sort((a, b) => a[0].localeCompare(b[0]));
+    if (sort === "valor") sorted.sort((a, b) => b.join(" ").localeCompare(a.join(" ")));
+    return sorted;
+  }, [data, q, situation, sort]);
+  const exportCsv = () => {
+    if (!data) return;
+    const csv = [data.cols, ...rows].map((r) => r.map((c) => `"${c.replaceAll('"', '""')}"`).join(";")).join("\n");
+    const url = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a"); a.href = url; a.download = `relatorio-${report}.csv`; a.click(); URL.revokeObjectURL(url);
+  };
+  return (
+    <div className="space-y-2 p-2">
+      <ModuleBar>
+        <Field label="Período inicial"><Input type="date" className="h-8 bg-card" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
+        <Field label="Período final"><Input type="date" className="h-8 bg-card" value={end} onChange={(e) => setEnd(e.target.value)} /></Field>
+        <Field label="Filtrar"><Input className="h-8 w-44 bg-card" placeholder="Nome, plano, descrição…" value={q} onChange={(e) => setQ(e.target.value)} /></Field>
+        <Field label="Situação">
+          <Select value={situation} onValueChange={setSituation}>
+            <SelectTrigger className="h-8 w-36 bg-card"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todas">Todas</SelectItem><SelectItem value="ativo">Ativos</SelectItem>
+              <SelectItem value="inativo">Inativos</SelectItem><SelectItem value="em aberto">Em aberto</SelectItem>
+              <SelectItem value="recebido">Recebidos</SelectItem><SelectItem value="pago">Pagos</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field label="Ordenar">
+          <Select value={sort} onValueChange={setSort}>
+            <SelectTrigger className="h-8 w-32 bg-card"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="nome">Nome</SelectItem><SelectItem value="data">Data</SelectItem><SelectItem value="valor">Valor</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+        <div className="ml-auto flex items-center gap-1.5">
+          <Badge variant="secondary">{rows.length} registro(s){data?.total ? ` · Total ${data.total}` : ""}</Badge>
+          <Button size="sm" variant="outline" onClick={exportCsv} disabled={!rows.length}>Exportar CSV</Button>
+          <Button size="sm" variant="outline" onClick={() => window.print()} disabled={!rows.length}>Imprimir</Button>
+        </div>
+      </ModuleBar>
+      {error && <p className="text-sm text-destructive">Não foi possível carregar este relatório.</p>}
+      {report === "etiquetas" ? (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+          {rows.map((r, i) => (
+            <div key={i} className="rounded border border-dashed border-border bg-card p-2 text-center">
+              <p className="text-[13px] font-bold">{r[1]}</p><p className="text-xs text-muted-foreground">Matrícula {r[0]} · ALT FITNESS</p>
+            </div>
+          ))}
+          {!isLoading && rows.length === 0 && <p className="text-sm text-muted-foreground">Nenhum aluno encontrado.</p>}
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table className={grid.table}>
+            <thead className={grid.thead}><tr>{(data?.cols ?? []).map((c) => <th key={c} className={grid.th}>{c}</th>)}</tr></thead>
+            <tbody>
+              {isLoading && <EmptyRow cols={data?.cols.length || 1} text="Carregando…" />}
+              {!isLoading && rows.length === 0 && <EmptyRow cols={data?.cols.length || 1} text="Nenhum registro nesse filtro." />}
+              {rows.map((r, i) => <tr key={i} className={grid.tr}>{r.map((c, j) => <td key={j} className={`${grid.td} whitespace-nowrap`}>{c}</td>)}</tr>)}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RelatoriosPage() {
+  const [report, setReport] = useState<ReportKey>("vencimentos");
+  return (
+    <ModuleWindow module="relatorios" overlay>
+      <div className="grid h-full lg:grid-cols-[218px_1fr]">
+        <aside className="overflow-auto border-r border-border bg-muted/40 p-1.5">
+          {REPORT_GROUPS.map((group) => (
+            <div key={group.label} className="mb-2">
+              <p className="px-1.5 pb-0.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">{group.label}</p>
+              {group.items.map((item) => (
+                <button key={item.key} type="button" onClick={() => setReport(item.key)}
+                  className={`block w-full rounded px-2 py-1 text-left text-[13px] leading-tight ${report === item.key ? "bg-primary font-semibold text-primary-foreground" : "hover:bg-primary/10"}`}>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          ))}
+        </aside>
+        <div className="min-w-0 overflow-auto">
+          {report === "vencimentos" ? <VencimentosReport /> : <GenericReport report={report} />}
+        </div>
+      </div>
+    </ModuleWindow>
+  );
+}
 
 function VencimentosReport() {
   const today = todayISO();
@@ -143,7 +351,6 @@ function VencimentosReport() {
   }), [filtered]);
 
   return (
-    <ModuleWindow module="relatorios" overlay>
       <div className="space-y-2 p-2">
         <div>
           <h2 className="text-base font-bold">Vencimentos de Alunos</h2>
@@ -257,6 +464,5 @@ function VencimentosReport() {
         </div>
         <p className="text-xs text-muted-foreground">Exibindo {filtered.length} lançamento(s). Somente alunos com WhatsApp cadastrado podem ser selecionados. Marque individualmente ou use “Marcar todos”; depois você pode desmarcar qualquer aluno antes de abrir as conversas.</p>
       </div>
-    </ModuleWindow>
   );
 }
