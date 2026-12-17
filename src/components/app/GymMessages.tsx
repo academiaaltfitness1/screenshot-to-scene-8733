@@ -9,6 +9,15 @@ import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversario
 let currentAudio: HTMLAudioElement | null = null;
 let currentGain: GainNode | null = null;
 let currentContext: AudioContext | null = null;
+// Compensação para todas as mensagens soarem no mesmo volume.
+// Medido nos áudios: as prontas gravadas (organização, toalha, fechamento,
+// teste) estão em ~-8,5 LUFS, que é a altura aprovada. A gravação de
+// aniversário está em ~-21,3 LUFS (12,8 dB mais baixa) e a voz gerada no
+// servidor (avulsa e textos editados) em ~-18,7 LUFS (10,2 dB mais baixa).
+// O reforço abaixo iguala as três fontes antes do ajuste de volume dele.
+const TRIM_ANIVERSARIO = Math.pow(10, 12.8 / 20);
+const TRIM_VOZ_GERADA = Math.pow(10, 10.2 / 20);
+let currentTrim = 1;
 function volumeToGain(volumePercent: number) {
   const percent = Math.min(600, Math.max(0, Number.isFinite(volumePercent) ? volumePercent : 400));
   if (percent === 0) return 0;
@@ -17,15 +26,17 @@ function volumeToGain(volumePercent: number) {
 }
 export function setGymVoiceVolume(volumePercent: number) {
   if (!currentGain || !currentContext) return;
-  currentGain.gain.setTargetAtTime(volumeToGain(volumePercent), currentContext.currentTime, 0.03);
+  // Mantém a compensação da fonte que está tocando ao ajustar ao vivo.
+  currentGain.gain.setTargetAtTime(volumeToGain(volumePercent) * currentTrim, currentContext.currentTime, 0.03);
 }
-function attachVolume(audio: HTMLAudioElement, volumePercent: number) {
+function attachVolume(audio: HTMLAudioElement, volumePercent: number, trim = 1) {
   audio.volume = 1;
+  currentTrim = trim;
   try {
     const ctx = new AudioContext();
     const source = ctx.createMediaElementSource(audio);
     const gain = ctx.createGain();
-    gain.gain.value = volumeToGain(volumePercent);
+    gain.gain.value = volumeToGain(volumePercent) * trim;
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -3;
     limiter.knee.value = 0;
@@ -39,7 +50,7 @@ function attachVolume(audio: HTMLAudioElement, volumePercent: number) {
   } catch {
     currentContext = null;
     currentGain = null;
-    audio.volume = Math.min(1, Math.max(0, volumePercent / 400));
+    audio.volume = Math.min(1, Math.max(0, Math.pow(Math.max(0, volumePercent) / 400, 1.5) * trim));
   }
 }
 function duckMusic(mode: "abaixar" | "voltar") {
@@ -66,7 +77,7 @@ export function speakRecordedVoice1(key: string, volumePercent = 400) {
   currentAudio?.pause();
   const audio = new Audio(url);
   currentAudio = audio;
-  attachVolume(audio, volumePercent);
+  attachVolume(audio, volumePercent, key === "aniversario" ? TRIM_ANIVERSARIO : 1);
   toast.success("Anunciando no alto-falante...");
   duckMusic("abaixar");
   audio.onended = () => duckMusic("voltar");
@@ -139,7 +150,7 @@ function loadConfig(): Config {
 
 /** Voz 1 escolhida por Ademar: feminina, calma e acolhedora.
  * O áudio é gerado no servidor do ALT e toca no alto-falante do computador. */
-export async function speakGymMessage(text: string, volumePercent = 100) {
+export async function speakGymMessage(text: string, volumePercent = 400) {
   const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
   if (!spoken) return;
   
@@ -152,7 +163,7 @@ export async function speakGymMessage(text: string, volumePercent = 100) {
     const playNext = () => {
       if (index >= audios.length) { duckMusic("voltar"); return; }
       const audio = new Audio(`data:audio/mpeg;base64,${audios[index++]}`);
-      attachVolume(audio, volumePercent);
+      attachVolume(audio, volumePercent, TRIM_VOZ_GERADA);
       currentAudio = audio;
       audio.onended = playNext;
       audio.onerror = playNext;
