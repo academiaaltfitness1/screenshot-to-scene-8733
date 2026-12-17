@@ -71,8 +71,11 @@ export const Route = createFileRoute("/api/public/agent/sync")({
           ...student,
           qr_secret: student.id ? secretByStudent.get(student.id) ?? null : null,
           access_today: student.id ? accessTodayByStudent.get(student.id) ?? 0 : 0,
-          // Cadastro marcado como professor/funcionario nas observacoes
-          // tambem fica ilimitado, alem das matriculas da tela Catraca.
+          // Professor cadastrado como professor (marcador no cadastro,
+          // sem coluna nova no banco) passa ilimitado, sem plano nem
+          // vencimento; idem funcionario/acesso ilimitado nas observacoes
+          // e matriculas da lista da tela Catraca (no agente).
+          kind: /professor/i.test(String((student as any).notes ?? "")) ? "professor" : "aluno",
           unlimited_access: /professor|funcion[aá]rio|acesso ilimitado/i.test(String((student as any).notes ?? "")),
         }));
 

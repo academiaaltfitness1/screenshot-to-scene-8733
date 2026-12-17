@@ -38,6 +38,11 @@ type Student = Tables<"students">;
 type Overview = Tables<"student_overview">;
 
 const EMPTY: Partial<Student> = { name: "", status: "ativo" };
+// Professor e cadastrado como professor, sem coluna nova no banco: o
+// marcador fica nas observacoes e o sync/agente reconhecem. Professor
+// passa ilimitado na catraca, sem plano nem vencimento, com a senha dele.
+const PROFESSOR_MARK = "[PROFESSOR — acesso ilimitado]";
+const isProfessorNotes = (notes?: string | null) => /professor/i.test(notes ?? "");
 
 function AlunosPage() {
   const search = Route.useSearch();
@@ -69,7 +74,8 @@ function AlunosPage() {
     const today = todayISO();
     return rows.map((r) => {
       let accessSituation: string;
-      if (r.status === "bloqueado") accessSituation = "bloqueado";
+      if (isProfessorNotes(r.notes) && r.status !== "bloqueado" && r.status !== "inativo") accessSituation = "professor";
+      else if (r.status === "bloqueado") accessSituation = "bloqueado";
       else if (r.status === "inativo") accessSituation = "inativo";
       else if (r.overdue_since && r.overdue_since < today) accessSituation = "inadimplente";
       else if (!r.valid_until) accessSituation = "sem_matricula";
@@ -86,6 +92,7 @@ function AlunosPage() {
     bloqueado: classifiedRows.filter((r) => r.accessSituation === "bloqueado").length,
     inativo: classifiedRows.filter((r) => r.accessSituation === "inativo").length,
     sem_matricula: classifiedRows.filter((r) => r.accessSituation === "sem_matricula").length,
+    professor: classifiedRows.filter((r) => r.accessSituation === "professor").length,
   }), [classifiedRows]);
 
   const filtered = useMemo(() => {
@@ -108,9 +115,14 @@ function AlunosPage() {
     <ModuleWindow
       module="alunos"
       actions={
-        <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}>
-          <Plus /> Novo aluno
-        </Button>
+        <>
+          <Button size="sm" variant="outline" onClick={() => setEditing({ ...EMPTY, notes: PROFESSOR_MARK })}>
+            <Plus /> Novo professor
+          </Button>
+          <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}>
+            <Plus /> Novo aluno
+          </Button>
+        </>
       }
     >
       <ModuleBar>
@@ -126,6 +138,7 @@ function AlunosPage() {
             <SelectItem value="bloqueado">Bloqueados ({situationCounts.bloqueado})</SelectItem>
             <SelectItem value="inativo">Inativos ({situationCounts.inativo})</SelectItem>
             <SelectItem value="sem_matricula">Sem matrícula ({situationCounts.sem_matricula})</SelectItem>
+            <SelectItem value="professor">Professores ({situationCounts.professor})</SelectItem>
           </SelectContent>
         </Select>
         <span className="ml-auto text-xs text-muted-foreground">{filtered.length} aluno(s)</span>
@@ -146,14 +159,14 @@ function AlunosPage() {
           {filtered.map((r) => (
             <tr key={r.id} className={`${grid.tr} cursor-pointer`} onDoubleClick={() => setEditing(r as Student)} title="Dê dois cliques para abrir o cadastro">
               <td className={`${grid.td} font-mono font-semibold text-primary-deep`}>{r.matricula}</td>
-              <td className={grid.td}>{r.name}</td>
+              <td className={grid.td}>{r.name}{r.accessSituation === "professor" && <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-bold text-primary-deep">PROFESSOR</span>}</td>
               <td className={grid.td}>{r.whatsapp ?? "—"}</td>
               <td className={grid.td}>{fmtDate(r.valid_until)}</td>
               <td className={grid.td}>
-                <SituationBadge
+                {r.accessSituation === "professor" ? <span className="text-xs font-semibold text-emerald-600">Professor — ilimitado</span> : <SituationBadge
                   s={{ status: r.status ?? "ativo", valid_until: r.valid_until, overdue_since: r.overdue_since }}
                   tolerance={tolerance}
-                />
+                />}
               </td>
             </tr>
           ))}
@@ -167,12 +180,15 @@ function AlunosPage() {
 function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Partial<Student> | Overview; onClose: () => void; onEnroll: (id: string) => void; onWorkout: (id: string) => void }) {
   const qc = useQueryClient();
   const [f, setF] = useState<Partial<Student>>(student as Partial<Student>);
+  const [tipo, setTipo] = useState<"aluno" | "professor">(isProfessorNotes((student as Partial<Student>).notes) ? "professor" : "aluno");
+  const isProfessor = tipo === "professor";
   const set = <K extends keyof Student>(k: K, v: Student[K] | null) => setF((p) => ({ ...p, [k]: v }));
   const isNew = !f.id;
 
   const save = useMutation({
     mutationFn: async () => {
-      if (!f.name?.trim()) throw new Error("Informe o nome do aluno.");
+      if (!f.name?.trim()) throw new Error(isProfessor ? "Informe o nome do professor." : "Informe o nome do aluno.");
+      if (isProfessor && (f.access_password ?? "").replace(/\D/g, "").length < 4) throw new Error("Informe a senha da catraca do professor (mínimo 4 números), na aba Acesso / Catraca.");
       const payload = {
         name: f.name.trim(),
         cpf: f.cpf || null,
@@ -185,7 +201,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
         card_number: f.card_number || null,
         status: f.status ?? "ativo",
         medical_notes: f.medical_notes || null,
-        notes: f.notes || null,
+        notes: (() => { const base = (f.notes ?? "").replace(PROFESSOR_MARK, "").trim(); return isProfessor ? (base ? `${PROFESSOR_MARK} ${base}` : PROFESSOR_MARK) : (base || null); })(),
         photo_url: f.photo_url || null,
       };
       if (isNew) {
@@ -198,16 +214,16 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       return data;
     },
     onSuccess: (d) => {
-      toast.success(isNew ? `Aluno cadastrado — matrícula ${d.matricula}` : "Cadastro atualizado");
+      toast.success(isNew ? `${isProfessor ? "Professor" : "Aluno"} cadastrado — matrícula ${d.matricula}` : "Cadastro atualizado");
       qc.invalidateQueries({ queryKey: ["students-overview"] });
       qc.invalidateQueries({ queryKey: ["students-mini"] });
       setF(d);
       if (!isNew) onClose();
-      else if (confirm("Cadastro confirmado! Deseja fazer a matrícula agora?")) onEnroll(d.id);
+      else if (!isProfessor && confirm("Cadastro confirmado! Deseja fazer a matrícula agora?")) onEnroll(d.id);
     },
     onError: (e) => {
       const m = errMsg(e);
-      toast.error(m.includes("access_password") ? "Esta senha de acesso já é usada por outro aluno." : m.includes("card_number") ? "Este cartão já está cadastrado." : m);
+      toast.error(m.includes("access_password") ? "Esta senha de acesso já é usada por outro cadastro." : m.includes("card_number") ? "Este cartão já está cadastrado." : m);
     },
   });
 
@@ -226,7 +242,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-auto">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <DialogTitle>{isNew ? "Novo aluno" : `Aluno ${f.matricula} — ${f.name}`}</DialogTitle>
+            <DialogTitle>{isNew ? (isProfessor ? "Novo professor" : "Novo aluno") : `${isProfessor ? "Professor" : "Aluno"} ${f.matricula} — ${f.name}`}</DialogTitle>
             {!isNew && f.id && <Button type="button" variant="accent" onClick={() => onWorkout(f.id!)}>Prescrever / trocar treino</Button>}
           </div>
         </DialogHeader>
@@ -247,6 +263,16 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                 </label>
               </div>
               <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Tipo de cadastro" className="sm:col-span-2">
+                  <Select value={tipo} onValueChange={(v) => setTipo(v as "aluno" | "professor")}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="aluno">Aluno</SelectItem>
+                      <SelectItem value="professor">Professor — acesso ilimitado, sem plano nem vencimento</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {isProfessor && <p className="mt-1 text-xs text-muted-foreground">Professor não precisa de plano/matrícula: passa ilimitado na catraca com a matrícula gerada ou com a senha dele (aba Acesso / Catraca), QR Code ou facial.</p>}
+                </Field>
                 <Field label="Nome completo" className="sm:col-span-2">
                   <Input value={f.name ?? ""} onChange={(e) => set("name", e.target.value)} autoFocus />
                 </Field>
@@ -304,15 +330,14 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                   <p className="mt-2 font-mono text-xl font-bold tracking-widest">02226770</p>
                   <p className="mt-1 text-xs text-muted-foreground">O código é fixo e não expira. A senha do aplicativo é pessoal e diferente da senha da catraca.</p>
                 </div>}
-                <Field label="Senha da catraca (não é a senha do app)">
+                <Field label={isProfessor ? "Senha do professor na catraca (obrigatória)" : "Senha da catraca (não é a senha do app)"}>
                   <Input value={f.access_password ?? ""} onChange={(e) => set("access_password", e.target.value.replace(/\D/g, ""))} placeholder="Somente números, ex.: 4321" inputMode="numeric" />
                 </Field>
                 <Field label="Cartão / biometria (código)">
                   <Input value={f.card_number ?? ""} onChange={(e) => set("card_number", e.target.value)} />
                 </Field>
                 <p className="text-xs text-muted-foreground">
-                  Na catraca o aluno pode usar: QR Code da carteirinha, número de matrícula, senha própria, cartão ou digital
-                  cadastrada com o número de matrícula.
+                  {isProfessor ? "Na catraca o professor usa a matrícula gerada ou a senha dele no teclado de senhas, QR Code ou facial — ilimitado, sem plano nem vencimento." : "Na catraca o aluno pode usar: QR Code da carteirinha, número de matrícula, senha própria, cartão ou digital cadastrada com o número de matrícula."}
                 </p>
               </div>
               {f.qr_code && (

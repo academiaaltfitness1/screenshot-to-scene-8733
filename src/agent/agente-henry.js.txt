@@ -30,7 +30,7 @@ var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
 var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-22";
+var AGENT_BUILD = "sko12-serial-23";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -118,6 +118,11 @@ function checkAccess(s) {
   var today = todayISO();
   if (s.status === "bloqueado") return { allowed: false, message: "Procure a Recepcao" };
   if (s.status === "inativo") return { allowed: false, message: "Aluno Inativo" };
+  /* Professor (cadastro como professor ou matricula na lista de
+   * ilimitados da Catraca) passa ilimitado: sem plano, sem vencimento
+   * e sem limite de acessos por dia. So bloqueia se o cadastro for
+   * marcado bloqueado/inativo na recepcao. */
+  if (hasUnlimitedAccess(s)) return { allowed: true, message: String(cfg("welcome_message", "Bem-vindo")) };
   if (!s.valid_until) return { allowed: false, message: "Procure a Recepcao" };
   if (today > addDays(s.valid_until, tol)) return { allowed: false, message: "Mensalidade Vencida" };
   if (s.overdue_since && today > addDays(s.overdue_since, tol)) return { allowed: false, message: "Mensalidade Vencida" };
@@ -183,6 +188,11 @@ function findSko12Student(credential) {
   var list = cache.students || [];
   for (var i = 0; i < list.length; i++) {
     if (normalizeMatricula(list[i].matricula) === wanted) return { s: list[i], source: "sko12" };
+  }
+  /* Professor tambem entra no SKO-12 com a senha dele da catraca
+   * (campo "Senha da catraca" do cadastro), alem da matricula. */
+  for (var j = 0; j < list.length; j++) {
+    if (hasUnlimitedAccess(list[j]) && list[j].access_password && normalizeMatricula(list[j].access_password) === wanted) return { s: list[j], source: "sko12" };
   }
   return null;
 }
