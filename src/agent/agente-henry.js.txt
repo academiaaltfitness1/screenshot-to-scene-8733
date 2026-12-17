@@ -30,7 +30,7 @@ var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
 var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-21";
+var AGENT_BUILD = "sko12-serial-22";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -106,6 +106,12 @@ function registerAccess(s) {
   var counts = accessCountsToday();
   counts[s.id] = accessesToday(s) + 1;
   writeJson(ACCESS_DAY_FILE, accessDay);
+}
+/* Entrada ou saida pela contagem do dia: 1o acesso = entrada,
+ * 2o = saida; professor ilimitado alterna do mesmo jeito (3o = entrada...). */
+function nextAccessInfo(s) {
+  var n = accessesToday(s) + 1;
+  return { access_number: n, direction: n % 2 === 1 ? "entrada" : "saida" };
 }
 function checkAccess(s) {
   var tol = Number(cfg("tolerance_days", 5));
@@ -355,11 +361,13 @@ function handleMessage(text) {
     ev = { student_id: found.s.id, credential: credential, source: found.source };
   }
   var direction = String(fields[3] || "1");
+  var info = found && result.allowed ? nextAccessInfo(found.s) : null;
   if (result.allowed) { release(result.message + " " + (found ? found.s.name.split(" ")[0] : ""), index, direction); if (found) registerAccess(found.s); }
   else deny(result.message, index);
   ev.allowed = result.allowed;
   ev.reason = result.allowed ? null : result.message;
-  ev.direction = "entrada";
+  ev.direction = info ? info.direction : "entrada";
+  if (found) lastSko12Access = { at: new Date().toISOString(), matricula: String(found.s.matricula), name: found.s.name, allowed: result.allowed, message: result.message, direction: info ? info.direction : null, access_number: info ? info.access_number : null };
   ev.occurred_at = new Date().toISOString();
   log(result.allowed ? "LIBERADO" : "BLOQUEADO", credential, found ? found.s.name : "(nao identificado)", result.allowed ? "" : "- " + result.message);
   pushEvent(ev);
@@ -551,17 +559,18 @@ http.createServer(function (req, res) {
           student = Object.assign({}, student, { status: "ativo" });
         }
         var result = checkAccess(student);
+        var info = result.allowed ? nextAccessInfo(student) : null;
         var sent = result.allowed
           ? releaseByComputer(result.message + " " + String(student.name || "").split(" ")[0])
           : deny(result.message);
         if (sent) {
           if (result.allowed) registerAccess(student);
-          pushEvent({ student_id: student.id, credential: credential, source: source, allowed: result.allowed, reason: result.allowed ? null : result.message, direction: "entrada", occurred_at: new Date().toISOString() });
+          pushEvent({ student_id: student.id, credential: credential, source: source, allowed: result.allowed, reason: result.allowed ? null : result.message, direction: info ? info.direction : "entrada", occurred_at: new Date().toISOString() });
         }
-        var identifyResponse = { ok: sent, allowed: result.allowed, name: student.name, message: result.message };
+        var identifyResponse = { ok: sent, allowed: result.allowed, name: student.name, message: result.message, direction: info ? info.direction : null, access_number: info ? info.access_number : null };
         if (dupKey) lastIdentify = { key: dupKey, at: Date.now(), response: identifyResponse };
         if (source === "sko12" || source === "teclado") {
-          lastSko12Access = { at: new Date().toISOString(), matricula: credential, name: student.name, allowed: result.allowed, message: result.message };
+          lastSko12Access = { at: new Date().toISOString(), matricula: credential, name: student.name, allowed: result.allowed, message: result.message, direction: info ? info.direction : null, access_number: info ? info.access_number : null };
           log("SKO-12: matricula " + credential + " reconhecida no ALT FITNESS: " + student.name + " (" + (result.allowed ? "liberado" : "bloqueado: " + result.message) + ").");
         }
         res.end(JSON.stringify(identifyResponse));

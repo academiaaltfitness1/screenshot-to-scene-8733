@@ -103,6 +103,7 @@ function CatracaPage() {
   // este aviso mostra na tela do ALT que o aluno foi reconhecido aqui tambem.
   const [lastSko12Access, setLastSko12Access] = useState<{
     at: string; matricula: string; name: string | null; allowed: boolean; message: string;
+    direction?: "entrada" | "saida" | null; access_number?: number | null;
   } | null>(null);
   const lastSko12SeenAt = useRef<string | null>(null);
   // Regra de acessos por dia (fica no agente local da recepcao):
@@ -244,7 +245,7 @@ function CatracaPage() {
       }
       // Mostra o resultado tambem na tela do aluno (monitor 2), seja pelo
       // teclado, QR Code ou facial: e la que a pessoa precisa ver o aviso.
-      setLastSko12Access({ at: new Date().toISOString(), matricula: code, name: result.name ?? null, allowed: !!result.allowed, message: result.message ?? "" });
+      setLastSko12Access({ at: new Date().toISOString(), matricula: code, name: result.name ?? null, allowed: !!result.allowed, message: result.message ?? "", direction: result.direction ?? null, access_number: result.access_number ?? null });
       toast.success(result.allowed ? "Autorização validada e comando enviado para a catraca: " + result.name + ". Aguarde a confirmação do giro." : "Acesso bloqueado: " + result.message);
     } catch {
       toast.error("Agente local indisponível. Confira se está instalado e aberto no computador da recepção.");
@@ -588,7 +589,7 @@ function CatracaPage() {
                     <p className={"text-7xl font-black " + (lastSko12Access.allowed ? "text-emerald-400" : "text-red-400")}>{lastSko12Access.allowed ? "LIBERADO" : "ATENÇÃO"}</p>
                     <p className="text-4xl font-bold">{lastSko12Access.name ?? "Matrícula " + lastSko12Access.matricula}</p>
                     {lastSko12Access.allowed ? (
-                      <p className="animate-pulse rounded-2xl bg-emerald-500 px-6 py-3 text-4xl font-black text-black">➡️ GIRE A CATRACA — SEJA BEM-VINDO!</p>
+                      <p className="animate-pulse rounded-2xl bg-emerald-500 px-6 py-3 text-4xl font-black text-black">{lastSko12Access.direction === "saida" ? "➡️ GIRE A CATRACA — ATÉ LOGO!" : "➡️ GIRE A CATRACA — SEJA BEM-VINDO!"}</p>
                     ) : (
                       <p className="text-2xl text-white/80">{lastSko12Access.message}</p>
                     )}
@@ -755,7 +756,7 @@ function CatracaPage() {
 
         <section className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-2">
           <h3 className="text-base font-bold sm:col-span-2">Acessos por dia</h3>
-          <p className="text-sm text-muted-foreground sm:col-span-2">Aluno tem 2 acessos por dia (um de entrada e um de saída), valendo para teclado, QR Code e facial. Professores e funcionários têm acessos ilimitados: informe as matrículas deles abaixo (ou escreva “professor” nas observações do cadastro). Ao liberar, a tela do aluno mostra piscando “GIRE A CATRACA — SEJA BEM-VINDO!”.</p>
+          <p className="text-sm text-muted-foreground sm:col-span-2">Aluno tem 2 acessos por dia (um de entrada e um de saída), valendo para teclado, QR Code e facial. Professores e funcionários têm acessos ilimitados: informe as matrículas deles abaixo (ou escreva “professor” nas observações do cadastro). Ao liberar, a tela do aluno mostra piscando “GIRE A CATRACA — SEJA BEM-VINDO!” na entrada e “GIRE A CATRACA — ATÉ LOGO!” na saída.</p>
           <Field label="Acessos por dia do aluno">
             <Input type="number" min="0" max="20" value={dailyLimit} onChange={(e) => setDailyLimit(e.target.value)} />
           </Field>
