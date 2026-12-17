@@ -10,6 +10,7 @@ import type { Tables } from "@/integrations/supabase/types";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { Field, ModuleBar, SearchBox, SituationBadge, EmptyRow, grid } from "@/components/app/common";
 import { StudentPhoto } from "@/components/app/StudentPhoto";
+import { FacialAccess } from "@/components/app/FacialAccess";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -234,6 +235,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
             <TabsTrigger value="dados">Dados pessoais</TabsTrigger>
             <TabsTrigger value="acesso">Acesso / Catraca</TabsTrigger>
             <TabsTrigger value="obs">Observações</TabsTrigger>
+            {!isNew && <TabsTrigger value="facial">Facial</TabsTrigger>}
           </TabsList>
           <TabsContent value="dados" className="mt-4">
             <div className="flex flex-col gap-4 sm:flex-row">
@@ -324,6 +326,12 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
               )}
             </div>
           </TabsContent>
+          {!isNew && f.matricula != null && (
+            <TabsContent value="facial" className="mt-4 grid gap-3">
+              <p className="text-sm text-muted-foreground">Cadastre aqui o reconhecimento facial deste aluno (matrícula {f.matricula}). Depois ele entra olhando para a câmera na tela do aluno do monitor 2, piscando uma vez.</p>
+              <FacialAccess enabled onIdentify={() => {}} fixedMatricula={f.matricula} registerOnly />
+            </TabsContent>
+          )}
           <TabsContent value="obs" className="mt-4 grid gap-3">
             <Field label="Observações médicas">
               <Textarea rows={3} value={f.medical_notes ?? ""} onChange={(e) => set("medical_notes", e.target.value)} />

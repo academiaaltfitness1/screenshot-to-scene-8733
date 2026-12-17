@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -61,7 +61,7 @@ function eyeRatio(points: any[]): number {
   return (distance(points[1], points[5]) + distance(points[2], points[4])) / (2 * distance(points[0], points[3]));
 }
 
-export function FacialAccess({ enabled, onIdentify }: { enabled: boolean; onIdentify: (matricula: string) => void }) {
+export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly }: { enabled: boolean; onIdentify: (matricula: string) => void; fixedMatricula?: string | number; registerOnly?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const onIdentifyRef = useRef(onIdentify);
   useEffect(() => { onIdentifyRef.current = onIdentify; }, [onIdentify]);
@@ -71,7 +71,7 @@ export function FacialAccess({ enabled, onIdentify }: { enabled: boolean; onIden
   const busyRef = useRef(false);
   const [mode, setMode] = useState<FaceMode>("register");
   const [cameraActive, setCameraActive] = useState(false);
-  const [matricula, setMatricula] = useState("");
+  const [matricula, setMatricula] = useState(fixedMatricula != null ? String(fixedMatricula) : "");
   const [consent, setConsent] = useState(false);
   const [status, setStatus] = useState("O cadastro facial é opcional e exige autorização expressa do aluno.");
   const [working, setWorking] = useState(false);
@@ -227,12 +227,12 @@ export function FacialAccess({ enabled, onIdentify }: { enabled: boolean; onIden
         <Badge variant={enabled ? "success" : "secondary"}>{enabled ? "Experimental ativa" : "Desativada"}</Badge>
       </div>
       <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-        <Input value={matricula} onChange={(event) => setMatricula(event.target.value.replace(/\D/g, "").slice(0, 12))} placeholder="Matrícula do aluno para cadastrar/remover o rosto" inputMode="numeric" />
+        <Input value={matricula} disabled={fixedMatricula != null} onChange={(event) => setMatricula(event.target.value.replace(/\D/g, "").slice(0, 12))} placeholder="Matrícula do aluno para cadastrar/remover o rosto" inputMode="numeric" />
         <Button variant="outline" disabled={working || !matricula.trim()} onClick={removeFace}>Remover cadastro facial</Button>
       </div>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={working} onClick={() => start("register")}>Abrir câmera para cadastro</Button>
-        <Button disabled={!enabled || working} onClick={() => start("recognize")}>Iniciar reconhecimento facial</Button>
+        {!registerOnly && <Button disabled={!enabled || working} onClick={() => start("recognize")}>Iniciar reconhecimento facial</Button>}
         {cameraActive && <Button variant="destructive" onClick={() => setCameraActive(false)}>Parar câmera</Button>}
       </div>
       {cameraActive && <video ref={videoRef} className="max-h-72 w-full rounded-lg bg-black object-contain" muted playsInline />}
@@ -250,4 +250,70 @@ export function FacialAccess({ enabled, onIdentify }: { enabled: boolean; onIden
       <p className="text-xs text-muted-foreground">Privacidade e segurança: a câmera é processada no próprio navegador; a biblioteca e os modelos são baixados do CDN jsDelivr, mas o vídeo não é enviado ao CDN. O módulo grava um vetor biométrico, não a fotografia, e o banco limita o acesso à permissão de catraca. A confirmação registra o atendente que declarou ter recebido a autorização. ATENÇÃO: a biblioteca facial utilizada está arquivada e este módulo é experimental; não habilite como meio oficial de acesso antes de substituir/avaliar a dependência e realizar auditoria e testes. A piscada é uma verificação básica de presença, não uma certificação anti-fraude; mantenha matrícula/QR como alternativas.</p>
     </section>
   );
+}
+
+// Reconhecimento automatico na tela do aluno (monitor 2), usando o mesmo
+// video ja aberto para leitura de QR Code. Nao abre uma segunda camera.
+export function FacialRecognizer({ videoRef, enabled, onIdentify, onStatus }: {
+  videoRef: RefObject<HTMLVideoElement | null>;
+  enabled: boolean;
+  onIdentify: (matricula: string) => void;
+  onStatus?: (status: string) => void;
+}) {
+  const onIdentifyRef = useRef(onIdentify);
+  useEffect(() => { onIdentifyRef.current = onIdentify; }, [onIdentify]);
+  const onStatusRef = useRef(onStatus);
+  useEffect(() => { onStatusRef.current = onStatus; }, [onStatus]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let busy = false;
+    let blink = 0;
+    let candidate: { label: string; count: number } | null = null;
+    let lastIdentified: { label: string; at: number } | null = null;
+    let templates: any[] | null = null;
+    const interval = window.setInterval(async () => {
+      const video = videoRef.current;
+      if (busy || cancelled || !video || video.readyState < 2 || !video.videoWidth) return;
+      busy = true;
+      try {
+        const api = await loadModels();
+        const result = await api.detectSingleFace(video).withFaceLandmarks().withFaceDescriptor();
+        if (!result || cancelled) return;
+        const ratio = (eyeRatio(result.landmarks.getLeftEye()) + eyeRatio(result.landmarks.getRightEye())) / 2;
+        if (ratio < 0.19) blink = 1;
+        else if (blink === 1 && ratio > 0.23) blink = 2;
+        if (blink !== 2) { onStatusRef.current?.("Olhe para a câmera e pisque uma vez para o reconhecimento facial, ou aproxime o QR Code do aplicativo."); return; }
+        if (!templates) {
+          const { data, error } = await (supabase as any).from("student_face_templates")
+            .select("student_id, descriptor, students(matricula,name)");
+          if (error) throw error;
+          templates = data ?? [];
+        }
+        const labeled = templates.filter((row: any) => Array.isArray(row.descriptor) && row.students?.matricula)
+          .map((row: any) => new api.LabeledFaceDescriptors(String(row.students.matricula), [new Float32Array(row.descriptor)]));
+        if (!labeled.length) { onStatusRef.current?.("Nenhum cadastro facial encontrado. Cadastre no cadastro do aluno, aba Facial."); blink = 0; return; }
+        const match = new api.FaceMatcher(labeled, 0.48).findBestMatch(result.descriptor);
+        if (match.label === "unknown") {
+          candidate = null; blink = 0;
+          onStatusRef.current?.("Rosto não reconhecido. Tente novamente ou use matrícula/QR Code.");
+          return;
+        }
+        candidate = candidate && candidate.label === match.label ? { label: match.label, count: candidate.count + 1 } : { label: match.label, count: 1 };
+        if (candidate.count < 2) return;
+        if (lastIdentified && lastIdentified.label === match.label && Date.now() - lastIdentified.at < 15000) return;
+        lastIdentified = { label: match.label, at: Date.now() };
+        candidate = null; blink = 0;
+        const found = templates.find((row: any) => String(row.students?.matricula) === match.label);
+        onStatusRef.current?.("Rosto reconhecido: " + (found?.students?.name ?? "aluno") + ". Validando acesso…");
+        onIdentifyRef.current(match.label);
+      } catch {
+        // Modelos/camera ainda carregando: tenta no proximo ciclo.
+      } finally { busy = false; }
+    }, 700);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, [enabled, videoRef]);
+
+  return null;
 }

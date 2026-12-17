@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
-import { FacialAccess } from "@/components/app/FacialAccess";
+import { FacialAccess, FacialRecognizer } from "@/components/app/FacialAccess";
 import { DynamicQrControl } from "@/components/app/DynamicQrControl";
 import { settingsQuery, useStaff } from "@/hooks/use-staff";
 import { AGENT_SYSTEM_URL, OUTDATED_AGENT_MESSAGE, agentAllowedOrigins, buildAgentZip, isOutdatedAgent } from "@/lib/agent-package";
@@ -60,6 +60,8 @@ function CatracaPage() {
   const [keyboardCode, setKeyboardCode] = useState("");
   const keyboardInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const monitorVideoRef = useRef<HTMLVideoElement>(null);
+  const [monitorStatus, setMonitorStatus] = useState("Aproxime o QR Code do aplicativo ou olhe para a câmera e pisque uma vez.");
   const keyboardBuffer = useRef("");
   const lastKeyAt = useRef(0);
   // Ultimo reconhecimento do teclado fisico informado pelo agente local.
@@ -198,6 +200,92 @@ function CatracaPage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [f.allow_sko12]);
+
+  // Tela do aluno (monitor 2): abre a webcam uma vez e le o QR Code do
+  // aplicativo continuamente na mesma imagem usada pelo reconhecimento
+  // facial. Antes o video era apenas exibido, sem nenhuma leitura.
+  useEffect(() => {
+    if (!monitorAluno) return;
+    let stream: MediaStream | null = null;
+    let timer = 0;
+    let busy = false;
+    let stopped = false;
+    let lastValue = "";
+    let lastAt = 0;
+    async function startMonitorCamera() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+        if (stopped) { stream.getTracks().forEach((track) => track.stop()); return; }
+        // O elemento de video pode montar um instante depois do efeito.
+        for (let i = 0; i < 20 && !monitorVideoRef.current && !stopped; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (stopped || !monitorVideoRef.current) { stream.getTracks().forEach((track) => track.stop()); return; }
+        monitorVideoRef.current.srcObject = stream;
+        await monitorVideoRef.current.play();
+        setMonitorStatus("Aproxime o QR Code do aplicativo ou olhe para a câmera e pisque uma vez.");
+
+        // BarcodeDetector nao existe em todo Chrome/Windows; jsQR (CDN,
+        // mesmo padrao da biblioteca facial) garante a leitura.
+        let jsQR: any = (window as any).jsQR;
+        if (!jsQR) {
+          await new Promise<void>((resolve) => {
+            const script = document.createElement("script");
+            script.src = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";
+            script.async = true;
+            script.onload = () => resolve();
+            script.onerror = () => resolve();
+            document.head.appendChild(script);
+          });
+          jsQR = (window as any).jsQR;
+        }
+        const BarcodeDetectorCtor = (window as any).BarcodeDetector;
+        const detector = BarcodeDetectorCtor ? new BarcodeDetectorCtor({ formats: ["qr_code"] }) : null;
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+        timer = window.setInterval(async () => {
+          const video = monitorVideoRef.current;
+          if (busy || stopped || !video || video.readyState < 2 || !video.videoWidth) return;
+          busy = true;
+          try {
+            let value: string | undefined;
+            if (detector) {
+              const codes = await detector.detect(video).catch(() => []);
+              value = codes?.[0]?.rawValue;
+            }
+            if (!value && jsQR && ctx) {
+              const scale = Math.min(1, 800 / video.videoWidth);
+              canvas.width = Math.round(video.videoWidth * scale);
+              canvas.height = Math.round(video.videoHeight * scale);
+              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+              const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+              value = jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" })?.data;
+            }
+            if (value) {
+              const now = Date.now();
+              if (value !== lastValue || now - lastAt > 10000) {
+                lastValue = value; lastAt = now;
+                setMonitorStatus("QR Code lido. Validando acesso…");
+                await identifyAtComputer(value, "qrcode");
+              }
+            }
+          } catch { /* aguarda o próximo quadro */ }
+          finally { busy = false; }
+        }, 300);
+      } catch {
+        setMonitorStatus("Não foi possível abrir a webcam. Confira se ela não está em uso por outro programa e a permissão de câmera do navegador.");
+      }
+    }
+    void startMonitorCamera();
+    return () => {
+      stopped = true;
+      if (timer) window.clearInterval(timer);
+      stream?.getTracks().forEach((track) => track.stop());
+      if (monitorVideoRef.current) monitorVideoRef.current.srcObject = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [monitorAluno]);
 
   useEffect(() => {
     if (!cameraActive) return;
@@ -409,8 +497,9 @@ function CatracaPage() {
             </div>
             <div className="flex flex-col items-center gap-2">
               <p className="text-2xl font-bold">🙂 Câmera facial</p>
-              <video autoPlay muted playsInline ref={(el) => { if (el && !el.srcObject) { navigator.mediaDevices?.getUserMedia({ video: true }).then((stream) => { el.srcObject = stream; }).catch(() => {}); } }} className="aspect-[4/3] w-full rounded-2xl border-2 border-emerald-400/60 bg-white/5 object-cover" />
-              <p className="text-lg text-white/70">Mantenha o rosto alinhado com a câmera e aguarde a identificação</p>
+              <video autoPlay muted playsInline ref={monitorVideoRef} className="aspect-[4/3] w-full rounded-2xl border-2 border-emerald-400/60 bg-white/5 object-cover" />
+              <FacialRecognizer videoRef={monitorVideoRef} enabled={(f as any).allow_face === true} onIdentify={(matricula) => void identifyAtComputer(matricula, "facial")} onStatus={setMonitorStatus} />
+              <p className="text-lg text-white/70">{monitorStatus}</p>
             </div>
             <Button variant="outline" className="absolute right-4 top-4" onClick={() => setMonitorAluno(false)}>✕ Fechar</Button>
           </div>
