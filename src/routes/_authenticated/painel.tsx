@@ -194,7 +194,7 @@ function Painel() {
           </div>
         </div>
 
-        <div className="relative hidden min-w-0 flex-1 overflow-hidden rounded-lg border border-primary-deep/30 shadow-window lg:block">
+        <div className="relative min-w-0 flex-1 overflow-hidden rounded-lg border border-primary-deep/30 shadow-window">
           <img
             src={shark}
             alt="Imagem do painel ALT FITNESS"
