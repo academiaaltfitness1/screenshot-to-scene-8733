@@ -48,10 +48,24 @@ const EMPTY: Partial<Student> = { name: "", status: "ativo" };
 const PROFESSOR_MARK = "[PROFESSOR — acesso ilimitado]";
 const isProfessorNotes = (notes?: string | null) => /professor/i.test(notes ?? "");
 
+// Coluna Bairro mostra so o bairro, nunca o endereco inteiro.
+// Formatos aceitos: "Rua X, 123 - Bairro, Cidade - UF",
+// "Rua X, 123, Bairro, Cidade", "Rua X - Bairro".
 const bairroOf = (address?: string | null) => {
-  if (!address) return "—";
-  const parts = address.split(/\s[-–]\s|,/).map((p) => p.trim()).filter(Boolean);
-  return parts.length > 1 ? parts[parts.length - 1] : address;
+  if (!address?.trim()) return "—";
+  const clean = address.replace(/\b\d{5}-?\d{3}\b/g, " ").replace(/\s+/g, " ").trim();
+  const dash = clean.split(/\s[-–—]\s/).map((x) => x.trim()).filter(Boolean);
+  if (dash.length > 1) {
+    // Depois do primeiro traco vem o bairro (antes da cidade/UF).
+    const after = dash[1].split(",")[0].trim();
+    if (after && !/^\d+$/.test(after)) return after;
+  }
+  const parts = clean.split(",").map((x) => x.trim()).filter(Boolean);
+  const isNumber = (x: string) => /^(n[ºo.]?\s*)?\d+[a-z]?$/i.test(x);
+  if (parts.length >= 4) return parts[parts.length - 2];
+  if (parts.length === 3) return isNumber(parts[1]) ? "—" : parts[1];
+  if (parts.length === 2) return isNumber(parts[1]) ? "—" : parts[1];
+  return "—";
 };
 
 function AlunosPage() {
@@ -125,23 +139,11 @@ function AlunosPage() {
     return { cadastrados: classifiedRows.length, ativos: classifiedRows.length - inativos - excluidos, inativos, excluidos };
   }, [classifiedRows]);
 
-  const situationCounts = useMemo(() => ({
-    todos: classifiedRows.length,
-    regular: classifiedRows.filter((r) => r.accessSituation === "liberado").length,
-    inadimplente: classifiedRows.filter((r) => r.accessSituation === "inadimplente" || r.accessSituation === "vencido").length,
-    bloqueado: classifiedRows.filter((r) => r.accessSituation === "bloqueado").length,
-    inativo: classifiedRows.filter((r) => r.accessSituation === "inativo").length,
-    sem_matricula: classifiedRows.filter((r) => r.accessSituation === "sem_matricula").length,
-    professor: classifiedRows.filter((r) => r.accessSituation === "professor").length,
-  }), [classifiedRows]);
-
   const filtered = useMemo(() => {
     const t = q.trim().toLowerCase();
     return classifiedRows.filter((r) => {
       if (statusFilter === "ativos" && (r.status === "inativo" || r.status === "excluido")) return false;
-      if (statusFilter === "regular" && r.accessSituation !== "liberado") return false;
-      if (statusFilter === "inadimplente" && !["inadimplente", "vencido"].includes(r.accessSituation)) return false;
-      if (!["todos", "ativos", "regular", "inadimplente"].includes(statusFilter) && r.accessSituation !== statusFilter) return false;
+      if (statusFilter === "inativo" && r.status !== "inativo") return false;
       if (!t) return true;
       return (
         r.name?.toLowerCase().includes(t) ||
@@ -203,9 +205,6 @@ function AlunosPage() {
       overlay
       actions={
         <>
-          <Button size="sm" variant="outline" title="Professor é cadastrado em Funcionários, com uma senha só para o sistema e para a catraca" onClick={() => navigate({ to: "/funcionarios" })}>
-            <Plus /> Novo professor (em Funcionários)
-          </Button>
           <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}>
             <Plus /> Cadastrar aluno
           </Button>
@@ -214,8 +213,8 @@ function AlunosPage() {
     >
       <div className="flex h-full min-h-0">
         <div className="min-w-0 flex-1 overflow-auto">
-          <table className={`${grid.table} text-[15px] [&_td]:px-4 [&_td]:py-2.5 [&_th]:px-4 [&_th]:py-2.5`}>
-            <colgroup><col className="w-[110px]" /><col /><col className="w-[18%]" /><col className="w-[170px]" /><col className="w-[130px]" /><col className="w-[170px]" /></colgroup>
+          <table className={`${grid.table} table-fixed text-[13px] leading-tight [&_td]:truncate [&_td]:px-2.5 [&_td]:py-1 [&_th]:px-2.5 [&_th]:py-1.5`}>
+            <colgroup><col className="w-[92px]" /><col /><col className="w-[17%]" /><col className="w-[152px]" /><col className="w-[112px]" /><col className="w-[158px]" /></colgroup>
             <thead className={grid.thead}>
               <tr>
                 <th className={grid.th}>Matrícula</th>
@@ -239,10 +238,10 @@ function AlunosPage() {
                 >
                   <td className={`${grid.td} font-mono font-semibold text-primary-deep`}>{r.matricula}</td>
                   <td className={`${grid.td} font-semibold`}>{r.name}{r.accessSituation === "professor" && <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-bold text-primary-deep">PROFESSOR</span>}</td>
-                  <td className={`${grid.td} uppercase`}>{bairroOf(r.address)}</td>
+                  <td className={`${grid.td} uppercase`} title={bairroOf(r.address)}>{bairroOf(r.address)}</td>
                   <td className={grid.td}>{r.whatsapp ?? "—"}</td>
                   <td className={grid.td}>{fmtDate(r.valid_until)}</td>
-                  <td className={grid.td}>
+                  <td className={`${grid.td} whitespace-nowrap`}>
                     {r.accessSituation === "professor" ? <span className="text-xs font-semibold text-emerald-600">Professor — ilimitado</span> : <SituationBadge
                       s={{ status: r.status ?? "ativo", valid_until: r.valid_until, overdue_since: r.overdue_since }}
                       tolerance={tolerance}
@@ -253,45 +252,41 @@ function AlunosPage() {
             </tbody>
           </table>
         </div>
-        <aside className="flex w-[340px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-card/60 p-4 xl:w-[380px]">
-          <p className="text-sm font-bold uppercase tracking-wide text-muted-foreground">Informações</p>
+        <aside className="flex w-[300px] shrink-0 flex-col gap-2 overflow-hidden border-l border-border bg-card/60 p-3 xl:w-[324px]">
+          <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Informações</p>
           <div className="flex flex-col items-center gap-1">
-            <StudentPhoto path={selected?.photo_url} className="h-36 w-32" />
-            <p className="text-center text-base font-semibold leading-tight">{selected ? `${selected.matricula} — ${selected.name}` : "Nenhum aluno selecionado"}</p>
-            {selected && <p className="text-center text-xs uppercase text-muted-foreground">{bairroOf(selected.address)}</p>}
+            <StudentPhoto path={selected?.photo_url} className="h-28 w-24" />
+            <p className="w-full truncate text-center text-sm font-semibold leading-tight">{selected ? `${selected.matricula} — ${selected.name}` : "Nenhum aluno selecionado"}</p>
+            {selected && <p className="w-full truncate text-center text-[11px] uppercase text-muted-foreground">{bairroOf(selected.address)}</p>}
           </div>
           <Field label="Procurar aluno">
             <SearchBox value={q} onChange={setQ} placeholder="Nome, matrícula, CPF, WhatsApp ou bairro" />
           </Field>
           <Field label="Listar">
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="h-10 w-full bg-card text-[15px]"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-9 w-full bg-card text-sm"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="todos">Todos os alunos</SelectItem>
                 <SelectItem value="ativos">Alunos ativos</SelectItem>
                 <SelectItem value="inativo">Alunos inativos</SelectItem>
-                <SelectItem value="regular">Regulares ({situationCounts.regular})</SelectItem>
-                <SelectItem value="inadimplente">Inadimplentes ({situationCounts.inadimplente})</SelectItem>
-                <SelectItem value="bloqueado">Bloqueados ({situationCounts.bloqueado})</SelectItem>
-                <SelectItem value="sem_matricula">Sem matrícula ({situationCounts.sem_matricula})</SelectItem>
-                <SelectItem value="professor">Professores ({situationCounts.professor})</SelectItem>
               </SelectContent>
             </Select>
           </Field>
-          <div className="rounded-md border border-border bg-background/60 p-3">
-            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-muted-foreground">Informações sobre o cadastro de alunos</p>
-            <div className="grid grid-cols-2 gap-2 text-center">
-              <div className="rounded-md bg-card px-2 py-2"><p className="font-mono text-xl font-bold leading-none">{cadastroCounts.cadastrados}</p><p className="mt-1 text-xs text-muted-foreground">Cadastrados</p></div>
-              <div className="rounded-md bg-card px-2 py-2"><p className="font-mono text-xl font-bold leading-none text-emerald-600">{cadastroCounts.ativos}</p><p className="mt-1 text-xs text-muted-foreground">Ativos</p></div>
-              <div className="rounded-md bg-card px-2 py-2"><p className="font-mono text-xl font-bold leading-none">{cadastroCounts.inativos}</p><p className="mt-1 text-xs text-muted-foreground">Inativos</p></div>
-              <div className="rounded-md bg-card px-2 py-2"><p className="font-mono text-xl font-bold leading-none">{cadastroCounts.excluidos}</p><p className="mt-1 text-xs text-muted-foreground">Excluídos</p></div>
+          <div className="rounded-md border border-border bg-background/60 p-2">
+            <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Informações sobre o cadastro</p>
+            <div className="grid grid-cols-4 gap-1 text-center">
+              <div className="rounded-md bg-card px-1 py-1.5"><p className="font-mono text-base font-bold leading-none">{cadastroCounts.cadastrados}</p><p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">Cadastrados</p></div>
+              <div className="rounded-md bg-card px-1 py-1.5"><p className="font-mono text-base font-bold leading-none text-emerald-600">{cadastroCounts.ativos}</p><p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">Ativos</p></div>
+              <div className="rounded-md bg-card px-1 py-1.5"><p className="font-mono text-base font-bold leading-none">{cadastroCounts.inativos}</p><p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">Inativos</p></div>
+              <div className="rounded-md bg-card px-1 py-1.5"><p className="font-mono text-base font-bold leading-none">{cadastroCounts.excluidos}</p><p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">Excluídos</p></div>
             </div>
-            <p className="mt-2 text-center text-xs text-muted-foreground">{filtered.length} aluno(s) na lista</p>
+            <p className="mt-1.5 text-center text-[11px] text-muted-foreground">{filtered.length} aluno(s) na lista</p>
           </div>
-          <div className="grid grid-cols-2 gap-2 [&_button]:h-10 [&_button]:text-sm">
+          <div className="grid grid-cols-2 gap-1.5 [&_button]:h-9 [&_button]:text-[13px]">
             <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}><Plus /> Cadastrar</Button>
             <Button size="sm" variant="outline" disabled={!selected} onClick={() => selected && setEditing(selected as Student)}><Pencil /> Alterar</Button>
             <Button size="sm" variant="outline" disabled={!selected || selected.status === "inativo"} onClick={() => selected?.id && confirm(`Excluir ${selected.name} da lista ativa? O cadastro fica inativo e o histórico é preservado.`) && excluir.mutate(selected.id)}><Trash2 /> Excluir</Button>
+            <Button size="sm" variant="outline" onClick={() => navigate({ to: "/painel" })}>Fechar</Button>
             <Button size="sm" variant="hero" className="col-span-2" disabled={!selected} onClick={() => selected && openEnroll(selected.id)}><ClipboardList /> Nova matrícula / Renovar</Button>
             {activeEnrollment && (
               <Button size="sm" variant="ghost" className="col-span-2" onClick={() => confirm("Cancelar a matrícula ativa deste aluno?") && cancelEnrollment.mutate(activeEnrollment.id)}><Ban className="text-destructive" /> Cancelar matrícula</Button>
@@ -300,7 +295,7 @@ function AlunosPage() {
               <Button size="sm" variant="ghost" className="col-span-2" onClick={() => confirm("Reativar a matrícula deste aluno?") && restoreEnrollment.mutate(cancelledEnrollment)}><RefreshCw className="text-emerald-600" /> Reativar matrícula</Button>
             )}
           </div>
-          <p className="text-xs text-muted-foreground">Cadastro e matrícula são feitos aqui em Alunos. A tela Matrículas é só para visualizar quem está em cada modalidade.</p>
+          <p className="text-[11px] leading-tight text-muted-foreground">Cadastro e matrícula são feitos aqui em Alunos. Matrículas é só visualização por modalidade.</p>
         </aside>
       </div>
       {editing && <StudentDialog student={editing} onClose={() => setEditing(null)} onEnroll={(id) => { setEditing(null); openEnroll(id); }} onWorkout={(id) => navigate({ to: "/treinos", search: { studentId: id } })} />}
@@ -408,7 +403,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                       <SelectItem value="professor">Professor — acesso ilimitado, sem plano nem vencimento</SelectItem>
                     </SelectContent>
                   </Select>
-                  {isProfessor && <p className="mt-1 text-xs text-muted-foreground">Professor novo é cadastrado em Funcionários (uma senha só para sistema e catraca). Este cadastro antigo continua passando ilimitado com a matrícula gerada ou a senha dele.</p>}
+                  {isProfessor && <p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">Professor novo é cadastrado em Funcionários (uma senha só para sistema e catraca). Este cadastro antigo continua passando ilimitado com a matrícula gerada ou a senha dele.</p>}
                 </Field>
                 <Field label="Nome completo" className="sm:col-span-2">
                   <Input value={f.name ?? ""} onChange={(e) => set("name", e.target.value)} autoFocus />
@@ -463,9 +458,9 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                 </Field>
                 {!isNew && <div className="sm:col-span-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
                   <p className="text-sm font-semibold">Primeiro acesso ao ALT ALUNO</p>
-                  <p className="mt-1 text-xs text-muted-foreground">O aluno informa o código padrão, sua matrícula e cria a própria senha. Não é necessário gerar código individual, informar CPF, data de nascimento ou e-mail.</p>
+                  <p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">O aluno informa o código padrão, sua matrícula e cria a própria senha. Não é necessário gerar código individual, informar CPF, data de nascimento ou e-mail.</p>
                   <p className="mt-2 font-mono text-xl font-bold tracking-widest">02226770</p>
-                  <p className="mt-1 text-xs text-muted-foreground">O código é fixo e não expira. A senha do aplicativo é pessoal e diferente da senha da catraca.</p>
+                  <p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">O código é fixo e não expira. A senha do aplicativo é pessoal e diferente da senha da catraca.</p>
                 </div>}
                 <Field label={isProfessor ? "Senha do professor na catraca (obrigatória)" : "Senha da catraca (não é a senha do app)"}>
                   <Input value={f.access_password ?? ""} onChange={(e) => set("access_password", e.target.value.replace(/\D/g, ""))} placeholder="Somente números, ex.: 4321" inputMode="numeric" />
