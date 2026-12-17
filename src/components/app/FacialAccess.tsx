@@ -40,14 +40,49 @@ function loadFaceApi(): Promise<FaceApi> {
   return faceApiLoading;
 }
 
+// O face-api escolhe o backend "wasm" por padrao, mas os arquivos do wasm
+// nao sao carregados nesta pagina: sem inicializar o TensorFlow antes, a
+// captura quebra com "backend 'wasm' has not yet been initialized".
+// Inicializa de verdade (webgl e, se falhar, cpu) e aguarda o tf.ready()
+// antes de carregar os modelos ou detectar qualquer rosto.
+async function initBackend(api: FaceApi): Promise<void> {
+  const tf = api?.tf;
+  if (!tf?.setBackend || !tf?.ready) return;
+  const current = typeof tf.getBackend === "function" ? tf.getBackend() : null;
+  if (current === "webgl" || current === "cpu") { await tf.ready(); return; }
+  for (const backend of ["webgl", "cpu"]) {
+    try {
+      const ok = await tf.setBackend(backend);
+      if (ok === false) continue;
+      await tf.ready();
+      if (tf.getBackend?.() === backend) return;
+    } catch { /* tenta o proximo backend */ }
+  }
+  throw new Error("Não foi possível iniciar o reconhecimento facial neste computador. Feche e abra a câmera novamente.");
+}
+
+// Erros tecnicos (ingles/biblioteca) viram portugues simples na tela.
+export function friendlyFaceError(error: unknown, fallback = "Não foi possível concluir o reconhecimento facial. Tente novamente."): string {
+  const raw = error instanceof Error ? error.message : String(error ?? "");
+  if (/wasm|backend|tf\.ready|setBackend|tensorflow/i.test(raw)) return "O reconhecimento facial ainda estava carregando. Aguarde alguns segundos e clique em Capturar novamente.";
+  if (/failed to fetch|network|load.*model|404/i.test(raw)) return "Não foi possível baixar o módulo facial. Confira a internet e tente novamente.";
+  if (/[\u00C0-\u024F]|Não|não|câmera|rosto|aluno|autoriza|matrícula|banco|cadastro/i.test(raw) && !/^[A-Z][a-z]+ [a-z]+/.test(raw)) return raw;
+  if (/^[\x00-\x7F]+$/.test(raw) && /[a-z]{3,} [a-z]{3,}/.test(raw)) return fallback;
+  return raw || fallback;
+}
+
 async function loadModels(): Promise<FaceApi> {
   const api = await loadFaceApi();
   if (!modelsLoading) {
-    modelsLoading = Promise.all([
-      api.nets.ssdMobilenetv1.loadFromUri(FACE_MODEL_URL),
-      api.nets.faceLandmark68Net.loadFromUri(FACE_MODEL_URL),
-      api.nets.faceRecognitionNet.loadFromUri(FACE_MODEL_URL),
-    ]).then(() => api).catch((error) => {
+    modelsLoading = (async () => {
+      await initBackend(api);
+      await Promise.all([
+        api.nets.ssdMobilenetv1.loadFromUri(FACE_MODEL_URL),
+        api.nets.faceLandmark68Net.loadFromUri(FACE_MODEL_URL),
+        api.nets.faceRecognitionNet.loadFromUri(FACE_MODEL_URL),
+      ]);
+      return api;
+    })().catch((error) => {
       modelsLoading = null;
       throw error;
     });
@@ -206,7 +241,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
                 blinkRef.current = 0;
               }
             } catch (error) {
-              setStatus(error instanceof Error ? error.message : "Erro durante o reconhecimento facial.");
+              setStatus(friendlyFaceError(error, "Erro durante o reconhecimento facial. Tente novamente ou use matrícula/QR Code."));
               setCameraActive(false);
             } finally {
               busyRef.current = false;
@@ -224,7 +259,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
               else if (detections.length > 1) { setFaceBox(null); setGuide("Deixe somente o aluno na frente da câmera."); }
               else { setFaceBox(detections[0].box); setGuide(faceGuide(detections[0].box, videoRef.current.videoWidth, videoRef.current.videoHeight)); }
             } catch (error) {
-              const message = error instanceof Error ? error.message : "Não foi possível carregar o módulo facial.";
+              const message = friendlyFaceError(error, "Não foi possível carregar o módulo facial.");
               setGuide(message);
               showStatus(message + " Confira a internet e clique em Abrir câmera novamente.", "error");
             }
@@ -258,7 +293,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
       if (nextMode === "register") showStatus("Câmera e reconhecimento prontos. Confirme a autorização e capture o rosto.");
     }).catch((error) => {
       setModelsReady(false);
-      showStatus((error instanceof Error ? error.message : "Não foi possível carregar o módulo facial.") + " A câmera continua aberta; confira a internet e tente capturar novamente.", "error");
+      showStatus(friendlyFaceError(error, "Não foi possível carregar o módulo facial.") + " A câmera continua aberta; tente capturar novamente.", "error");
     });
   }
 
@@ -296,7 +331,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
       }
 
       const { data: student, error: studentError } = await supabase.from("students").select("id,name,matricula").eq("matricula", Number(matricula)).maybeSingle();
-      if (studentError) throw new Error("Não foi possível conferir o aluno no banco: " + studentError.message);
+      if (studentError) throw new Error("Não foi possível conferir o aluno no banco. Confira a internet e tente novamente.");
       if (!student) throw new Error("Matrícula não encontrada. Confira o cadastro do aluno.");
       const { data: auth } = await supabase.auth.getUser();
       const { error } = await (supabase as any).from("student_face_templates").upsert({
@@ -311,7 +346,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
         const detail = String(error.message ?? error);
         throw new Error(/row-level security|permission|policy/i.test(detail)
           ? "O rosto foi capturado, mas o banco recusou a gravação por permissão. Entre com um usuário com permissão de catraca e tente novamente."
-          : "O rosto foi capturado, mas não foi gravado no banco: " + detail);
+          : "O rosto foi capturado, mas não foi gravado no banco. Tente capturar novamente.");
       }
       const { data: saved, error: verifyError } = await (supabase as any).from("student_face_templates")
         .select("student_id,updated_at").eq("student_id", student.id).maybeSingle();
@@ -322,7 +357,7 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
       setFaceBox(null);
       showStatus("✓ Cadastro facial registrado e confirmado para " + student.name + ". Ele já pode testar olhando para a câmera na tela do aluno e piscando uma vez.", "success");
     } catch (error) {
-      showStatus(error instanceof Error ? error.message : "Não foi possível cadastrar este rosto.", "error");
+      showStatus(friendlyFaceError(error, "Não foi possível cadastrar este rosto. Tente capturar novamente."), "error");
     } finally {
       capturingRef.current = false;
       setWorking(false);
@@ -335,14 +370,14 @@ export function FacialAccess({ enabled, onIdentify, fixedMatricula, registerOnly
     setWorking(true);
     try {
       const { data: student, error: studentError } = await supabase.from("students").select("id").eq("matricula", Number(matricula)).maybeSingle();
-      if (studentError) throw new Error("Não foi possível conferir o aluno no banco: " + studentError.message);
+      if (studentError) throw new Error("Não foi possível conferir o aluno no banco. Confira a internet e tente novamente.");
       if (!student) throw new Error("Matrícula não encontrada.");
       const { error } = await (supabase as any).from("student_face_templates").delete().eq("student_id", student.id);
       if (error) throw error;
       setRegistered(false);
       showStatus("Cadastro facial removido. O aluno continua podendo entrar por matrícula, senha ou QR Code.", "success");
     } catch (error) {
-      showStatus(error instanceof Error ? error.message : "Não foi possível remover o cadastro.", "error");
+      showStatus(friendlyFaceError(error, "Não foi possível remover o cadastro."), "error");
     } finally {
       setWorking(false);
     }

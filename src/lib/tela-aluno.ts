@@ -46,19 +46,16 @@ export function openStudentScreen(): Window | null {
     try { existing.focus(); } catch { /* ignore */ }
     return existing;
   }
-  // Procura uma janela com o mesmo nome aberta por outro clique/caminho,
-  // sem navegar/recarregar se ela ja estiver na tela do aluno.
+  // Abre direto na URL da tela do aluno, com nome fixo: o Chrome reaproveita
+  // a janela com esse nome se ela ja existir (inclusive uma que ficou presa
+  // em branco) e navega para a tela certa. Abrir "" (about:blank) e depois
+  // trocar o endereco deixava a janela sem carregar no monitor 2.
   let w: Window | null = null;
-  try { w = window.open("", "alt-tela-aluno", cachedFeatures ?? "popup=yes"); } catch { w = null; }
+  try { w = window.open("/catraca?tela=aluno", "alt-tela-aluno", cachedFeatures ?? "popup=yes"); } catch { w = null; }
   if (!w) return null;
   (window as any).__altTelaAluno = w;
-  let alreadyStudent = false;
-  try {
-    alreadyStudent = w.location.pathname === "/catraca" && w.location.search.includes("tela=aluno");
-  } catch { /* janela ainda carregando: trata como nova */ }
-  if (!alreadyStudent) {
+  {
     try { w.sessionStorage.setItem("alt-monitor-aluno", "1"); } catch { /* ignore */ }
-    try { w.location.href = "/catraca?tela=aluno"; } catch { /* ignore */ }
     // Posiciona no monitor 2 assim que as coordenadas estiverem prontas.
     void fetchFeatures().then((feat) => {
       const left = feat.match(/left=(-?\d+)/)?.[1];
@@ -70,9 +67,6 @@ export function openStudentScreen(): Window | null {
         if (width && height) w?.resizeTo(parseInt(width), parseInt(height));
       } catch { /* ignore */ }
     });
-    window.setTimeout(() => {
-      try { void w?.document?.documentElement?.requestFullscreen?.().catch(() => {}); } catch { /* a propria tela tenta ao abrir/no primeiro toque */ }
-    }, 900);
   }
   try { w.focus(); } catch { /* ignore */ }
   return w;

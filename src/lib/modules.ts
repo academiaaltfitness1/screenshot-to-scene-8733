@@ -91,11 +91,12 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
 };
 
 /** The 12 toolbar buttons, in SCA Fit order (Sair is rendered separately). */
+// Funcionarios fica so em Controle -> Cadastro de Funcionarios (sem botao
+// repetido na barra da frente). Check-ins continua na frente.
 export const TOOLBAR: ModuleKey[] = [
   "alunos",
   "matriculas",
   "frequencia",
-  "funcionarios",
   "vendas",
   "caixa",
   "receber",
