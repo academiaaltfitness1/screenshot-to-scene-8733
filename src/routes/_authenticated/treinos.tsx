@@ -17,6 +17,8 @@ import { StudentWorkoutHistoryReview } from "@/components/aluno/StudentWorkoutHi
 import { ExerciseIllustration } from "@/components/aluno/StudentWorkoutExecution";
 import { useServerFn } from "@tanstack/react-start";
 import { searchYoutubeVideos } from "@/lib/youtube.functions";
+import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
+import { parseVoiceWorkoutBatch } from "@/lib/professor";
 
 export const Route = createFileRoute("/_authenticated/treinos")({
   validateSearch: z.object({ studentId: z.string().optional() }),
@@ -310,6 +312,53 @@ function TreinosPage() {
   }
   const updEx = (i: number, k: number, e: Partial<Ex>) => upd(i, { exercises: plan[i]!.exercises.map((x, j) => (j === k ? { ...x, ...e } : x)) });
 
+  // Agente de voz da prescrição (recepção e celular do administrador):
+  // uma fala monta vários exercícios, bi-set/tri-set combina os da fala.
+  const planRef = useRef<Workout[]>([]);
+  planRef.current = plan;
+  const activeRef = useRef(0);
+  activeRef.current = activeWorkoutIndex;
+  function applyVoice(text: string) {
+    const commands = parseVoiceWorkoutBatch(text);
+    let planNow = planRef.current;
+    let idxNow = activeRef.current;
+    const group = "voz" + Date.now().toString(36);
+    let added = 0;
+    for (const cmd of commands) {
+      if (cmd.type === "workout") {
+        const existing = planNow.findIndex((w) => w.letter === cmd.letter);
+        if (existing >= 0) {
+          planNow = planNow.map((w, i) => i === existing ? { ...w, name: cmd.name } : w);
+          idxNow = existing;
+        } else {
+          planNow = [...planNow, { letter: cmd.letter, name: cmd.name, notes: "", exercises: [] }];
+          idxNow = planNow.length - 1;
+        }
+        toast.success(`Treino ${cmd.letter} — ${cmd.name}`);
+        continue;
+      }
+      if (cmd.type !== "exercise") continue;
+      if (!planNow.length) planNow = [{ letter: "A", name: "Treino A", notes: "", exercises: [] }];
+      const idx = Math.min(idxNow, planNow.length - 1);
+      const method = cmd.exercise.technique ? `[[ALT_TECHNIQUE:${cmd.exercise.technique}:${group}]]` : "";
+      const exercise: Ex = {
+        exercise: cmd.exercise.exercise, sets: cmd.exercise.sets, reps: cmd.exercise.reps,
+        load: cmd.exercise.load, rest: cmd.exercise.rest, video_url: "", method,
+      };
+      planNow = planNow.map((w, i) => i === idx
+        ? { ...w, exercises: [...w.exercises.filter((e) => e.exercise.trim()), exercise] }
+        : w);
+      added++;
+      toast.success(`${exercise.exercise} ${exercise.sets}×${exercise.reps}${cmd.exercise.technique ? " · " + cmd.exercise.technique.toUpperCase() : ""}`);
+    }
+    if (added || commands.some((c) => c.type === "workout")) {
+      setPlan(planNow);
+      setActiveWorkoutIndex(idxNow);
+      setShowDetails(false);
+    }
+  }
+
+
   async function save() {
     if (!student) return;
     const invalidVideo = plan.flatMap((w) => w.exercises).find((e) => (e.video_url ?? "").trim() && !isAllowedYoutubeUrl((e.video_url ?? "").trim()));
@@ -433,6 +482,12 @@ function TreinosPage() {
             <Button size="sm" variant="outline" onClick={addWorkout}>
               <Plus /> Adicionar treino {String.fromCharCode(65 + plan.length)}
             </Button>
+            <VoiceAgentButton
+              label="Montar treino por voz"
+              hint="Ouvindo… fale: “treino A peito”, “supino reto, supino inclinado e crucifixo, quatro séries de dez a doze, bi-set”."
+              onFinal={applyVoice}
+              className="min-h-9 px-3 py-1"
+            />
           </>
         )}
       </ModuleBar>

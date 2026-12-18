@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   BadgeCheck, Bell, CalendarClock, ClipboardList, Dumbbell, Home, LayoutGrid,
-  Loader2, LogOut, MessageCircle, Mic, MicOff, Music, Ruler, Save, Search,
+  Loader2, LogOut, MessageCircle, Music, Ruler, Save, Search,
   Trash2, Unlock, UserRound, Users,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -14,10 +14,11 @@ import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { todayISO } from "@/lib/access";
 import { errMsg } from "@/lib/format";
 import {
-  altMessageBody, parseAltMessage, parseVoiceWorkout, stripWorkoutMarkers,
+  altMessageBody, parseAltMessage, parseVoiceWorkoutBatch, stripWorkoutMarkers,
   withWorkoutValidity, workoutValidity,
 } from "@/lib/professor";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
+import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
 
 const shark = sharkAsset.url;
 
@@ -666,9 +667,6 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
   const [plan, setPlan] = useState<WorkoutDraft[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [heard, setHeard] = useState("");
-  const recognitionRef = useRef<any>(null);
   const planRef = useRef<WorkoutDraft[]>([]);
   planRef.current = plan;
   const activeIdxRef = useRef(0);
@@ -713,56 +711,39 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
   });
 
   function applyVoice(text: string) {
-    const cmd = parseVoiceWorkout(text);
-    if (cmd.type === "ignore") return;
-    if (cmd.type === "workout") {
-      const existing = planRef.current.findIndex((w) => w.letter === cmd.letter);
-      if (existing >= 0) {
-        setPlan(planRef.current.map((w, i) => i === existing ? { ...w, name: cmd.name } : w));
-        setActiveIdx(existing);
-      } else {
-        setPlan([...planRef.current, { letter: cmd.letter, name: cmd.name, notes: "", validUntil: "", exercises: [] }]);
-        setActiveIdx(planRef.current.length);
+    // Uma fala monta vários exercícios; bi-set/tri-set falado combina os
+    // exercícios da mesma fala (mesmo marcador que o app do aluno lê).
+    const commands = parseVoiceWorkoutBatch(text);
+    let planNow = planRef.current;
+    let idxNow = activeIdxRef.current;
+    const group = "voz" + Date.now().toString(36);
+    let added = 0;
+    for (const cmd of commands) {
+      if (cmd.type === "workout") {
+        const existing = planNow.findIndex((w) => w.letter === cmd.letter);
+        if (existing >= 0) {
+          planNow = planNow.map((w, i) => i === existing ? { ...w, name: cmd.name } : w);
+          idxNow = existing;
+        } else {
+          planNow = [...planNow, { letter: cmd.letter, name: cmd.name, notes: "", validUntil: "", exercises: [] }];
+          idxNow = planNow.length - 1;
+        }
+        toast.success(`Treino ${cmd.letter} — ${cmd.name}`);
+        continue;
       }
-      toast.success(`Treino ${cmd.letter} — ${cmd.name}`);
-      return;
+      if (cmd.type !== "exercise") continue;
+      if (!planNow.length) planNow = [{ letter: "A", name: "Treino A", notes: "", validUntil: "", exercises: [] }];
+      const idx = Math.min(idxNow, planNow.length - 1);
+      const notes = cmd.exercise.technique ? `[[ALT_TECHNIQUE:${cmd.exercise.technique}:${group}]]` : "";
+      const { technique: _t, ...exercise } = cmd.exercise;
+      planNow = planNow.map((w, i) => i === idx ? { ...w, exercises: [...w.exercises, { ...exercise, notes }] } : w);
+      added++;
+      toast.success(`${exercise.exercise} ${exercise.sets}×${exercise.reps}${exercise.load ? " " + exercise.load : ""}${cmd.exercise.technique ? " · " + cmd.exercise.technique.toUpperCase() : ""}`);
     }
-    const base = planRef.current.length
-      ? planRef.current
-      : [{ letter: "A", name: "Treino A", notes: "", validUntil: "", exercises: [] }];
-    const idx = Math.min(activeIdxRef.current, base.length - 1);
-    setPlan(base.map((w, i) => i === idx ? { ...w, exercises: [...w.exercises, { ...cmd.exercise, notes: "" }] } : w));
-    toast.success(`${cmd.exercise.exercise} ${cmd.exercise.sets}×${cmd.exercise.reps}${cmd.exercise.load ? " " + cmd.exercise.load : ""}`);
-  }
-
-  function toggleVoice() {
-    if (listening) { recognitionRef.current?.stop(); setListening(false); return; }
-    const Recognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!Recognition) {
-      toast.error("Este navegador não reconhece voz. Use o Chrome no celular e permita o microfone.");
-      return;
+    if (added || commands.some((c) => c.type === "workout")) {
+      setPlan(planNow);
+      setActiveIdx(idxNow);
     }
-    const rec = new Recognition();
-    rec.lang = "pt-BR";
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.onresult = (event: any) => {
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        const text = result[0]?.transcript ?? "";
-        setHeard(text);
-        if (result.isFinal && text.trim()) applyVoice(text.trim());
-      }
-    };
-    rec.onerror = (event: any) => {
-      setListening(false);
-      if (event.error === "not-allowed") toast.error("Permita o microfone para montar o treino por voz.");
-    };
-    rec.onend = () => setListening(false);
-    recognitionRef.current = rec;
-    rec.start();
-    setListening(true);
-    toast.success("Ouvindo… fale: “treino A peito”, “supino reto quatro séries de doze carga quarenta”.");
   }
 
   async function copyFrom(otherId: string) {
@@ -838,14 +819,16 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
         </select>
         {selected && (
           <>
-            <button onClick={toggleVoice}
-              className={"mt-3 flex w-full items-center justify-center gap-2 rounded-xl p-4 text-lg font-black " +
-                (listening ? "bg-red-500 text-white" : "bg-[#facc15] text-black")}>
-              {listening ? <MicOff /> : <Mic />} {listening ? "Parar de ouvir" : "Montar treino por voz"}
-            </button>
+            <VoiceAgentButton
+              label="Montar treino por voz"
+              hint="Ouvindo… fale: “treino A peito”, “supino reto, supino inclinado e crucifixo, quatro séries de dez a doze, bi-set”."
+              onFinal={applyVoice}
+              className="mt-3 w-full p-4 text-lg"
+              heardClassName="text-sm text-zinc-300"
+            />
             <p className="mt-2 text-sm text-zinc-400">
-              Fale: “treino A peito”, depois “supino reto quatro séries de doze carga quarenta quilos”.
-              {heard && <span className="block text-zinc-200">Ouvi: “{heard}”</span>}
+              Fale vários exercícios de uma vez: “supino reto, supino inclinado e supino declinado,
+              quatro séries de dez a doze, vai ser um bi-set”. Ou escreva exercício por exercício abaixo.
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <select defaultValue="" onChange={(e) => { const t = TEMPLATES[e.target.value]; if (t) { if (!plan.length || confirm("Aplicar o modelo substitui a ficha em edição. Continuar?")) setPlan(JSON.parse(JSON.stringify(t))); } e.target.value = ""; }}

@@ -33,6 +33,8 @@ import { fmtDate, fmtDateTime, brl, addMonthsSameDayISO, errMsg } from "@/lib/fo
 import { todayISO } from "@/lib/access";
 import { PAYMENT_METHODS, recordCash } from "@/lib/cash";
 import { isProfessorStaff } from "@/lib/professor";
+import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
+import { parseVoiceStudentRegistration, voiceDraftFields, type VoiceStudentDraft } from "@/lib/voice-agent";
 
 export const Route = createFileRoute("/_authenticated/alunos")({
   validateSearch: z.object({ id: z.string().optional(), enroll: z.boolean().optional() }),
@@ -78,6 +80,27 @@ const bairroOf = (address?: string | null) => {
   if (parts.length === 2) return isNumber(parts[1]) ? "—" : parts[1];
   return "—";
 };
+
+// Cadastro ditado: o agente de voz só preenche; conferir e salvar é do
+// administrador. RG e ponto de referência não têm coluna própria: vão nas
+// observações gerais / endereço para ele conferir na tela.
+function studentFromVoiceDraft(draft: VoiceStudentDraft): Partial<Student> {
+  const notes = [
+    draft.rg ? `RG: ${draft.rg}` : "",
+    draft.reference ? `Ponto de referência: ${draft.reference}` : "",
+  ].filter(Boolean).join(" · ");
+  return {
+    ...EMPTY,
+    name: draft.name ?? "",
+    cpf: draft.cpf ?? null,
+    birth_date: draft.birth_date ?? null,
+    gender: draft.gender ?? null,
+    whatsapp: draft.whatsapp ?? null,
+    email: draft.email ?? null,
+    address: draft.address ?? null,
+    notes: notes || null,
+  };
+}
 
 function AlunosPage() {
   const search = Route.useSearch();
@@ -178,6 +201,18 @@ function AlunosPage() {
   }
 
   useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("alt-voice-student-draft");
+      if (saved && !professor) {
+        sessionStorage.removeItem("alt-voice-student-draft");
+        setEditing(studentFromVoiceDraft(JSON.parse(saved) as VoiceStudentDraft));
+        toast.success("Cadastro preenchido pela voz. Confira tudo e clique em Salvar.");
+      }
+    } catch { /* sem rascunho */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     if (search.id && rows.length) {
       const s = rows.find((r) => r.id === search.id);
       if (s) {
@@ -241,6 +276,15 @@ function AlunosPage() {
   const activeEnrollment = selectedEnrollments.find((e) => e.status === "ativa");
   const cancelledEnrollment = selectedEnrollments.find((e) => e.status === "cancelada");
 
+  const dictateStudent = (text: string) => {
+    const draft = parseVoiceStudentRegistration(text);
+    const fields = voiceDraftFields(draft);
+    setEditing(studentFromVoiceDraft(draft));
+    toast.success(fields.length
+      ? `Preenchi ${fields.join(", ")}. Confira e clique em Salvar.`
+      : "Abri o cadastro. Toque em “Preencher por voz” e fale nome, rua, número, bairro, cidade, WhatsApp, CPF e RG.");
+  };
+
   const invalidateStudents = () => ["students-overview", "students-mini", "enrollments", "home-alerts"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
 
   const excluir = useMutation({
@@ -277,9 +321,17 @@ function AlunosPage() {
       overlay
       actions={
         professor ? null : (
-          <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}>
-            <Plus /> Cadastrar aluno
-          </Button>
+          <span className="flex items-start gap-1.5">
+            <VoiceAgentButton
+              label="Cadastrar aluno por voz"
+              hint="Ouvindo… fale: “faz um cadastro de aluno, nome..., rua..., número..., bairro..., cidade..., WhatsApp..., CPF..., RG...”"
+              onFinal={dictateStudent}
+              className="min-h-9 px-3 py-1"
+            />
+            <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}>
+              <Plus /> Cadastrar aluno
+            </Button>
+          </span>
         )
       }
     >
@@ -356,6 +408,16 @@ function AlunosPage() {
           </div>
           <div className="grid grid-cols-2 gap-1.5 [&_button]:h-9 [&_button]:text-[13px]">
             {!professor && <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}><Plus /> Cadastrar</Button>}
+            {!professor && (
+              <span className="col-span-2">
+                <VoiceAgentButton
+                  label="Cadastrar aluno por voz"
+                  hint="Ouvindo… fale nome, rua, número, bairro, cidade, WhatsApp, CPF e RG."
+                  onFinal={dictateStudent}
+                  className="min-h-9 w-full px-3 py-1"
+                />
+              </span>
+            )}
             <Button size="sm" variant="outline" disabled={!selected} onClick={() => selected && setEditing(selected as Student)}><Pencil /> Alterar</Button>
             {!professor && <Button size="sm" variant="outline" disabled={!selected || selected.status === "inativo"} onClick={() => selected?.id && confirm(`Excluir ${selected.name} da lista ativa? O cadastro fica inativo e o histórico é preservado.`) && excluir.mutate(selected.id)}><Trash2 /> Excluir</Button>}
             <Button size="sm" variant="outline" onClick={() => navigate({ to: "/painel" })}>Fechar</Button>
@@ -463,6 +525,34 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
             {!isNew && f.id && <Button type="button" variant="accent" onClick={() => onWorkout(f.id!)}>Prescrever / trocar treino</Button>}
           </div>
         </DialogHeader>
+        {isNew && !professor && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#facc15]/60 bg-[#facc15]/10 p-2">
+            <VoiceAgentButton
+              label="Preencher por voz"
+              hint="Ouvindo… fale nome, rua, número, bairro, cidade, ponto de referência, WhatsApp, CPF e RG."
+              onFinal={(text) => {
+                const draft = parseVoiceStudentRegistration(text);
+                const filled = studentFromVoiceDraft(draft);
+                setF((prev) => {
+                  const next = { ...prev };
+                  (Object.keys(filled) as (keyof Student)[]).forEach((k) => {
+                    const v = filled[k];
+                    if (v != null && v !== "") (next as any)[k] = v;
+                  });
+                  return next;
+                });
+                const fields = voiceDraftFields(draft);
+                toast.success(fields.length
+                  ? `Preenchi ${fields.join(", ")}. Confira tudo antes de Salvar.`
+                  : "Não entendi os dados. Fale nome, rua, número, bairro, cidade, WhatsApp, CPF e RG.");
+              }}
+              className="min-h-9 px-3 py-1"
+            />
+            <p className="text-xs text-muted-foreground">
+              Fale os dados e o agente preenche. Nada é salvo sem você conferir e clicar em Salvar. Senha nunca por voz.
+            </p>
+          </div>
+        )}
         <Tabs defaultValue="dados">
           <TabsList className="flex h-auto w-full justify-start gap-1 overflow-x-auto p-1 [&>button]:shrink-0 [&>button]:px-2.5 [&>button]:text-[13px]">
             <TabsTrigger value="dados">Dados pessoais</TabsTrigger>

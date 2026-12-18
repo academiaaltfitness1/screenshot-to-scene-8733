@@ -1,7 +1,7 @@
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { LogOut, Megaphone, Unlock, X } from "lucide-react";
+import { LogOut, Megaphone, Mic, Unlock, X } from "lucide-react";
 import { toast } from "sonner";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;
@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { lockDesktopSession } from "@/lib/desktop-session";
 import { BirthdayEntryPrompt, GymMessages, GymVoiceMiniControl } from "@/components/app/GymMessages";
 import { OfflineMode } from "@/components/app/OfflineMode";
+import { VoiceAssistant } from "@/components/app/VoiceAssistant";
 import { broadcastRefresh, markRemoteRefresh, onSyncEvent, startAdminSync } from "@/lib/admin-sync";
 import { openStudentScreen, prefetchStudentScreen } from "@/lib/tela-aluno";
 import { releaseTurnstileSmart, warmAgentProbe } from "@/lib/turnstile-release";
@@ -76,6 +77,7 @@ export function AppShell() {
   const { data: settings } = useQuery(settingsQuery);
   const [releasingTurnstile, setReleasingTurnstile] = useState(false);
   const [showMessages, setShowMessages] = useState(false);
+  const [showVoice, setShowVoice] = useState(false);
 
   useEffect(() => { prefetchStudentScreen(); warmAgentProbe(); }, []);
 
@@ -153,6 +155,16 @@ export function AppShell() {
               <Unlock className="h-4 w-4" />
               {releasingTurnstile ? "ENVIANDO..." : "LIBERAR CATRACA"}
             </button>
+            {staff?.isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowVoice(true)}
+                title="Agente de voz: fale o comando (vencimentos, buscas, cadastro, treino)"
+                className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border-2 border-yellow-200 bg-black/40 px-3 py-1 text-sm font-black text-yellow-300 shadow transition hover:bg-black/60"
+              >
+                <Mic className="h-4 w-4" /> VOZ
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowMessages(true)}
@@ -174,6 +186,7 @@ export function AppShell() {
         </div>
       </div>
 
+      <VoiceAssistant open={showVoice} onClose={() => setShowVoice(false)} />
       <OfflineMode />
       <BirthdayEntryPrompt />
       {/* Controle pequeno enquanto a voz fala com o painel minimizado. */}

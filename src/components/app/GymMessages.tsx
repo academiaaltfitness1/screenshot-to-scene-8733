@@ -413,6 +413,18 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       );
     })();
   };
+  // Anúncio ditado no agente de voz do administrador: mesmo caminho das
+  // mensagens (celular manda tocar na academia; recepção fala aqui).
+  useEffect(() => {
+    const onAnnounce = (event: Event) => {
+      const text = String((event as CustomEvent).detail?.text ?? "").trim();
+      if (text) speakRouted({ kind: "text", text });
+    };
+    window.addEventListener("alt-voice-announce", onAnnounce);
+    return () => window.removeEventListener("alt-voice-announce", onAnnounce);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [speakerHere, isAdmin]);
+
   const speakPresetRouted = (preset: Preset) =>
     speakRouted({ kind: "preset", presetId: preset.id, text: preset.text });
   const stopRouted = () => {

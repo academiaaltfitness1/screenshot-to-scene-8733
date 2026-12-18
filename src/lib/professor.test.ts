@@ -4,6 +4,7 @@ import {
   announcementVisibleToStudent,
   parseAltMessage,
   parseVoiceWorkout,
+  parseVoiceWorkoutBatch,
 } from "./professor";
 
 describe("mensagem professor -> aluno sem expor contato", () => {
@@ -37,5 +38,23 @@ describe("treino por voz", () => {
       type: "exercise",
       exercise: { exercise: "Puxada frontal", sets: "4", reps: "10", load: "", rest: "60s" },
     });
+  });
+  it("uma fala monta vários exercícios com bi-set e faixa de reps", () => {
+    const cmds = parseVoiceWorkoutBatch(
+      "supino reto, supino inclinado e supino declinado, quatro séries de dez a doze, vai ser um bi-set combinando exercício com exercício",
+    );
+    expect(cmds).toEqual([
+      { type: "exercise", exercise: { exercise: "Supino reto", sets: "4", reps: "10–12", load: "", rest: "60s", technique: "bi-set" } },
+      { type: "exercise", exercise: { exercise: "Supino inclinado", sets: "4", reps: "10–12", load: "", rest: "60s", technique: "bi-set" } },
+      { type: "exercise", exercise: { exercise: "Supino declinado", sets: "4", reps: "10–12", load: "", rest: "60s", technique: "bi-set" } },
+    ]);
+  });
+  it("combinando com vira bi-set e séries valem para os dois", () => {
+    const cmds = parseVoiceWorkoutBatch("treino A peito, supino reto combinando com crucifixo 4 por 10 a 12");
+    expect(cmds[0]).toEqual({ type: "workout", letter: "A", name: "Peito" });
+    expect(cmds.slice(1)).toEqual([
+      { type: "exercise", exercise: { exercise: "Supino reto", sets: "4", reps: "10–12", load: "", rest: "60s", technique: "bi-set" } },
+      { type: "exercise", exercise: { exercise: "Crucifixo", sets: "4", reps: "10–12", load: "", rest: "60s", technique: "bi-set" } },
+    ]);
   });
 });

@@ -82,6 +82,8 @@ export interface VoiceExercise {
   reps: string;
   load: string;
   rest: string;
+  /** Técnica falada: "bi-set", "tri-set", "super-set", "drop-set", "cluster-set". */
+  technique?: string;
 }
 
 export type VoiceCommand =
@@ -134,16 +136,26 @@ const FILLER = new Set([
   "o", "a", "os", "as", "um", "uma", "de", "do", "da",
 ]);
 
-export function parseVoiceWorkout(raw: string): VoiceCommand {
-  const text = normalize(raw);
-  if (!text) return { type: "ignore" };
+const TECHNIQUE_RE = /\b(bi|tri|super|drop|cluster)[\s-]?(set)\b/;
 
-  const workoutMatch = text.match(/^treino\s+([a-d])\b\s*(.*)$/);
-  if (workoutMatch) {
-    const letter = workoutMatch[1].toUpperCase();
-    const rest = (workoutMatch[2] ?? "").trim();
-    return { type: "workout", letter, name: rest ? capitalize(rest) : `Treino ${letter}` };
-  }
+function spokenTechnique(text: string): string {
+  const m = normalize(text).match(TECHNIQUE_RE);
+  return m ? `${m[1]}-set` : "";
+}
+
+interface RawVoiceExercise extends VoiceExercise {
+  explicitSets: boolean;
+  explicitReps: boolean;
+}
+
+function parseVoiceExercise(raw: string): RawVoiceExercise | null {
+  // Técnica e frases de ligação saem do nome do exercício.
+  const text = normalize(raw)
+    .replace(/\b(bi|tri|super|drop|cluster)[\s-]?set\b/g, " ")
+    .replace(/\b(vai ser|combinando|combina|junto|exercicio com exercicio|um|uma)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return null;
 
   const tokens = text.split(" ");
   let sets = "";
@@ -152,29 +164,40 @@ export function parseVoiceWorkout(raw: string): VoiceCommand {
   let rest = "";
   const nameTokens: string[] = [];
 
+  // Faixa de repetições: "dez a doze" / "10 a 12" depois das séries.
+  const readReps = (start: number): { value: string; used: number } | null => {
+    const first = readNumber(tokens, start);
+    if (!first) return null;
+    if (tokens[start + first.used] === "a") {
+      const second = readNumber(tokens, start + first.used + 1);
+      if (second) return { value: `${first.value}–${second.value}`, used: first.used + 1 + second.used };
+    }
+    return { value: String(first.value), used: first.used };
+  };
+
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
-    // "4 series de 12" / "quatro series de doze"
+    // "4 series de 12" / "quatro series de dez a doze"
     const num = readNumber(tokens, i);
     if (num && (tokens[i + num.used] === "series" || tokens[i + num.used] === "serie")) {
       sets = String(num.value);
       let j = i + num.used + 1;
       if (tokens[j] === "de") j++;
-      const repsNum = readNumber(tokens, j);
+      const repsNum = readReps(j);
       if (repsNum) {
-        reps = String(repsNum.value);
+        reps = repsNum.value;
         i = j + repsNum.used - 1;
       } else {
         i = j - 1;
       }
       continue;
     }
-    // "4 por 12" / "4 x 12"
+    // "4 por 12" / "4 x 10 a 12"
     if (num && (tokens[i + num.used] === "por" || tokens[i + num.used] === "x")) {
-      const repsNum = readNumber(tokens, i + num.used + 1);
+      const repsNum = readReps(i + num.used + 1);
       if (repsNum) {
         sets = String(num.value);
-        reps = String(repsNum.value);
+        reps = repsNum.value;
         i = i + num.used + 1 + repsNum.used - 1;
         continue;
       }
@@ -207,23 +230,99 @@ export function parseVoiceWorkout(raw: string): VoiceCommand {
         continue;
       }
     }
-    if (token === "repeticoes" || token === "reps") continue;
+    if (token === "repeticoes" || token === "reps" || token === "sao") continue;
     if (FILLER.has(token) && nameTokens.length === 0) continue;
     nameTokens.push(token);
   }
 
   const exercise = capitalize(nameTokens.join(" ").trim());
-  if (!exercise) return { type: "ignore" };
+  if (!exercise && !sets && !reps) return null;
   return {
-    type: "exercise",
-    exercise: {
-      exercise,
-      sets: sets || "3",
-      reps: reps || "12",
-      load,
-      rest: rest || "60s",
-    },
+    exercise,
+    sets: sets || "3",
+    reps: reps || "12",
+    load,
+    rest: rest || "60s",
+    explicitSets: !!sets,
+    explicitReps: !!reps,
   };
+}
+
+export function parseVoiceWorkout(raw: string): VoiceCommand {
+  const text = normalize(raw);
+  if (!text) return { type: "ignore" };
+
+  const workoutMatch = text.match(/^treino\s+([a-d])\b\s*(.*)$/);
+  if (workoutMatch) {
+    const letter = workoutMatch[1].toUpperCase();
+    const rest = (workoutMatch[2] ?? "").trim();
+    return { type: "workout", letter, name: rest ? capitalize(rest) : `Treino ${letter}` };
+  }
+
+  const parsed = parseVoiceExercise(raw);
+  if (!parsed || !parsed.exercise) return { type: "ignore" };
+  const { explicitSets: _s, explicitReps: _r, ...exercise } = parsed;
+  const technique = spokenTechnique(raw);
+  return { type: "exercise", exercise: technique ? { ...exercise, technique } : exercise };
+}
+
+/**
+ * Uma fala inteira vira vários comandos. Exemplos:
+ *   "supino reto, supino inclinado e supino declinado, quatro séries de
+ *    dez a doze, vai ser um bi-set combinando exercício com exercício"
+ *   "treino A peito, supino reto combinando com crucifixo 4 por 10 a 12"
+ * Séries/reps faladas uma vez valem para os exercícios da mesma fala que
+ * não tiveram as suas; a técnica falada combina os exercícios da fala.
+ */
+export function parseVoiceWorkoutBatch(raw: string): VoiceCommand[] {
+  // "combinando com" sem dizer a técnica é bi-set, como o professor fala.
+  const technique = spokenTechnique(raw) || (/\b(combinando|combina|junto)\b/i.test(raw) ? "bi-set" : "");
+  let rest = raw.trim();
+  const commands: VoiceCommand[] = [];
+
+  const header = rest.match(/^treino\s+([a-d])\b\s*([^,;]*?)(?:[,;]\s*(.*))?$/i);
+  if (header && (header[3] != null || !/\b(séries|series|por)\b/i.test(rest))) {
+    const letter = header[1].toUpperCase();
+    const name = (header[2] ?? "").trim();
+    commands.push({ type: "workout", letter, name: name ? capitalize(name) : `Treino ${letter}` });
+    rest = header[3] ?? "";
+    if (!rest) return commands;
+  }
+
+  const segments = rest
+    .split(/[,;]|\b(?:e depois|depois|em seguida|combinando com|combina com|junto com|mais)\b|\be\b/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const exercises: RawVoiceExercise[] = [];
+  for (const segment of segments) {
+    const parsed = parseVoiceExercise(segment);
+    if (!parsed) continue;
+    if (!parsed.exercise) {
+      // Trecho só com séries/reps: vale para os exercícios já falados.
+      for (const ex of exercises) {
+        if (parsed.explicitSets && !ex.explicitSets) { ex.sets = parsed.sets; ex.explicitSets = true; }
+        if (parsed.explicitReps && !ex.explicitReps) { ex.reps = parsed.reps; ex.explicitReps = true; }
+        if (parsed.load && !ex.load) ex.load = parsed.load;
+      }
+      continue;
+    }
+    exercises.push(parsed);
+  }
+
+  // Séries/reps faladas num exercício valem para os outros da mesma fala.
+  const spokenSets = exercises.find((e) => e.explicitSets)?.sets;
+  const spokenReps = exercises.find((e) => e.explicitReps)?.reps;
+  for (const ex of exercises) {
+    if (!ex.explicitSets && spokenSets) ex.sets = spokenSets;
+    if (!ex.explicitReps && spokenReps) ex.reps = spokenReps;
+    const { explicitSets: _s, explicitReps: _r, ...exercise } = ex;
+    commands.push({
+      type: "exercise",
+      exercise: technique && exercises.length > 1 ? { ...exercise, technique } : exercise,
+    });
+  }
+  return commands.length ? commands : [{ type: "ignore" }];
 }
 
 function capitalize(text: string): string {

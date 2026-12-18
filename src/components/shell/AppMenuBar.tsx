@@ -145,8 +145,8 @@ export function AppMenuBar({ onOpenMessages }: { onOpenMessages?: () => void }) 
           <MenubarContent>
             {item("avaliacao")}{item("treinos")}{item("parceiros")}
             <MenubarSeparator />
-            <MenubarItem onSelect={() => navigate({ to: "/admin-mobile" })}>ALT ADMIN (celular)</MenubarItem>
-            <MenubarItem onSelect={() => window.open("/aluno", "_blank")}>App do Aluno (celular)</MenubarItem>
+            <MenubarItem onSelect={() => window.open("/professor", "_blank")}>ALT Professor (celular)</MenubarItem>
+            <MenubarItem onSelect={() => window.open("/aluno", "_blank")}>ALT Aluno (celular)</MenubarItem>
           </MenubarContent>
         </MenubarMenu>
         <MenubarMenu>

@@ -7,7 +7,7 @@ export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "Academia ALT FITNESS — Sistema e ALT ALUNO" },
-      { name: "description", content: "Acesso ao ALT ADMIN para gestão da academia e ao ALT ALUNO para treinos e serviços." },
+      { name: "description", content: "ALT FITNESS na recepção e no celular do administrador, ALT Aluno para treinos e ALT Professor para a equipe." },
       { property: "og:title", content: "Academia ALT FITNESS — Sistema e App do Aluno" },
       { property: "og:description", content: "Acesso da equipe ao sistema de gestão e app gratuito do aluno da Academia ALT FITNESS." },
     ],
