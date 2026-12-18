@@ -9,7 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { MODULES, type ModuleKey } from "@/lib/modules";
+import { MODULES, isFinancialModule, type ModuleKey } from "@/lib/modules";
 import { useStaff } from "@/hooks/use-staff";
 import { useSignOut } from "./AppShell";
 import { StudentSearchDialog } from "./StudentSearchDialog";
@@ -89,6 +89,8 @@ export function AppMenuBar({ onOpenMessages }: { onOpenMessages?: () => void }) 
   };
 
   const item = (key: ModuleKey) => {
+    // Contas/financeiro: quem nao tem permissao (ex.: professor) nem ve o item.
+    if (isFinancialModule(key) && !can(key)) return null;
     const m = MODULES[key];
     const Icon = m.icon;
     return (
@@ -103,7 +105,7 @@ export function AppMenuBar({ onOpenMessages }: { onOpenMessages?: () => void }) 
   return (
     <>
       <Menubar className="h-7 rounded-none border-x-0 border-t-0 bg-card px-1.5 text-[13px]">
-        {MENUS.map((menu) => (
+        {MENUS.filter((menu) => menu.label !== "Financeiro" || menu.items.some((k) => k !== "-" && can(k))).map((menu) => (
           <MenubarMenu key={menu.label}>
             <MenubarTrigger className="px-2 py-0.5">{menu.label}</MenubarTrigger>
             <MenubarContent>
@@ -128,7 +130,7 @@ export function AppMenuBar({ onOpenMessages }: { onOpenMessages?: () => void }) 
         <MenubarMenu>
           <MenubarTrigger className="px-2 py-0.5">Utilitários</MenubarTrigger>
           <MenubarContent>
-            <MenubarItem disabled={!can("relatorios")} onSelect={() => navigate({ to: "/relatorios" })}>Auditoria / Relatórios</MenubarItem>
+            {can("relatorios") && <MenubarItem onSelect={() => navigate({ to: "/relatorios" })}>Auditoria / Relatórios</MenubarItem>}
             <MenubarItem disabled={!can("turmas")} onSelect={() => navigate({ to: "/turmas" })}>Agenda de turmas</MenubarItem>
             {item("backup")}
             <MenubarItem disabled={!can("comunicados")} onSelect={() => navigate({ to: "/comunicados" })}>E-mail / SMS / Comunicados</MenubarItem>
@@ -218,7 +220,7 @@ export function AppMenuBar({ onOpenMessages }: { onOpenMessages?: () => void }) 
             <DialogDescription>Pressione a tecla para abrir a tela. Esc fecha a janela e volta ao painel.</DialogDescription>
           </DialogHeader>
           <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-[13px]">
-            {(["alunos","matriculas","frequencia","turmas","funcionarios","produtos","vendas","receber","pagar","caixa","avaliacao","treinos"] as ModuleKey[]).map((key) => (
+            {(["alunos","matriculas","frequencia","turmas","funcionarios","produtos","vendas","receber","pagar","caixa","avaliacao","treinos"] as ModuleKey[]).filter((key) => !isFinancialModule(key) || can(key)).map((key) => (
               <li key={key} className="flex justify-between border-b border-border/60 py-0.5">
                 <span>{MODULES[key].label}</span>
                 <strong className="tabular-nums">{MODULES[key].fkey}</strong>

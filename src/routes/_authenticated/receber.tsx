@@ -71,6 +71,7 @@ function ReceberPage() {
   const [receiving, setReceiving] = useState<Receivable | null>(null);
   const [details, setDetails] = useState<Receivable | null>(null);
   const [showProofs, setShowProofs] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
   const soonLimit = addDaysISO(today, settings?.bill_alert_days ?? 3);
 
   const { data: rows = [], isLoading } = useQuery({
@@ -179,11 +180,23 @@ function ReceberPage() {
       <div className="flex h-full min-h-0 flex-col">
         {alerts.length > 0 && (
           <div className="flex items-center gap-2 border-b border-warning/40 bg-warning/15 px-3 py-1 text-[13px]">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-warning-foreground" />
-            <span>
-              <strong>{alerts.length} conta(s) vencida(s) ou a vencer</strong> nos próximos {settings?.bill_alert_days ?? 3} dias —{" "}
-              {brl(alerts.reduce((a, r) => a + Number(r.amount), 0))}
-            </span>
+            <button
+              type="button"
+              onClick={() => setAlertsOpen((open) => !open)}
+              aria-expanded={alertsOpen}
+              title={alertsOpen ? "Ocultar alertas" : "Alertas ocultos — clique para ver"}
+              className="flex shrink-0 items-center gap-1.5 font-semibold"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 text-warning-foreground" />
+              Alertas ({alerts.length})
+              <span className="text-[11px] font-medium text-muted-foreground">{alertsOpen ? "Ocultar" : "Clique para ver"}</span>
+            </button>
+            {alertsOpen && (
+              <span>
+                <strong>{alerts.length} conta(s) vencida(s) ou a vencer</strong> nos próximos {settings?.bill_alert_days ?? 3} dias —{" "}
+                {brl(alerts.reduce((a, r) => a + Number(r.amount), 0))}
+              </span>
+            )}
           </div>
         )}
 

@@ -124,3 +124,9 @@ export const SHORTCUTS: ModuleKey[] = [
 ];
 
 export const ALL_MODULE_KEYS = Object.keys(MODULES) as ModuleKey[];
+
+/** Contas e financeiro: restrito. Professor nao ve contas nem alertas
+ *  financeiros por padrao; o administrador libera marcando o modulo
+ *  no Cadastro de Funcionarios (permissao por funcionario). */
+export const FINANCIAL_MODULE_KEYS: ModuleKey[] = ["receber", "pagar", "caixa", "relatorios"];
+export const isFinancialModule = (key: ModuleKey) => FINANCIAL_MODULE_KEYS.includes(key);

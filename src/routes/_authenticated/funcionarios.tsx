@@ -14,7 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useStaff } from "@/hooks/use-staff";
-import { ALL_MODULE_KEYS, MODULES, type ModuleKey } from "@/lib/modules";
+import { ALL_MODULE_KEYS, FINANCIAL_MODULE_KEYS, MODULES, isFinancialModule, type ModuleKey } from "@/lib/modules";
 import { createEmployee, updateEmployee, deleteEmployee } from "@/lib/staff.functions";
 import { errMsg } from "@/lib/format";
 
@@ -241,10 +241,11 @@ function EmpDialog({ emp, onClose, selfId }: { emp: Partial<Emp> & { password?: 
           </div>
         </div>
         {!f.isAdmin && (
-          <div>
+          <div className="space-y-3">
+            <div>
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Módulos liberados</p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {ALL_MODULE_KEYS.map((k) => {
+              {ALL_MODULE_KEYS.filter((k) => !isFinancialModule(k)).map((k) => {
                 const Icon = MODULES[k].icon;
                 return (
                   <label key={k} className="flex items-center gap-2 rounded-md border border-border p-2 text-sm hover:bg-secondary">
@@ -254,6 +255,25 @@ function EmpDialog({ emp, onClose, selfId }: { emp: Partial<Emp> & { password?: 
                   </label>
                 );
               })}
+            </div>
+            </div>
+            <div className="rounded-md border border-warning/50 bg-warning/10 p-2">
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Contas e financeiro — restrito</p>
+              <p className="mb-2 text-xs text-muted-foreground">
+                Professor não vê contas nem alertas financeiros por padrão. Só marque aqui se o administrador quiser liberar para este funcionário.
+              </p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {FINANCIAL_MODULE_KEYS.map((k) => {
+                  const Icon = MODULES[k].icon;
+                  return (
+                    <label key={k} className="flex items-center gap-2 rounded-md border border-border bg-card p-2 text-sm hover:bg-secondary">
+                      <Checkbox checked={perms.has(k)} onCheckedChange={() => toggle(k)} />
+                      <Icon className="h-4 w-4 text-primary" />
+                      {MODULES[k].title}
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}

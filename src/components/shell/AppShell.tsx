@@ -7,7 +7,7 @@ import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;
 import { supabase } from "@/integrations/supabase/client";
 import { useStaff, settingsQuery } from "@/hooks/use-staff";
-import { MODULES, SHORTCUTS, TOOLBAR } from "@/lib/modules";
+import { MODULES, SHORTCUTS, TOOLBAR, isFinancialModule } from "@/lib/modules";
 import { AppMenuBar } from "./AppMenuBar";
 import { cn } from "@/lib/utils";
 import { lockDesktopSession } from "@/lib/desktop-session";
@@ -98,7 +98,7 @@ export function AppShell() {
         if (!key) return;
         e.preventDefault();
         if (!can(key)) {
-          toast.error(`Sem permissão para ${MODULES[key].title}`);
+          toast.error(isFinancialModule(key) ? "Sem permissão para esta função." : `Sem permissão para ${MODULES[key].title}`);
           return;
         }
         navigate({ to: MODULES[key].path });
@@ -171,7 +171,7 @@ export function AppShell() {
       {/* Barra de atalhos com ícones */}
       <nav className="bg-toolbar-gradient border-b border-border">
         <div className="flex gap-0.5 overflow-x-auto px-1.5 py-1">
-          {TOOLBAR.map((key) => {
+          {TOOLBAR.filter((key) => !isFinancialModule(key) || can(key)).map((key) => {
             const mod = MODULES[key];
             const Icon = mod.icon;
             const allowed = can(key);
