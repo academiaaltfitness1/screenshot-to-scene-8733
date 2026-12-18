@@ -241,6 +241,10 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const lastDailyKey = useRef("");
   const autoIndex = useRef(0);
   const autoBag = useRef<string[]>([]);
+  // Última mensagem falada (automática, horário fixo ou manual), guardada
+  // no navegador: o anúncio automático nunca repete a mesma em seguida,
+  // nem ao reembaralhar o sorteio, nem ao recarregar a página.
+  const lastSpokenKey = useRef(localStorage.getItem("alt-gym-messages-last-spoken") || "");
 
   useEffect(() => {
     if (!configLoaded) return;
@@ -264,7 +268,11 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     refetchInterval: 60_000,
   });
 
+  const presetKey = (preset: Preset) =>
+    `${preset.id}|${preset.text.trim().toLowerCase().replace(/\s+/g, " ")}`;
   const speakPreset = (preset: Preset) => {
+    lastSpokenKey.current = presetKey(preset);
+    try { localStorage.setItem("alt-gym-messages-last-spoken", lastSpokenKey.current); } catch { /* ignore */ }
     const padrao = DEFAULTS.presets.find((d) => d.id === preset.id);
     if (padrao && padrao.text === preset.text && speakRecordedVoice1(preset.id, config.volume)) return;
     void speakGymMessage(preset.text, config.volume);
@@ -276,29 +284,82 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       const now = new Date();
       const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
       const dailyKey = `${now.toDateString()} ${hhmm}`;
+      // Relê os registros compartilhados a cada verificação: se outra aba
+      // ou janela do ALT já anunciou, esta não anuncia de novo.
+      const sharedLastAuto = Number(localStorage.getItem("alt-gym-messages-last-auto") || 0);
+      if (sharedLastAuto > lastAutoAt.current) lastAutoAt.current = sharedLastAuto;
+      const sharedDailyKey = localStorage.getItem("alt-gym-messages-last-daily") || "";
+      if (sharedDailyKey) lastDailyKey.current = sharedDailyKey;
+      lastSpokenKey.current =
+        localStorage.getItem("alt-gym-messages-last-spoken") || lastSpokenKey.current;
       const due = config.presets.find((p) => p.daily && p.time === hhmm);
       if (due && lastDailyKey.current !== dailyKey) {
         lastDailyKey.current = dailyKey;
+        try { localStorage.setItem("alt-gym-messages-last-daily", dailyKey); } catch { /* ignore */ }
+        // O horário fixo conta como anúncio: o automático só volta depois
+        // do intervalo inteiro, sem falar outra frase logo em seguida.
+        lastAutoAt.current = Date.now();
+        try { localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); } catch { /* ignore */ }
         speakPreset(due);
         return;
       }
-      const autoPresets = config.presets.filter((p) => p.auto ?? p.id !== "fechamento");
+      // Sem duplicadas: mesma mensagem cadastrada duas vezes (mesmo id ou
+      // mesmo texto) entra uma vez só no sorteio/ordem.
+      const seen = new Set<string>();
+      const autoPresets = config.presets.filter((p) => {
+        if (!(p.auto ?? p.id !== "fechamento")) return false;
+        const textKey = p.text.trim().toLowerCase().replace(/\s+/g, " ");
+        if (!textKey || seen.has(p.id) || seen.has(textKey)) return false;
+        seen.add(p.id);
+        seen.add(textKey);
+        return true;
+      });
       if (!config.autoEnabled || !autoPresets.length) return;
       const intervalMs = Math.max(5, config.intervalMinutes) * 60_000;
       if (Date.now() - lastAutoAt.current < intervalMs) return;
       lastAutoAt.current = Date.now();
       localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current));
+      const isLastSpoken = (p: Preset) =>
+        presetKey(p) === lastSpokenKey.current ||
+        p.id === lastSpokenKey.current.split("|")[0];
       let preset: Preset;
       if (config.randomMode) {
-        // Aleatório sem repetir: sorteia todas as marcadas uma vez antes de recomeçar.
-        autoBag.current = autoBag.current.filter((id) => autoPresets.some((p) => p.id === id));
+        // Aleatório sem repetir em seguida: sorteia todas as marcadas uma
+        // vez antes de recomeçar e, ao reembaralhar, a primeira da nova
+        // rodada nunca é a mesma que acabou de falar.
+        autoBag.current = [...new Set(autoBag.current)].filter((id) =>
+          autoPresets.some((p) => p.id === id),
+        );
         if (!autoBag.current.length) {
           autoBag.current = autoPresets.map((p) => p.id).sort(() => Math.random() - 0.5);
         }
-        const nextId = autoBag.current.pop();
+        let nextId = autoBag.current.pop();
         preset = autoPresets.find((p) => p.id === nextId) ?? autoPresets[0]!;
+        if (autoPresets.length > 1 && isLastSpoken(preset)) {
+          if (autoBag.current.length) {
+            const altId = autoBag.current.pop();
+            autoBag.current.push(preset.id);
+            preset = autoPresets.find((p) => p.id === altId) ?? preset;
+          } else {
+            // Sobrou só a que acabou de falar: guarda ela para a próxima
+            // rodada e sorteia outra agora.
+            const deferredId = preset.id;
+            autoBag.current = autoPresets
+              .filter((p) => !isLastSpoken(p))
+              .map((p) => p.id)
+              .sort(() => Math.random() - 0.5);
+            nextId = autoBag.current.pop();
+            preset = autoPresets.find((p) => p.id === nextId) ?? preset;
+            autoBag.current.push(deferredId);
+          }
+        }
       } else {
         preset = autoPresets[autoIndex.current++ % autoPresets.length]!;
+        // Na ordem também nunca repete a mesma em seguida (ex.: ao
+        // recarregar a página bem na vez da última falada).
+        for (let tries = 0; autoPresets.length > 1 && isLastSpoken(preset) && tries < autoPresets.length; tries++) {
+          preset = autoPresets[autoIndex.current++ % autoPresets.length]!;
+        }
       }
       speakPreset(preset);
     }, 20_000);
