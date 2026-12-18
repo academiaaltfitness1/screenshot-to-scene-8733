@@ -24,6 +24,12 @@ export interface Draft {
   paidAll?: boolean;
   method: string;
   replaceEnrollmentId?: string;
+  // Renovacao do plano que o aluno ja tinha: estende a partir do
+  // vencimento atual (mensal +1 mes, anual +12 meses), sem duplicar
+  // mensalidade ja lancada naquele vencimento.
+  renewFromEnrollmentId?: string;
+  renewPreviousEnd?: string;
+  renewPlanName?: string;
 }
 
 export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft; setDraft: (d: Draft | null) => void; plans: Plan[]; onAfterEnroll: (studentId: string) => void }) {
@@ -39,6 +45,24 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
       const monthlyPrice = Number(draft.price.replace(",", "."));
       const enrollmentFee = Number(draft.enrollmentFee.replace(",", ".") || 0);
       const price = monthlyPrice * plan.months + enrollmentFee;
+      // Renovar duas vezes (clique repetido) nao duplica a matricula:
+      // se ja existe renovacao ativa deste plano comecando nesta data,
+      // avisa em vez de lancar outra igual.
+      if (draft.renewFromEnrollmentId) {
+        const { data: dup, error: dupError } = await supabase
+          .from("enrollments")
+          .select("id")
+          .eq("student_id", draft.student_id)
+          .eq("plan_id", plan.id)
+          .eq("start_date", draft.start_date)
+          .eq("status", "ativa")
+          .neq("id", draft.renewFromEnrollmentId)
+          .limit(1);
+        if (dupError) throw dupError;
+        if (dup && dup.length > 0) {
+          throw new Error("Essa renovação já foi lançada para este aluno neste vencimento. Confira na aba Matrícula/Pagamentos antes de renovar de novo.");
+        }
+      }
       const { data: enr, error } = await supabase
         .from("enrollments")
         .insert({
@@ -69,8 +93,38 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
               : {}),
           };
         });
-        const { error: e2 } = await supabase.from("receivables").insert(installments);
-        if (e2) throw e2;
+        // Nao duplica mensalidade ja lancada naquele vencimento (ex.: a
+        // proxima do mensalista ja estava em aberto, ou a do mes seguinte
+        // ao fim do anual). Se a ja lancada esta em aberto e a renovacao
+        // foi paga, ela mesma recebe a baixa em vez de nascer outra igual.
+        const { data: existing, error: exError } = await supabase
+          .from("receivables")
+          .select("id, description, due_date, amount, paid_at, enrollment_id")
+          .eq("student_id", draft.student_id)
+          .in("due_date", installments.map((i) => i.due_date));
+        if (exError) throw exError;
+        const samePlan = (r: NonNullable<typeof existing>[number]) =>
+          r.enrollment_id === draft.renewFromEnrollmentId || r.description.startsWith(plan.name);
+        const toInsert: typeof installments = [];
+        for (const inst of installments) {
+          const found = (existing ?? []).find((r) => r.due_date === inst.due_date && samePlan(r));
+          if (!found) {
+            toInsert.push(inst);
+            continue;
+          }
+          const shouldBePaid = "paid_at" in inst;
+          if (shouldBePaid && !found.paid_at) {
+            const { error: payError } = await supabase
+              .from("receivables")
+              .update({ paid_at: new Date().toISOString(), paid_amount: found.amount, payment_method: draft.method })
+              .eq("id", found.id);
+            if (payError) throw payError;
+          }
+        }
+        if (toInsert.length > 0) {
+          const { error: e2 } = await supabase.from("receivables").insert(toInsert);
+          if (e2) throw e2;
+        }
       }
       // Na troca de modalidade, encerra a matrícula anterior somente depois
       // de criar a nova. A matrícula e as cobranças anteriores ficam no histórico.
@@ -83,8 +137,8 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
       await supabase.from("students").update({ status: "ativo" }).eq("id", draft.student_id).eq("status", "inativo");
     },
     onSuccess: () => {
-      toast.success("Matrícula registrada");
-      ["enrollments", "students-overview", "receivables", "enrollment-student-access", "home-alerts"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      toast.success(draft.renewFromEnrollmentId ? `Plano renovado — válido até ${fmtDate(end)}` : "Matrícula registrada");
+      ["enrollments", "students-overview", "receivables", "enrollment-student-access", "home-alerts", "student-enrollments", "student-enrollments-dialog", "student-receivables", "student-active-enrollment"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       setDraft(null);
       if (draft.student_id) onAfterEnroll(draft.student_id);
     },
@@ -95,9 +149,27 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
     <Dialog open onOpenChange={(o) => !o && setDraft(null)}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>{draft.replaceEnrollmentId ? "Alterar modalidade / plano" : "Matrícula / Renovação"}</DialogTitle>
+          <DialogTitle>{draft.replaceEnrollmentId ? "Alterar modalidade / plano" : draft.renewFromEnrollmentId ? "Renovar plano atual" : "Matrícula / Renovação"}</DialogTitle>
         </DialogHeader>
         <div className="grid gap-3">
+          {draft.renewFromEnrollmentId && plan && (
+            <p className="rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-[13px] leading-snug">
+              Renovando o plano que o aluno já tinha
+              {draft.renewPlanName ? <> (<strong>{draft.renewPlanName}</strong>)</> : null}:{" "}
+              {plan.months >= 12
+                ? <>mais <strong>1 ano</strong> ({plan.months} meses lançados)</>
+                : plan.months > 1
+                  ? <>mais <strong>{plan.months} meses</strong></>
+                  : <>mais <strong>1 mês</strong></>}
+              , a partir do vencimento atual
+              {draft.renewPreviousEnd ? <> (<strong>{fmtDate(draft.renewPreviousEnd)}</strong>)</> : null}.
+              Nova validade até <strong>{fmtDate(end)}</strong>: treina até essa data.
+              {plan.months >= 12 && (
+                <> Sem renovar de novo, fica bloqueado a partir de <strong>{fmtDate(addMonthsSameDayISO(end, 1))}</strong>.</>
+              )}{" "}
+              Mensalidade já lançada naquele vencimento não é duplicada.
+            </p>
+          )}
           <Field label="Aluno">
             <StudentPicker value={draft.student_id} onChange={(id) => upd({ student_id: id })} />
           </Field>

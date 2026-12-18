@@ -100,19 +100,75 @@ function AlunosPage() {
     },
   });
 
-  function openEnroll(studentId: string | null) {
-    const p = plans.find((x) => x.active);
-    setEnrollDraft({
+  // Renovar = renovar o plano que o aluno ja tinha: vem preenchido com
+  // plano/modalidade/valor atuais e estende a partir do vencimento atual
+  // (mensal +1 mes, anual +12 meses). Aluno sem matricula anterior abre
+  // como matricula nova, a partir de hoje.
+  async function openEnroll(studentId: string | null) {
+    const fallback = plans.find((x) => x.active);
+    const base: Draft = {
       student_id: studentId,
-      plan_id: p?.id ?? "",
-      modality: p && ["Musculação", "Muay Thai"].includes(p.modality) ? p.modality : "Musculação",
+      plan_id: fallback?.id ?? "",
+      modality: fallback && ["Musculação", "Muay Thai"].includes(fallback.modality) ? fallback.modality : "Musculação",
       start_date: todayISO(),
-      price: String(p?.price ?? ""),
+      price: String(fallback?.price ?? ""),
       enrollmentFee: "10",
       createBill: true,
       paidNow: true,
       method: "Dinheiro",
-    });
+    };
+    if (!studentId) {
+      setEnrollDraft(base);
+      return;
+    }
+    try {
+      const { data: enrollments, error } = await supabase
+        .from("enrollments")
+        .select("*")
+        .eq("student_id", studentId)
+        .order("end_date", { ascending: false })
+        .limit(10);
+      if (error) throw error;
+      const current =
+        (enrollments ?? []).find((e) => e.status === "ativa") ?? (enrollments ?? [])[0] ?? null;
+      if (!current) {
+        setEnrollDraft(base);
+        return;
+      }
+      const plan =
+        plans.find((p) => p.id === current.plan_id) ??
+        plans.find((p) => p.name === current.plan_name) ??
+        fallback;
+      // Valor mensal atual: o da ultima mensalidade lancada desta
+      // matricula (respeita desconto); sem lancamento, o preco do plano.
+      let monthly = plan?.price ?? 0;
+      const { data: lastBill } = await supabase
+        .from("receivables")
+        .select("amount")
+        .eq("enrollment_id", current.id)
+        .order("due_date", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (lastBill?.amount != null) monthly = Number(lastBill.amount);
+      const today = todayISO();
+      setEnrollDraft({
+        ...base,
+        plan_id: plan?.id ?? "",
+        modality: current.modality || plan?.modality || base.modality,
+        // Plano ainda vigente: a renovacao comeca no vencimento atual e
+        // estende dali. Plano ja vencido: comeca hoje.
+        start_date: current.end_date >= today ? current.end_date : today,
+        price: String(monthly),
+        // Renovacao do mesmo plano nao cobra taxa de matricula de novo.
+        enrollmentFee: "0",
+        renewFromEnrollmentId: current.id,
+        renewPreviousEnd: current.end_date,
+        renewPlanName: current.plan_name,
+      });
+    } catch (e) {
+      toast.error(errMsg(e));
+      setEnrollDraft(base);
+    }
   }
 
   useEffect(() => {
@@ -1251,7 +1307,7 @@ function StudentEnrollmentTab({ studentId, onEnroll }: { studentId: string; onEn
           </strong>
         </span>
         <Button size="sm" variant="accent" className="ml-auto" onClick={onEnroll}>
-          <RefreshCw /> Nova matrícula / Renovar
+          <RefreshCw /> {active ? "Renovar plano atual" : "Nova matrícula / Renovar"}
         </Button>
       </div>
       <div className="max-h-[52dvh] overflow-auto rounded-md border border-border">
@@ -1307,7 +1363,7 @@ function StudentEnrollmentTab({ studentId, onEnroll }: { studentId: string; onEn
         </table>
       </div>
       <p className="text-[11px] leading-tight text-muted-foreground">
-        Renovar ou incluir modalidade abre a matrícula nova já com este aluno, sem apagar o histórico.
+        Renovar renova o plano que o aluno já tinha, a partir do vencimento atual: plano mensal renova mais 1 mês, plano anual renova mais 1 ano (12 meses lançados). O histórico não é apagado.
       </p>
     </div>
   );
