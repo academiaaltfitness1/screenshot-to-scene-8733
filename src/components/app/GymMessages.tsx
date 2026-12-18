@@ -4,6 +4,8 @@ import { Cake, Megaphone, Minus, Play, Plus, Trash2, Volume2 } from "lucide-reac
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { synthesizeSpeech } from "@/lib/tts.functions";
+import { useStaff } from "@/hooks/use-staff";
+import { onSyncEvent, sendSyncEvent, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio } from "@/assets/vozes";
 
 let currentAudio: HTMLAudioElement | null = null;
@@ -216,10 +218,71 @@ export async function speakGymMessage(text: string, volumePercent = 400) {
   }
 }
 
+
+// Alto-falante designado da academia: só UM aparelho fala as mensagens
+// (o computador da recepção). Ele é reconhecido porque o Agente Local
+// responde nele (127.0.0.1:3001) ou porque foi marcado manualmente no
+// painel. A tela do aluno (monitor 2) nunca fala, e entre abas do mesmo
+// computador só uma assume, para nunca sair a voz duplicada.
+const SPEAKER_LOCK_KEY = "alt-speaker-lock";
+const SPEAKER_MANUAL_KEY = "alt-speaker-manual";
+function isStudentScreen() {
+  try { return sessionStorage.getItem("alt-monitor-aluno") === "1"; } catch { return false; }
+}
+function claimSpeakerLock(): boolean {
+  try {
+    const now = Date.now();
+    const raw = localStorage.getItem(SPEAKER_LOCK_KEY);
+    const lock = raw ? (JSON.parse(raw) as { id?: string; at?: number }) : null;
+    if (lock?.id && lock.id !== syncDeviceId() && now - (lock.at ?? 0) < 15_000) return false;
+    localStorage.setItem(SPEAKER_LOCK_KEY, JSON.stringify({ id: syncDeviceId(), at: now }));
+    return true;
+  } catch { return true; }
+}
+async function agentRespondsHere(): Promise<boolean> {
+  try {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 1500);
+    const response = await fetch("http://127.0.0.1:3001/status", { cache: "no-store", signal: controller.signal });
+    window.clearTimeout(timeout);
+    return response.ok;
+  } catch { return false; }
+}
+type VoiceCommand = {
+  commandId: string;
+  kind: "preset" | "text" | "recorded";
+  presetId?: string;
+  text?: string;
+  recordedKey?: string;
+  volume: number;
+};
+
 export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: boolean; onClose?: () => void }) {
   const [open, setOpen] = useState(defaultOpen);
   const [config, setConfig] = useState<Config>(DEFAULTS);
   const [configLoaded, setConfigLoaded] = useState(false);
+  const { staff } = useStaff();
+  const isAdmin = !!staff?.isAdmin;
+  const isAdminRef = useRef(false);
+  isAdminRef.current = isAdmin;
+  // Este aparelho e o alto-falante da academia (recepcao)?
+  const [speakerHere, setSpeakerHere] = useState(false);
+  const speakerHereRef = useRef(false);
+  const [manualSpeaker, setManualSpeaker] = useState(() => {
+    try { return localStorage.getItem(SPEAKER_MANUAL_KEY) === "1"; } catch { return false; }
+  });
+  const manualSpeakerRef = useRef(manualSpeaker);
+  manualSpeakerRef.current = manualSpeaker;
+  // Ultimo sinal de vida do alto-falante (outro aparelho).
+  const [speakerOnline, setSpeakerOnline] = useState(false);
+  const lastSpeakerSeenRef = useRef(0);
+  const configRef = useRef(config);
+  configRef.current = config;
+  const configAtRef = useRef(Number(localStorage.getItem("alt-gym-messages-config-at") || 0));
+  const applyingRemoteConfigRef = useRef(false);
+  const configBroadcastArmedRef = useRef(false);
+  const pendingAcksRef = useRef(new Map<string, () => void>());
+  const seenCommandsRef = useRef<string[]>([]);
   const customText = config.customText ?? "";
   const setCustomText = (text: string) => setConfig((c) => ({ ...c, customText: text }));
   useEffect(() => {
@@ -249,6 +312,19 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   useEffect(() => {
     if (!configLoaded) return;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch { /* ignore */ }
+    // Configuracao igual em todos os aparelhos do administrador: alterar
+    // no celular reflete na recepcao e vice-versa, sem recarregar.
+    if (applyingRemoteConfigRef.current) { applyingRemoteConfigRef.current = false; return; }
+    // A primeira passagem e so a abertura da tela: nao envia nada, para o
+    // celular recem-aberto nao sobrescrever a configuracao da recepcao.
+    if (!configBroadcastArmedRef.current) { configBroadcastArmedRef.current = true; return; }
+    if (!isAdminRef.current) return;
+    const timer = window.setTimeout(() => {
+      configAtRef.current = Date.now();
+      try { localStorage.setItem("alt-gym-messages-config-at", String(configAtRef.current)); } catch { /* ignore */ }
+      sendSyncEvent("config", { config: configRef.current, configAt: configAtRef.current, fromSpeaker: speakerHereRef.current });
+    }, 700);
+    return () => window.clearTimeout(timer);
   }, [config, configLoaded]);
 
   const { data: birthdays = [] } = useQuery({
@@ -278,9 +354,149 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     void speakGymMessage(preset.text, config.volume);
   };
 
+  // Executa um comando de voz NESTE aparelho (so o alto-falante designado
+  // chama isto para comandos vindos de outro aparelho).
+  const executeVoiceCommand = (cmd: VoiceCommand) => {
+    if (cmd.kind === "recorded" && cmd.recordedKey) {
+      speakRecordedVoice1(cmd.recordedKey, cmd.volume);
+      return;
+    }
+    if (cmd.kind === "preset" && cmd.presetId) {
+      const preset = configRef.current.presets.find((x) => x.id === cmd.presetId);
+      const text = cmd.text ?? preset?.text ?? "";
+      lastSpokenKey.current = `${cmd.presetId}|${text.trim().toLowerCase().replace(/\s+/g, " ")}`;
+      try { localStorage.setItem("alt-gym-messages-last-spoken", lastSpokenKey.current); } catch { /* ignore */ }
+      const padrao = DEFAULTS.presets.find((d) => d.id === cmd.presetId);
+      if (padrao && padrao.text === text && speakRecordedVoice1(cmd.presetId, cmd.volume)) return;
+      void speakGymMessage(text, cmd.volume);
+      return;
+    }
+    if (cmd.text) void speakGymMessage(cmd.text, cmd.volume);
+  };
+  const executeRef = useRef(executeVoiceCommand);
+  executeRef.current = executeVoiceCommand;
+
+  // Falar: no alto-falante da academia fala aqui mesmo, como sempre. Em
+  // outro aparelho do administrador (celular), manda para a recepcao
+  // tocar no alto-falante da academia; se a recepcao nao confirmar em
+  // 3 segundos, fala neste aparelho e avisa. Funcionario fora da recepcao
+  // continua falando no proprio aparelho, como antes.
+  const speakRouted = (cmd: Omit<VoiceCommand, "commandId" | "volume">, volume = configRef.current.volume) => {
+    if (speakerHereRef.current || !isAdminRef.current) {
+      executeRef.current({ ...cmd, commandId: "local", volume });
+      return;
+    }
+    const commandId = `${syncDeviceId()}-${Date.now()}`;
+    const sent = sendSyncEvent("voice", { ...cmd, commandId, volume });
+    if (!sent) {
+      executeRef.current({ ...cmd, commandId: "local", volume });
+      toast.warning("Sem conexão com a recepção agora: a mensagem tocou neste aparelho.");
+      return;
+    }
+    toast.success("Enviando para o alto-falante da academia...");
+    const fallback = window.setTimeout(() => {
+      pendingAcksRef.current.delete(commandId);
+      executeRef.current({ ...cmd, commandId: "local", volume });
+      toast.warning("A recepção não confirmou (ALT aberto lá?): a mensagem tocou neste aparelho.");
+    }, 3000);
+    pendingAcksRef.current.set(commandId, () => {
+      window.clearTimeout(fallback);
+      toast.success("Tocando no alto-falante da academia.");
+    });
+  };
+  const speakPresetRouted = (preset: Preset) =>
+    speakRouted({ kind: "preset", presetId: preset.id, text: preset.text });
+  const stopRouted = () => {
+    if (!speakerHereRef.current && isAdminRef.current) sendSyncEvent("voice-stop", {});
+    stopGymVoice();
+  };
+
+  // Ligacao entre aparelhos: deteccao do alto-falante, comandos de voz,
+  // configuracao das Mensagens e sinal de vida da recepcao.
+  useEffect(() => {
+    startAdminSync();
+    let cancelled = false;
+    const evaluateSpeaker = async () => {
+      if (isStudentScreen()) {
+        speakerHereRef.current = false;
+        if (!cancelled) setSpeakerHere(false);
+        return;
+      }
+      const here = manualSpeakerRef.current || (await agentRespondsHere());
+      const mine = here && claimSpeakerLock();
+      speakerHereRef.current = mine;
+      if (!cancelled) setSpeakerHere(mine);
+      if (mine) sendSyncEvent("speaker-heartbeat", {});
+    };
+    void evaluateSpeaker();
+    const speakerTimer = window.setInterval(() => { void evaluateSpeaker(); }, 10_000);
+    const onlineTimer = window.setInterval(() => {
+      if (!cancelled) setSpeakerOnline(speakerHereRef.current || Date.now() - lastSpeakerSeenRef.current < 25_000);
+    }, 5000);
+
+    const offHeartbeat = onSyncEvent("speaker-heartbeat", () => {
+      lastSpeakerSeenRef.current = Date.now();
+      if (!cancelled) setSpeakerOnline(true);
+    });
+    const offVoice = onSyncEvent("voice", (payload) => {
+      if (!speakerHereRef.current) return;
+      const cmd = payload as unknown as VoiceCommand;
+      if (!cmd.commandId || seenCommandsRef.current.includes(cmd.commandId)) return;
+      seenCommandsRef.current = [...seenCommandsRef.current.slice(-19), cmd.commandId];
+      executeRef.current(cmd);
+      sendSyncEvent("voice-ack", { commandId: cmd.commandId });
+    });
+    const offAck = onSyncEvent("voice-ack", (payload) => {
+      const id = String(payload.commandId ?? "");
+      const done = pendingAcksRef.current.get(id);
+      if (done) { pendingAcksRef.current.delete(id); done(); }
+    });
+    const offStop = onSyncEvent("voice-stop", () => {
+      if (speakerHereRef.current) stopGymVoice();
+    });
+    const applyRemoteConfig = (payload: Record<string, unknown>) => {
+      if (!isAdminRef.current && !speakerHereRef.current) return;
+      const incoming = payload.config as Config | undefined;
+      if (!incoming || !Array.isArray(incoming.presets)) return;
+      const incomingAt = Number(payload.configAt || 0);
+      const fromSpeaker = payload.fromSpeaker === true;
+      if (!(incomingAt > configAtRef.current || (configAtRef.current === 0 && fromSpeaker))) return;
+      configAtRef.current = Math.max(configAtRef.current, incomingAt || Date.now());
+      try { localStorage.setItem("alt-gym-messages-config-at", String(configAtRef.current)); } catch { /* ignore */ }
+      applyingRemoteConfigRef.current = true;
+      setConfig({ ...DEFAULTS, ...incoming });
+      if (typeof incoming.volume === "number") setGymVoiceVolume(incoming.volume);
+    };
+    const offConfig = onSyncEvent("config", applyRemoteConfig);
+    const offConfigRequest = onSyncEvent("config-request", () => {
+      if (speakerHereRef.current) sendSyncEvent("speaker-heartbeat", {});
+      if (!isAdminRef.current && !speakerHereRef.current) return;
+      sendSyncEvent("config", {
+        config: configRef.current,
+        configAt: configAtRef.current,
+        fromSpeaker: speakerHereRef.current,
+      });
+    });
+    // Ao abrir como administrador, pede a configuracao atual (a da
+    // recepcao manda se este aparelho ainda nao tiver alterado nada).
+    const requestTimer = window.setTimeout(() => {
+      if (isAdminRef.current) sendSyncEvent("config-request", {});
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(speakerTimer);
+      window.clearInterval(onlineTimer);
+      window.clearTimeout(requestTimer);
+      offHeartbeat(); offVoice(); offAck(); offStop(); offConfig(); offConfigRequest();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Anúncio automático por intervalo + horários fixos diários.
   useEffect(() => {
     const timer = window.setInterval(() => {
+      if (!speakerHereRef.current) return;
       const now = new Date();
       const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
       const dailyKey = `${now.toDateString()} ${hhmm}`;
@@ -405,13 +621,39 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             Pode clicar numa mensagem e minimizar esta tela: a voz continua falando e você segue trabalhando. Para parar ou baixar o volume, use o controle pequeno que fica no canto da tela.
           </p>
           <div className="flex flex-wrap items-center gap-3 rounded border border-primary/40 p-2 text-sm">
+            <span className="font-bold">
+              {speakerHere
+                ? "🔊 Este aparelho é o alto-falante da academia (recepção)."
+                : speakerOnline
+                  ? "🔊 Recepção conectada: mensagem clicada aqui toca no alto-falante da academia."
+                  : "🔊 Recepção não localizada: confira o ALT aberto no computador da recepção."}
+            </span>
+            <label className="flex items-center gap-1 text-xs font-semibold">
+              <input
+                type="checkbox"
+                checked={manualSpeaker}
+                onChange={(e) => {
+                  const value = e.target.checked;
+                  setManualSpeaker(value);
+                  manualSpeakerRef.current = value;
+                  try { localStorage.setItem(SPEAKER_MANUAL_KEY, value ? "1" : "0"); } catch { /* ignore */ }
+                  if (!value) {
+                    speakerHereRef.current = false;
+                    setSpeakerHere(false);
+                  }
+                }}
+              />
+              Este aparelho é o alto-falante da academia (recepção)
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 rounded border border-primary/40 p-2 text-sm">
             <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>
             <input type="range" min={0} max={600} step={10} value={config.volume} className="w-56 accent-yellow-400"
               onChange={(e) => { const volume = Number(e.target.value); setGymVoiceVolume(volume); setConfig((c) => ({ ...c, volume })); }} />
-            <Button size="sm" variant="accent" onClick={() => speakRecordedVoice1("teste", config.volume)}>
+            <Button size="sm" variant="accent" onClick={() => speakRouted({ kind: "recorded", recordedKey: "teste" })}>
               <Play /> Testar volume
             </Button>
-            <Button size="sm" variant="destructive" onClick={stopGymVoice}>
+            <Button size="sm" variant="destructive" onClick={stopRouted}>
               ⏹ Parar voz
             </Button>
             <span className="text-xs text-muted-foreground">400% é a altura aprovada. Arraste para baixar ou aumentar; muda na hora, mesmo durante a fala.</span>
@@ -422,7 +664,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
               <div key={preset.id} className="grid gap-1 rounded border border-border p-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <Input className="h-8 max-w-56 font-bold" value={preset.title} onChange={(e) => updatePreset(preset.id, { title: e.target.value })} />
-                  <Button size="sm" variant="accent" onClick={() => speakPreset(preset)}><Play /> Falar agora</Button>
+                  <Button size="sm" variant="accent" onClick={() => speakPresetRouted(preset)}><Play /> Falar agora</Button>
                   <label className="flex items-center gap-1 text-xs font-semibold">
                     <input type="checkbox" checked={preset.daily} onChange={(e) => updatePreset(preset.id, { daily: e.target.checked })} />
                     Todo dia às
@@ -461,7 +703,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
           <div className="grid gap-1 rounded border border-border p-2">
             <p className="text-sm font-bold">Mensagem avulsa agora</p>
             <textarea className="min-h-14 rounded border border-border bg-background p-2 text-sm" value={customText} onChange={(e) => setCustomText(e.target.value)} placeholder="Escreva o aviso que a voz vai falar para todos..." />
-            <Button size="sm" variant="accent" className="w-fit" disabled={!customText.trim()} onClick={() => speakGymMessage(customText, config.volume)}>
+            <Button size="sm" variant="accent" className="w-fit" disabled={!customText.trim()} onClick={() => speakRouted({ kind: "text", text: customText })}>>
               <Play /> Falar mensagem avulsa
             </Button>
           </div>
@@ -482,7 +724,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             <Input className="h-8 max-w-64" value={birthdayName} onChange={(e) => setBirthdayName(e.target.value)} placeholder="Nome do aniversariante" />
             <textarea className="min-h-16 rounded border border-border bg-background p-2 text-sm" value={config.birthdayText} onChange={(e) => setConfig((c) => ({ ...c, birthdayText: e.target.value }))} />
             <p className="text-xs text-muted-foreground">Use {"{nome}"} onde a voz deve falar o nome. Prévia: {birthdayMessage}</p>
-            <Button size="sm" variant="accent" className="w-fit" onClick={() => { if (config.birthdayText === DEFAULTS.birthdayText && speakRecordedVoice1("aniversario", config.volume)) return; void speakGymMessage(birthdayMessage, config.volume); }}>
+            <Button size="sm" variant="accent" className="w-fit" onClick={() => { if (config.birthdayText === DEFAULTS.birthdayText) { speakRouted({ kind: "recorded", recordedKey: "aniversario" }); return; } speakRouted({ kind: "text", text: birthdayMessage }); }}>
               <Play /> Falar feliz aniversário
             </Button>
           </div>

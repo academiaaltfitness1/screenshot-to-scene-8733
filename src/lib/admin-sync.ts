@@ -1,0 +1,148 @@
+import { supabase } from "@/integrations/supabase/client";
+
+// Sincronização entre aparelhos do ALT FITNESS (celular do administrador,
+// computador da recepção etc.) usando o canal em tempo real do banco já
+// existente. Não usa tabela nova nem migração: são só avisos instantâneos
+// entre aparelhos logados.
+//
+// O que trafega aqui:
+// - "voice": pedido para a recepção falar uma mensagem no alto-falante da
+//   academia (só o aparelho designado como alto-falante executa);
+// - "voice-ack": confirmação de que a recepção recebeu e vai falar;
+// - "voice-stop": parar a voz na recepção;
+// - "config" / "config-request": configuração das Mensagens (textos,
+//   horários, anúncio automático, volume) igual em todos os aparelhos do
+//   administrador;
+// - "speaker-heartbeat": o alto-falante da academia avisa que está online;
+// - "refresh": algum aparelho alterou dados; os outros atualizam as telas
+//   sem precisar recarregar (os dados em si continuam no banco).
+//
+// Quem pode o quê é decidido em quem usa este módulo: só administrador
+// envia voz/configuração de outro aparelho, só o alto-falante designado
+// fala, e professor continua sem ver contas/alertas financeiros.
+
+export type SyncEvent =
+  | "voice"
+  | "voice-ack"
+  | "voice-stop"
+  | "config"
+  | "config-request"
+  | "speaker-heartbeat"
+  | "refresh";
+
+const EVENTS: SyncEvent[] = [
+  "voice",
+  "voice-ack",
+  "voice-stop",
+  "config",
+  "config-request",
+  "speaker-heartbeat",
+  "refresh",
+];
+
+const CHANNEL_NAME = "alt-admin-sync-v1";
+
+type Handler = (payload: Record<string, unknown>) => void;
+const handlers = new Map<SyncEvent, Set<Handler>>();
+
+let channel: ReturnType<typeof supabase.channel> | null = null;
+let started = false;
+let joined = false;
+
+function makeDeviceId(): string {
+  try {
+    const saved = sessionStorage.getItem("alt-sync-device");
+    if (saved) return saved;
+    const id =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `dev-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    sessionStorage.setItem("alt-sync-device", id);
+    return id;
+  } catch {
+    return `dev-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+}
+
+let deviceId = "";
+export function syncDeviceId(): string {
+  if (!deviceId) deviceId = makeDeviceId();
+  return deviceId;
+}
+
+export function startAdminSync() {
+  if (started || typeof window === "undefined") return;
+  started = true;
+  syncDeviceId();
+  channel = supabase.channel(CHANNEL_NAME, {
+    config: { broadcast: { self: false, ack: true } },
+  });
+  for (const event of EVENTS) {
+    channel.on("broadcast", { event }, ({ payload }) => {
+      const data = (payload ?? {}) as Record<string, unknown>;
+      if (data.origin === deviceId) return;
+      handlers.get(event)?.forEach((fn) => {
+        try {
+          fn(data);
+        } catch {
+          /* um ouvinte com erro não derruba os outros */
+        }
+      });
+    });
+  }
+  channel.subscribe((status) => {
+    joined = status === "SUBSCRIBED";
+  });
+}
+
+export function onSyncEvent(event: SyncEvent, handler: Handler): () => void {
+  if (!handlers.has(event)) handlers.set(event, new Set());
+  handlers.get(event)!.add(handler);
+  return () => handlers.get(event)?.delete(handler);
+}
+
+export function sendSyncEvent(event: SyncEvent, payload: Record<string, unknown>): boolean {
+  if (!channel || !joined) return false;
+  void channel
+    .send({
+      type: "broadcast",
+      event,
+      payload: { ...payload, origin: syncDeviceId(), sentAt: Date.now() },
+    })
+    .catch(() => undefined);
+  return true;
+}
+
+export function syncJoined(): boolean {
+  return joined;
+}
+
+// "refresh": avisa os outros aparelhos para atualizarem as telas depois de
+// uma alteração de dados feita aqui. Agrupa avisos seguidos (salvar mexe em
+// várias consultas de uma vez) e não reenvia o aviso que acabou de chegar
+// de outro aparelho, para não virar eco infinito.
+let lastRefreshSentAt = 0;
+let suppressRefreshUntil = 0;
+let refreshTimer: number | undefined;
+
+export function markRemoteRefresh() {
+  suppressRefreshUntil = Date.now() + 2500;
+}
+
+export function broadcastRefresh() {
+  if (typeof window === "undefined" || !started) return;
+  if (Date.now() < suppressRefreshUntil) return;
+  const now = Date.now();
+  if (now - lastRefreshSentAt < 4000) {
+    // Já avisou agora há pouco: agenda um último aviso para cobrir o resto.
+    if (refreshTimer === undefined) {
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = undefined;
+        broadcastRefresh();
+      }, 4100);
+    }
+    return;
+  }
+  lastRefreshSentAt = now;
+  sendSyncEvent("refresh", {});
+}

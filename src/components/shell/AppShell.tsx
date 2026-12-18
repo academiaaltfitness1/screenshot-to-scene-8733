@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { lockDesktopSession } from "@/lib/desktop-session";
 import { BirthdayEntryPrompt, GymMessages, GymVoiceMiniControl } from "@/components/app/GymMessages";
 import { OfflineMode } from "@/components/app/OfflineMode";
+import { broadcastRefresh, markRemoteRefresh, onSyncEvent, startAdminSync } from "@/lib/admin-sync";
 import { openStudentScreen, prefetchStudentScreen } from "@/lib/tela-aluno";
 
 export function useSignOut() {
@@ -48,7 +49,27 @@ export function AppShell() {
     }
   }, []);
   const { staff, can } = useStaff();
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
+
+  // Aparelhos linkados: alteracao feita num aparelho (ex.: celular do
+  // administrador) atualiza as telas dos outros (recepcao) sem recarregar,
+  // e vice-versa. Os dados continuam no banco; aqui so vai o aviso.
+  useEffect(() => {
+    startAdminSync();
+    let lastRemoteAt = 0;
+    const offRefresh = onSyncEvent("refresh", () => {
+      const now = Date.now();
+      if (now - lastRemoteAt < 1000) return;
+      lastRemoteAt = now;
+      markRemoteRefresh();
+      void queryClient.invalidateQueries();
+    });
+    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "invalidate") broadcastRefresh();
+    });
+    return () => { offRefresh(); unsubscribe(); };
+  }, [queryClient]);
   const signOut = useSignOut();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: settings } = useQuery(settingsQuery);
