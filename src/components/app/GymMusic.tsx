@@ -9,12 +9,14 @@ import {
   onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId,
 } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
+import { supabase } from "@/integrations/supabase/client";
 import { searchYoutubeVideos } from "@/lib/youtube.functions";
 import {
-  DEFAULT_PLAYLISTS, addTrackToPlaylist, createPlaylist, deletePlaylist, ensurePlaylists,
-  removeFromQueue,
+  DEFAULT_PLAYLISTS, PLAYLIST_LOG_TITLE, addTrackToPlaylist, applyPlaylistOp, createPlaylist,
+  deletePlaylist, ensurePlaylists, newPlaylistOpId, parsePlaylistOp, playlistOpBody,
+  playlistOpReflected, reconstructPlaylists, removeFromQueue,
   removeTrackFromPlaylist, upcomingQueue,
-  type GymPlaylist, type MusicState, type MusicTrack,
+  type GymPlaylist, type MusicState, type MusicTrack, type PlaylistOp,
 } from "@/lib/gym-music";
 
 export type { MusicTrack };
@@ -31,9 +33,12 @@ export type { MusicTrack };
 // controle remoto oficial. Tocando dentro do ALT, o controle é de verdade.
 // A aba do YouTube Music continua disponível como alternativa.
 //
-// As playlists são uma só, compartilhadas: ficam guardadas no computador da
-// recepção e qualquer professor e o administrador incluem e excluem músicas
-// pelo celular ou na recepção — quem mexer vale para todo mundo.
+// As playlists são uma só, compartilhadas: qualquer professor e o
+// administrador incluem e excluem músicas pelo celular ou na recepção —
+// quem mexer vale para todo mundo. Montar playlist não depende da recepção
+// conectada: a alteração fica guardada no banco do ALT na hora (registro
+// interno da equipe) e a recepção aplica quando abrir. Só tocar a música
+// precisa da recepção ligada.
 //
 // Uma vez só, na recepção, alguém toca em "Ligar a música neste computador"
 // (o Chrome só deixa tocar som depois de um clique naquele computador).
@@ -47,16 +52,17 @@ type MusicCommand =
   | { action: "play-track"; track: MusicTrack; by: string }
   | { action: "queue-track"; track: MusicTrack; by: string }
   | { action: "play-list"; tracks: MusicTrack[]; by: string }
-  | { action: "play-playlist"; playlistId: string; tracks?: MusicTrack[]; by: string }
-  | { action: "add-to-playlist"; playlistId: string; playlistName: string; track: MusicTrack; by: string }
-  | { action: "remove-from-playlist"; playlistId: string; trackId: string; by: string }
-  | { action: "create-playlist"; playlistId: string; name: string; by: string }
-  | { action: "delete-playlist"; playlistId: string; by: string }
+  | { action: "play-playlist"; playlistId: string; tracks?: MusicTrack[]; by: string; opId?: string }
+  | { action: "add-to-playlist"; playlistId: string; playlistName: string; track: MusicTrack; by: string; opId?: string }
+  | { action: "remove-from-playlist"; playlistId: string; trackId: string; by: string; opId?: string }
+  | { action: "create-playlist"; playlistId: string; name: string; by: string; opId?: string }
+  | { action: "delete-playlist"; playlistId: string; by: string; opId?: string }
   | { action: "remove-from-queue"; queueIndex: number; by: string };
 
 const STATE_KEY = "alt-gym-music-v1";
 const MUSIC_LOCK_KEY = "alt-music-lock";
 const SPEAKER_MANUAL_KEY = "alt-speaker-manual";
+const PLAYLIST_OPS_APPLIED_KEY = "alt-playlist-ops-applied";
 
 const EMPTY_STATE: MusicState = ensurePlaylists({
   enabled: false, queue: [], index: 0, playing: false, volume: 70, updatedBy: "", at: 0,
@@ -71,6 +77,44 @@ function loadHostState(): MusicState {
     return ensurePlaylists({ ...EMPTY_STATE, ...parsed, playing: false });
   } catch {
     return EMPTY_STATE;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Diário da playlist no banco do ALT (registro interno da equipe).
+// ---------------------------------------------------------------------------
+
+/** Lê as alterações guardadas, da mais antiga para a mais nova. */
+async function fetchPlaylistOps(): Promise<PlaylistOp[] | null> {
+  try {
+    const { data, error } = await supabase
+      .from("announcements")
+      .select("body,created_at")
+      .eq("title", PLAYLIST_LOG_TITLE)
+      .order("created_at", { ascending: false })
+      .limit(500);
+    if (error) return null;
+    return (data ?? [])
+      .reverse()
+      .map((row) => parsePlaylistOp(row.body))
+      .filter((op): op is PlaylistOp => Boolean(op));
+  } catch {
+    return null;
+  }
+}
+
+/** Guarda uma alteração no banco. Só diz que deu certo se guardou mesmo. */
+async function insertPlaylistOp(op: PlaylistOp): Promise<boolean> {
+  try {
+    const { data: auth } = await supabase.auth.getUser();
+    const { error } = await supabase.from("announcements").insert({
+      title: PLAYLIST_LOG_TITLE,
+      body: playlistOpBody(op),
+      created_by: auth.user?.id ?? null,
+    });
+    return !error;
+  } catch {
+    return false;
   }
 }
 
@@ -150,6 +194,31 @@ export function GymMusicHost() {
   const playerReadyRef = useRef(false);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const duckedRef = useRef(false);
+  // Alterações do diário da playlist já aplicadas neste computador.
+  const appliedOpsRef = useRef<Set<string> | null>(null);
+  const syncingPlaylistsRef = useRef(false);
+
+  const loadAppliedOps = useCallback((): Set<string> => {
+    if (appliedOpsRef.current) return appliedOpsRef.current;
+    let ids: string[] = [];
+    try {
+      const raw = localStorage.getItem(PLAYLIST_OPS_APPLIED_KEY);
+      if (raw) ids = JSON.parse(raw) as string[];
+    } catch { /* começa vazio: aplicar de novo não duplica */ }
+    appliedOpsRef.current = new Set(ids);
+    return appliedOpsRef.current;
+  }, []);
+
+  const markOpsApplied = useCallback((ids: string[]) => {
+    const applied = loadAppliedOps();
+    for (const id of ids) applied.add(id);
+    try {
+      localStorage.setItem(
+        PLAYLIST_OPS_APPLIED_KEY,
+        JSON.stringify([...applied].slice(-500)),
+      );
+    } catch { /* ignore */ }
+  }, [loadAppliedOps]);
 
   const broadcastState = useCallback((next: MusicState) => {
     sendSyncEvent("music-state", { state: next });
@@ -250,6 +319,7 @@ export function GymMusicHost() {
         case "play-playlist": {
           const playlist = current.playlists.find((p) => p.id === cmd.playlistId);
           if (!playlist) return;
+          if (cmd.opId) markOpsApplied([cmd.opId]);
           // Primeira vez: a busca enche a playlist e ela fica guardada.
           const tracks = playlist.tracks.length ? playlist.tracks : (cmd.tracks ?? []);
           if (!tracks.length) return;
@@ -262,6 +332,7 @@ export function GymMusicHost() {
           break;
         }
         case "add-to-playlist":
+          if (cmd.opId) markOpsApplied([cmd.opId]);
           // Qualquer professor e o administrador incluem; vale para todos.
           applyState({
             ...current,
@@ -272,6 +343,7 @@ export function GymMusicHost() {
           });
           break;
         case "remove-from-playlist": {
+          if (cmd.opId) markOpsApplied([cmd.opId]);
           // Exclui da playlist e, se ela está tocando, das próximas da fila.
           // A música que está tocando agora não é cortada.
           let next = {
@@ -292,6 +364,7 @@ export function GymMusicHost() {
           break;
         }
         case "create-playlist":
+          if (cmd.opId) markOpsApplied([cmd.opId]);
           applyState({
             ...current,
             playlists: createPlaylist(
@@ -301,6 +374,7 @@ export function GymMusicHost() {
           });
           break;
         case "delete-playlist":
+          if (cmd.opId) markOpsApplied([cmd.opId]);
           // Exclui a playlist inteira para todo mundo; a música que está
           // tocando não é cortada, só deixa de ser "esta playlist".
           applyState({
@@ -323,10 +397,94 @@ export function GymMusicHost() {
         }
       }
     },
-    [applyState, playAt],
+    [applyState, playAt, markOpsApplied],
   );
   const handleCommandRef = useRef(handleCommand);
   handleCommandRef.current = handleCommand;
+
+  /**
+   * Aplica as alterações de playlist guardadas no banco enquanto a recepção
+   * estava desligada (ou que não chegaram pelo canal ao vivo), sem perder
+   * nem duplicar, e guarda a foto completa confirmando como ficou. Na
+   * primeira vez, a foto também publica o que já existia só neste
+   * computador. Playlist excluída não volta: a foto sai da lista aplicada.
+   */
+  const syncPlaylistLog = useCallback(async () => {
+    if (syncingPlaylistsRef.current) return;
+    syncingPlaylistsRef.current = true;
+    try {
+      const ops = await fetchPlaylistOps();
+      if (!ops) return;
+      const applied = loadAppliedOps();
+      const unseen = ops.filter((op) => !applied.has(op.id));
+      const hasSnapshot = ops.some((op) => op.kind === "snapshot");
+      const current = stateRef.current;
+      let nextPlaylists = current.playlists;
+      let nextInitialized = current.playlistsInitialized ?? true;
+      let confirmLocal = false;
+
+      if (hasSnapshot && unseen.length > 0) {
+        // Já existe foto guardada e chegou alteração nova: o diário
+        // reconstruído é a verdade completa. Sem alteração nova, o que
+        // está aqui pode ser mais novo que a leitura (comando ao vivo
+        // aplicado agora), então não volta atrás — a foto abaixo confirma.
+        const rebuilt = reconstructPlaylists(ops);
+        nextPlaylists = rebuilt.playlists;
+        nextInitialized = true;
+      } else if (hasSnapshot) {
+        const rebuilt = reconstructPlaylists(ops);
+        confirmLocal =
+          JSON.stringify(rebuilt.playlists) !== JSON.stringify(current.playlists);
+      } else {
+        // Ainda sem foto: aplica as alterações sobre o que já existe aqui.
+        let snapshot = { playlists: nextPlaylists, playlistsInitialized: nextInitialized };
+        for (const op of unseen) snapshot = applyPlaylistOp(snapshot, op);
+        nextPlaylists = snapshot.playlists;
+        nextInitialized = true;
+      }
+
+      const changed =
+        JSON.stringify(nextPlaylists) !== JSON.stringify(current.playlists) ||
+        nextInitialized !== (current.playlistsInitialized ?? true);
+      if (changed) {
+        applyState({
+          ...current,
+          playlists: nextPlaylists,
+          playlistsInitialized: nextInitialized,
+          activePlaylistId: nextPlaylists.some((pl) => pl.id === current.activePlaylistId)
+            ? current.activePlaylistId
+            : "",
+        });
+      }
+      markOpsApplied(ops.map((op) => op.id));
+
+      // Confirma com a foto completa quando aplicou algo novo ou quando
+      // ainda não existe foto nenhuma no banco.
+      if (!hasSnapshot || unseen.some((op) => op.kind !== "snapshot") || confirmLocal) {
+        const snapshotOp: PlaylistOp = {
+          v: 1,
+          id: newPlaylistOpId(),
+          at: Date.now(),
+          by: "Recepção",
+          kind: "snapshot",
+          playlists: nextPlaylists,
+          playlistsInitialized: nextInitialized,
+        };
+        if (await insertPlaylistOp(snapshotOp)) markOpsApplied([snapshotOp.id]);
+      }
+    } finally {
+      syncingPlaylistsRef.current = false;
+    }
+  }, [applyState, loadAppliedOps, markOpsApplied]);
+
+  // Ao abrir na recepção (e de tempos em tempos), aplica o que foi montado
+  // pelo celular com ela desligada. Não precisa a música estar ligada.
+  useEffect(() => {
+    if (!isHost) return;
+    void syncPlaylistLog();
+    const timer = window.setInterval(() => void syncPlaylistLog(), 20_000);
+    return () => window.clearInterval(timer);
+  }, [isHost, syncPlaylistLog]);
 
   // Descobre se este aparelho é a recepção e assume como player único.
   useEffect(() => {
@@ -474,9 +632,11 @@ export function GymMusicHost() {
 // tela de Check-ins. Abas curtas (Tocando · Playlists · Buscar · Fila) para
 // nada empurrar o check-in lá para baixo nem obrigar a rolar a tela toda.
 //
-// Regra de ouro da playlist: sucesso só depois que a recepção confirma no
-// estado que volta dela. Sem recepção conectada, avisa com clareza em vez
-// de dizer "adicionada" e a música não aparecer em lugar nenhum.
+// Regra de ouro da playlist: sucesso só depois que a alteração fica
+// guardada no banco do ALT. Com a recepção ligada, o comando ao vivo faz
+// valer na hora para todo mundo; sem recepção, a alteração já aparece na
+// lista do celular e a recepção aplica quando abrir, sem perder nem
+// duplicar. Só tocar a música precisa da recepção ligada.
 // ---------------------------------------------------------------------------
 
 type MusicTab = "tocando" | "playlists" | "buscar" | "fila";
@@ -497,6 +657,10 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState("");
   const [lastAddedTrackId, setLastAddedTrackId] = useState("");
   const [newPlaylistName, setNewPlaylistName] = useState("");
+  // Alterações de playlist guardadas no banco do ALT (diário) e as desta
+  // tela ainda não refletidas na lista base.
+  const [dbOps, setDbOps] = useState<PlaylistOp[] | null>(null);
+  const [pendingOps, setPendingOps] = useState<PlaylistOp[]>([]);
   // Estado confirmado pela recepção (não o otimista desta tela).
   const confirmedRef = useRef<MusicState | null>(null);
   const lastSeenRef = useRef(0);
@@ -534,11 +698,44 @@ export function GymMusicRemote({ byName }: { byName: string }) {
     };
   }, []);
 
+  const refreshPlaylistLog = useCallback(async () => {
+    const ops = await fetchPlaylistOps();
+    if (ops) setDbOps(ops);
+  }, []);
+
+  // Diário da playlist no banco: é o que permite montar playlist pelo
+  // celular mesmo com a recepção desligada.
+  useEffect(() => {
+    void refreshPlaylistLog();
+    const timer = window.setInterval(() => void refreshPlaylistLog(), 20_000);
+    return () => window.clearInterval(timer);
+  }, [refreshPlaylistLog]);
+
   const receptionOnline = lastSeenAt > 0 && now - lastSeenAt < 30_000;
   const hasReception = state !== null && receptionOnline;
   const track = state?.queue[state.index];
-  // Sem estado da recepção não inventa playlist: mostra o aviso e espera.
-  const playlists: GymPlaylist[] = state?.playlists ?? [];
+  // Com a recepção ligada, a lista dela manda. Sem recepção, a lista vem
+  // do diário guardado no banco (ou das playlists padrão, antes da
+  // primeira foto da recepção) — montar playlist funciona dos dois jeitos.
+  const basePlaylists: GymPlaylist[] = hasReception
+    ? (state?.playlists ?? [])
+    : dbOps
+      ? reconstructPlaylists(dbOps).playlists
+      : DEFAULT_PLAYLISTS.map((pl) => ({ ...pl, tracks: [...pl.tracks] }));
+  const playlists: GymPlaylist[] = pendingOps.reduce(
+    (list, op) => applyPlaylistOp({ playlists: list, playlistsInitialized: true }, op).playlists,
+    basePlaylists,
+  );
+
+  // Alteração já refletida na lista base sai da fila desta tela.
+  useEffect(() => {
+    setPendingOps((current) => {
+      const next = current.filter((op) => !playlistOpReflected(basePlaylists, op));
+      return next.length === current.length ? current : next;
+    });
+    // basePlaylists muda a cada estado/diário novo; é isso que importa aqui.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, dbOps, hasReception]);
   const selectedPlaylist =
     playlists.find((pl) => pl.id === selectedPlaylistId) ?? playlists[0];
   const upcoming = state ? upcomingQueue(state) : [];
@@ -568,53 +765,47 @@ export function GymMusicRemote({ byName }: { byName: string }) {
     return Boolean(confirmed && predicate(confirmed));
   };
 
-  const warnOffline = () => {
+  const warnPlayOffline = () => {
     toast.error(
-      "Recepção não conectada: nada foi alterado. Na recepção, deixe o ALT aberto e a música ligada neste computador; aí tente de novo.",
+      "Para tocar, a recepção precisa estar ligada: deixe o ALT aberto lá e a música ligada naquele computador. Montar playlist pode daqui mesmo.",
       { duration: 6000 },
     );
   };
 
   /**
-   * Mexida em playlist com confirmação de verdade: mostra na hora nesta
-   * tela, mas só diz que deu certo quando a recepção confirma. Se não
-   * confirmar, volta ao estado confirmado e avisa — sem sucesso de faz
-   * de conta.
+   * Mexida em playlist guardada de verdade: a alteração entra no diário do
+   * banco do ALT na hora e já aparece na lista desta tela. Com a recepção
+   * ligada, o comando ao vivo faz valer na hora para todo mundo; sem
+   * recepção, fica guardada e a recepção aplica quando abrir, sem perder
+   * nem duplicar. Se não guardar no banco, desfaz nesta tela e avisa —
+   * sem sucesso de faz de conta.
    */
-  const playlistChange = async (opts: {
+  const commitPlaylistOp = async (opts: {
     busyKey: string;
-    optimistic: (current: MusicState) => MusicState;
-    command: MusicCommand;
-    confirmed: (confirmed: MusicState) => boolean;
-    success: string;
+    op: PlaylistOp;
+    command?: MusicCommand;
+    successOnline: string;
+    successOffline: string;
   }): Promise<boolean> => {
-    if (!hasReception) {
-      // Pode ser só o estado ainda chegando: pede de novo e espera um pouco
-      // antes de dizer que a recepção não está conectada.
-      void sendSyncEventAsync("music-state-request", {});
-      const deadline = Date.now() + 3_500;
-      while (Date.now() < deadline && Date.now() - lastSeenRef.current >= 30_000) {
-        await new Promise((resolve) => window.setTimeout(resolve, 200));
-      }
-      if (Date.now() - lastSeenRef.current >= 30_000 || !confirmedRef.current) {
-        warnOffline();
-        return false;
-      }
-    }
     setBusy(opts.busyKey);
-    patchLocal(opts.optimistic);
+    setPendingOps((current) => [...current, opts.op]);
     try {
-      const sent = await send(opts.command);
-      const ok = sent && (await waitConfirmed(opts.confirmed));
-      if (!ok) {
-        if (confirmedRef.current) setState(confirmedRef.current);
+      const saved = await insertPlaylistOp(opts.op);
+      if (!saved) {
+        setPendingOps((current) => current.filter((op) => op.id !== opts.op.id));
         toast.error(
-          "A recepção não confirmou a alteração, então ela não foi guardada. Confira o computador da recepção com o ALT aberto e tente de novo.",
+          "Não consegui guardar a alteração no ALT. Confira a internet e tente de novo — nada foi alterado.",
           { duration: 6000 },
         );
         return false;
       }
-      toast.success(opts.success);
+      void refreshPlaylistLog();
+      if (hasReception || isReception) {
+        if (opts.command) void send(opts.command);
+        toast.success(opts.successOnline);
+      } else {
+        toast.success(opts.successOffline, { duration: 6000 });
+      }
       return true;
     } finally {
       setBusy("");
@@ -654,26 +845,35 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   };
 
   const playPlaylist = async (playlist: GymPlaylist) => {
+    // Tocar só com a recepção ligada; montar a playlist, não.
     if (!hasReception && !isReception) {
-      warnOffline();
+      warnPlayOffline();
       return;
     }
     setSelectedPlaylistId(playlist.id);
     if (playlist.tracks.length) {
-      const ok = await playlistChange({
-        busyKey: `play-${playlist.id}`,
-        optimistic: (current) => ({
-          ...current,
-          queue: playlist.tracks,
-          index: 0,
-          playing: true,
-          activePlaylistId: playlist.id,
-        }),
-        command: { action: "play-playlist", playlistId: playlist.id, by: byName },
-        confirmed: (c) => c.activePlaylistId === playlist.id && c.queue.length > 0,
-        success: `Tocando a playlist ${playlist.name} na academia.`,
-      });
-      if (ok) setTab("tocando");
+      setBusy(`play-${playlist.id}`);
+      patchLocal((current) => ({
+        ...current,
+        queue: playlist.tracks,
+        index: 0,
+        playing: true,
+        activePlaylistId: playlist.id,
+      }));
+      try {
+        await send({ action: "play-playlist", playlistId: playlist.id, by: byName });
+        const ok = await waitConfirmed(
+          (c) => c.activePlaylistId === playlist.id && c.queue.length > 0,
+        );
+        if (ok) {
+          toast.success(`Tocando a playlist ${playlist.name} na academia.`);
+          setTab("tocando");
+        } else {
+          toast.error("A recepção não confirmou a música. Confira o ALT aberto lá e tente de novo.");
+        }
+      } finally {
+        setBusy("");
+      }
       return;
     }
     if (!playlist.searchTerm) {
@@ -681,7 +881,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
       setTab("buscar");
       return;
     }
-    // Primeira vez: busca, toca e já guarda as músicas na playlist.
+    // Primeira vez: busca, guarda as músicas na playlist e toca.
     setSearching(true);
     try {
       const found = (await search({
@@ -691,25 +891,42 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         toast.error("Não achei músicas para essa playlist agora.");
         return;
       }
-      const ok = await playlistChange({
-        busyKey: `play-${playlist.id}`,
-        optimistic: (current) => ({
-          ...current,
-          queue: found,
-          index: 0,
-          playing: true,
-          activePlaylistId: playlist.id,
-          playlists: current.playlists.map((pl) =>
-            pl.id === playlist.id ? { ...pl, tracks: found, updatedBy: byName } : pl,
-          ),
-        }),
-        command: { action: "play-playlist", playlistId: playlist.id, tracks: found, by: byName },
-        confirmed: (c) =>
+      const op: PlaylistOp = {
+        v: 1, id: newPlaylistOpId(), at: Date.now(), by: byName,
+        kind: "fill", playlistId: playlist.id, tracks: found,
+      };
+      setPendingOps((current) => [...current, op]);
+      const saved = await insertPlaylistOp(op);
+      if (!saved) {
+        setPendingOps((current) => current.filter((o) => o.id !== op.id));
+        toast.error("Não consegui guardar as músicas no ALT. Confira a internet e tente de novo.");
+        return;
+      }
+      void refreshPlaylistLog();
+      patchLocal((current) => ({
+        ...current,
+        queue: found,
+        index: 0,
+        playing: true,
+        activePlaylistId: playlist.id,
+      }));
+      await send({
+        action: "play-playlist", playlistId: playlist.id, tracks: found, by: byName, opId: op.id,
+      });
+      const ok = await waitConfirmed(
+        (c) =>
           c.activePlaylistId === playlist.id &&
           (c.playlists.find((pl) => pl.id === playlist.id)?.tracks.length ?? 0) > 0,
-        success: `Tocando a playlist ${playlist.name}. As músicas ficaram guardadas nela.`,
-      });
-      if (ok) setTab("tocando");
+      );
+      if (ok) {
+        toast.success(`Tocando a playlist ${playlist.name}. As músicas ficaram guardadas nela.`);
+        setTab("tocando");
+      } else {
+        toast.success(
+          `Músicas guardadas na playlist ${playlist.name}. A recepção não confirmou tocar agora.`,
+          { duration: 6000 },
+        );
+      }
     } catch {
       toast.error("Não foi possível buscar música agora.");
     } finally {
@@ -730,61 +947,55 @@ export function GymMusicRemote({ byName }: { byName: string }) {
     setExpandedPlaylistId(playlist.id);
     setLastAddedTrackId(music.id);
     setTab("playlists");
-    await playlistChange({
+    const op: PlaylistOp = {
+      v: 1, id: newPlaylistOpId(), at: Date.now(), by: byName,
+      kind: "add", playlistId: playlist.id, track: music,
+    };
+    await commitPlaylistOp({
       busyKey: `add-${music.id}`,
-      optimistic: (current) => ({
-        ...current,
-        playlists: addTrackToPlaylist(current.playlists, playlist.id, music, byName),
-      }),
+      op,
       command: {
         action: "add-to-playlist",
         playlistId: playlist.id,
         playlistName: playlist.name,
         track: music,
         by: byName,
+        opId: op.id,
       },
-      confirmed: (c) =>
-        Boolean(
-          c.playlists
-            .find((pl) => pl.id === playlist.id)
-            ?.tracks.some((t) => t.id === music.id),
-        ),
-      success: `Adicionada na playlist ${playlist.name} — já está na lista, vale para todo mundo.`,
+      successOnline: `Adicionada na playlist ${playlist.name} — já está na lista, vale para todo mundo.`,
+      successOffline: `Adicionada na playlist ${playlist.name} e guardada no ALT — já aparece aqui na lista. A recepção aplica quando abrir.`,
     });
   };
 
   const removeFromPlaylist = async (playlist: GymPlaylist, music: MusicTrack) => {
-    await playlistChange({
+    const op: PlaylistOp = {
+      v: 1, id: newPlaylistOpId(), at: Date.now(), by: byName,
+      kind: "remove", playlistId: playlist.id, trackId: music.id,
+    };
+    await commitPlaylistOp({
       busyKey: `remove-${music.id}`,
-      optimistic: (current) => ({
-        ...current,
-        playlists: removeTrackFromPlaylist(current.playlists, playlist.id, music.id, byName),
-      }),
+      op,
       command: {
-        action: "remove-from-playlist", playlistId: playlist.id, trackId: music.id, by: byName,
+        action: "remove-from-playlist", playlistId: playlist.id, trackId: music.id,
+        by: byName, opId: op.id,
       },
-      confirmed: (c) =>
-        !c.playlists
-          .find((pl) => pl.id === playlist.id)
-          ?.tracks.some((t) => t.id === music.id),
-      success: `Excluída da playlist ${playlist.name}. Vale para todo mundo.`,
+      successOnline: `Excluída da playlist ${playlist.name}. Vale para todo mundo.`,
+      successOffline: `Excluída da playlist ${playlist.name} e guardado no ALT. A recepção aplica quando abrir.`,
     });
   };
 
   const deleteWholePlaylist = async (playlist: GymPlaylist) => {
     setConfirmDeleteId("");
-    const ok = await playlistChange({
+    const op: PlaylistOp = {
+      v: 1, id: newPlaylistOpId(), at: Date.now(), by: byName,
+      kind: "delete", playlistId: playlist.id,
+    };
+    const ok = await commitPlaylistOp({
       busyKey: `delete-${playlist.id}`,
-      optimistic: (current) => ({
-        ...current,
-        playlists: deletePlaylist(current.playlists, playlist.id),
-        playlistsInitialized: true,
-        activePlaylistId:
-          current.activePlaylistId === playlist.id ? "" : current.activePlaylistId,
-      }),
-      command: { action: "delete-playlist", playlistId: playlist.id, by: byName },
-      confirmed: (c) => !c.playlists.some((pl) => pl.id === playlist.id),
-      success: `Playlist ${playlist.name} excluída para todo mundo.`,
+      op,
+      command: { action: "delete-playlist", playlistId: playlist.id, by: byName, opId: op.id },
+      successOnline: `Playlist ${playlist.name} excluída para todo mundo.`,
+      successOffline: `Playlist ${playlist.name} excluída e guardado no ALT — não volta. A recepção aplica quando abrir.`,
     });
     if (ok) {
       if (expandedPlaylistId === playlist.id) setExpandedPlaylistId("");
@@ -803,16 +1014,16 @@ export function GymMusicRemote({ byName }: { byName: string }) {
       return;
     }
     const playlistId = `pl-${Date.now()}`;
-    const ok = await playlistChange({
+    const op: PlaylistOp = {
+      v: 1, id: newPlaylistOpId(), at: Date.now(), by: byName,
+      kind: "create", playlistId, name,
+    };
+    const ok = await commitPlaylistOp({
       busyKey: "create-playlist",
-      optimistic: (current) => ({
-        ...current,
-        playlists: createPlaylist(current.playlists, { id: playlistId, name }, byName),
-        playlistsInitialized: true,
-      }),
-      command: { action: "create-playlist", playlistId, name, by: byName },
-      confirmed: (c) => c.playlists.some((pl) => pl.id === playlistId),
-      success: `Playlist ${name} criada. Vá em Buscar e toque em Adicionar.`,
+      op,
+      command: { action: "create-playlist", playlistId, name, by: byName, opId: op.id },
+      successOnline: `Playlist ${name} criada. Vá em Buscar e toque em Adicionar.`,
+      successOffline: `Playlist ${name} criada e guardada no ALT — já aparece aqui. Vá em Buscar e toque em Adicionar. A recepção aplica quando abrir.`,
     });
     if (ok) {
       setNewPlaylistName("");
@@ -848,7 +1059,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
               ? `${state?.playing ? "Tocando" : "Pausada"}${state?.updatedBy ? ` · última troca: ${state.updatedBy}` : ""}`
               : hasReception
                 ? "Recepção conectada. Toque numa playlist ou busque uma música."
-                : "Recepção não conectada — deixe o ALT aberto lá."}
+                : "Sem recepção para tocar — montar playlist pode daqui."}
           </p>
         </div>
         <span
@@ -939,8 +1150,9 @@ export function GymMusicRemote({ byName }: { byName: string }) {
           )}
           {!hasReception && !isReception && (
             <p className="text-xs text-amber-300">
-              Na recepção: abrir Check-ins e tocar uma vez em "Ligar a música neste computador",
-              deixando o ALT aberto. Aí qualquer professor e o administrador controlam daqui.
+              Para tocar: na recepção, abrir Check-ins e tocar uma vez em "Ligar a música neste
+              computador", deixando o ALT aberto. Montar playlist pode daqui mesmo, em Playlists
+              e Buscar — fica guardado e a recepção aplica quando abrir.
             </p>
           )}
           {upcoming[0] && (
@@ -964,12 +1176,13 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             excluem a playlist — quem mexer vale para todos.
           </p>
           {!hasReception && (
-            <p className="rounded-lg bg-red-400/10 p-2 text-xs font-bold text-red-300">
-              Recepção não conectada: as playlists guardadas ficam lá. Deixe o ALT aberto na
-              recepção para ver e mexer nelas — nada é alterado sem essa confirmação.
+            <p className="rounded-lg bg-amber-400/10 p-2 text-xs font-bold text-amber-300">
+              Sem recepção agora: pode criar playlist, adicionar e excluir música daqui. Fica
+              guardado no ALT e a recepção aplica quando abrir. Só tocar a música precisa da
+              recepção ligada.
             </p>
           )}
-          {hasReception && playlists.length === 0 && (
+          {playlists.length === 0 && (
             <p className="rounded-lg bg-white/5 p-2 text-xs text-zinc-300">
               Nenhuma playlist agora. Crie uma abaixo e adicione músicas em Buscar.
             </p>
@@ -1157,9 +1370,8 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             </div>
           ) : (
             <p className="text-xs text-zinc-400">
-              {hasReception
-                ? "Nenhuma playlist ainda: crie uma em Playlists para poder adicionar músicas."
-                : "Recepção não conectada: deixe o ALT aberto lá para ver as playlists."}
+              Nenhuma playlist ainda: crie uma em Playlists para poder adicionar músicas — pode
+              criar daqui mesmo, sem a recepção ligada.
             </p>
           )}
           <div className="flex gap-2">

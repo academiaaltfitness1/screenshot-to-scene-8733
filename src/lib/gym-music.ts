@@ -1,9 +1,18 @@
 // Playlists da academia: uma só, compartilhada.
 //
-// As playlists ficam guardadas no computador da recepção (onde a música
-// toca) e são as mesmas para todo mundo: qualquer professor logado e o
+// As playlists são as mesmas para todo mundo: qualquer professor logado e o
 // administrador incluem e excluem músicas pelo celular ou na recepção, e
-// quem mexer vale para todos os aparelhos na hora.
+// quem mexer vale para todos os aparelhos.
+//
+// Montar playlist NÃO depende da recepção conectada: cada alteração
+// (criar playlist, adicionar/excluir música, excluir playlist) fica
+// guardada na hora no banco do ALT, no registro interno da equipe
+// (comunicados com marcador admin, que o aluno nunca vê — mesmo caminho
+// do registro de check-in de parceiro, sem migração). O celular já mostra
+// a alteração na lista; quando a recepção abrir, ela lê as alterações
+// guardadas, aplica nas playlists dela sem perder nem duplicar e guarda
+// uma foto completa (snapshot) confirmando o resultado. Só TOCAR a
+// música precisa da recepção ligada, porque é lá que o som sai.
 
 export interface MusicTrack {
   id: string;
@@ -141,4 +150,163 @@ export function upcomingQueue(state: MusicState): { track: MusicTrack; queueInde
   return state.queue
     .map((track, queueIndex) => ({ track, queueIndex }))
     .filter(({ queueIndex }) => queueIndex > state.index);
+}
+
+// ---------------------------------------------------------------------------
+// Diário de alterações da playlist (guardado no banco do ALT).
+//
+// Cada mexida é uma operação com identificação própria. Aplicar a mesma
+// operação duas vezes não duplica nada: criar confere id/nome, adicionar
+// confere a música, excluir o que já saiu não faz nada. A recepção anota
+// quais operações já aplicou e, depois de aplicar as que chegaram com ela
+// desligada, guarda um "snapshot" com as playlists completas — é a foto
+// que confirma para todo mundo como ficou, inclusive o que já existia só
+// no computador dela antes deste diário.
+// ---------------------------------------------------------------------------
+
+export type PlaylistOp =
+  | {
+      v: 1; id: string; at: number; by: string; kind: "snapshot";
+      playlists: GymPlaylist[]; playlistsInitialized: boolean;
+    }
+  | { v: 1; id: string; at: number; by: string; kind: "create"; playlistId: string; name: string }
+  | { v: 1; id: string; at: number; by: string; kind: "add"; playlistId: string; track: MusicTrack }
+  | { v: 1; id: string; at: number; by: string; kind: "remove"; playlistId: string; trackId: string }
+  | { v: 1; id: string; at: number; by: string; kind: "delete"; playlistId: string }
+  | { v: 1; id: string; at: number; by: string; kind: "fill"; playlistId: string; tracks: MusicTrack[] };
+
+export interface PlaylistsSnapshot {
+  playlists: GymPlaylist[];
+  playlistsInitialized: boolean;
+}
+
+/** Título do registro interno no banco (comunicados). */
+export const PLAYLIST_LOG_TITLE = "Playlist da academia";
+
+export function newPlaylistOpId(): string {
+  try {
+    if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  } catch { /* segue para o reserva abaixo */ }
+  return `op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Corpo do registro interno: marcador admin (aluno nunca vê) + a operação.
+ * Ex.: [[ALT_MSG:admin]] [[ALT_PLAYLIST]] {"v":1,"kind":"create",...}
+ */
+export function playlistOpBody(op: PlaylistOp): string {
+  return `[[ALT_MSG:admin]] [[ALT_PLAYLIST]] ${JSON.stringify(op)}`;
+}
+
+const PLAYLIST_OP_RE = /\[\[ALT_PLAYLIST\]\]\s*(\{.*\})\s*$/s;
+
+export function parsePlaylistOp(body: string | null | undefined): PlaylistOp | null {
+  const m = (body ?? "").match(PLAYLIST_OP_RE);
+  if (!m) return null;
+  try {
+    const op = JSON.parse(m[1]) as PlaylistOp;
+    if (!op || op.v !== 1 || typeof op.id !== "string" || typeof op.kind !== "string") return null;
+    return op;
+  } catch {
+    return null;
+  }
+}
+
+/** Aplica uma operação. Idempotente: aplicar de novo não duplica. */
+export function applyPlaylistOp(current: PlaylistsSnapshot, op: PlaylistOp): PlaylistsSnapshot {
+  switch (op.kind) {
+    case "snapshot":
+      return {
+        playlists: Array.isArray(op.playlists) ? op.playlists : [],
+        playlistsInitialized: Boolean(op.playlistsInitialized),
+      };
+    case "create":
+      return {
+        playlists: createPlaylist(current.playlists, { id: op.playlistId, name: op.name }, op.by),
+        playlistsInitialized: true,
+      };
+    case "add":
+      return {
+        playlists: addTrackToPlaylist(current.playlists, op.playlistId, op.track, op.by),
+        playlistsInitialized: true,
+      };
+    case "remove":
+      return {
+        playlists: removeTrackFromPlaylist(current.playlists, op.playlistId, op.trackId, op.by),
+        playlistsInitialized: true,
+      };
+    case "delete":
+      return {
+        playlists: deletePlaylist(current.playlists, op.playlistId),
+        playlistsInitialized: true,
+      };
+    case "fill": {
+      // Primeira vez que a playlist toca: a busca enche e fica guardada.
+      // Se já tem música, só completa com as que faltam, sem duplicar.
+      if (!current.playlists.some((p) => p.id === op.playlistId)) {
+        return { ...current, playlistsInitialized: true };
+      }
+      return {
+        playlists: current.playlists.map((p) => {
+          if (p.id !== op.playlistId) return p;
+          const missing = op.tracks.filter((t) => !p.tracks.some((x) => x.id === t.id));
+          return missing.length
+            ? { ...p, tracks: [...p.tracks, ...missing], updatedBy: op.by }
+            : p;
+        }),
+        playlistsInitialized: true,
+      };
+    }
+  }
+}
+
+/**
+ * Reconstrói as playlists a partir do diário guardado no banco, na ordem
+ * em que as alterações foram feitas. Sem nenhuma foto da recepção ainda,
+ * parte das playlists padrão (as mesmas que a recepção cria ao abrir) e
+ * aplica as alterações — assim o celular monta playlist mesmo antes de a
+ * recepção abrir pela primeira vez depois desta atualização.
+ */
+export function reconstructPlaylists(ops: PlaylistOp[]): PlaylistsSnapshot & { hasSnapshot: boolean } {
+  let current: PlaylistsSnapshot = {
+    playlists: DEFAULT_PLAYLISTS.map((p) => ({ ...p, tracks: [...p.tracks] })),
+    playlistsInitialized: true,
+  };
+  let hasSnapshot = false;
+  for (const op of ops) {
+    if (op.kind === "snapshot") hasSnapshot = true;
+    current = applyPlaylistOp(current, op);
+    // Foto vazia sem inicializar = ainda não existia nada: valem as padrão.
+    if (op.kind === "snapshot" && current.playlists.length === 0 && !current.playlistsInitialized) {
+      current = {
+        playlists: DEFAULT_PLAYLISTS.map((p) => ({ ...p, tracks: [...p.tracks] })),
+        playlistsInitialized: true,
+      };
+    }
+  }
+  return { ...current, hasSnapshot };
+}
+
+/** A alteração já aparece nesta lista de playlists? */
+export function playlistOpReflected(playlists: GymPlaylist[], op: PlaylistOp): boolean {
+  switch (op.kind) {
+    case "snapshot":
+      return true;
+    case "create":
+      return playlists.some((p) => p.id === op.playlistId);
+    case "add": {
+      const playlist = playlists.find((p) => p.id === op.playlistId);
+      return !playlist || playlist.tracks.some((t) => t.id === op.track.id);
+    }
+    case "remove": {
+      const playlist = playlists.find((p) => p.id === op.playlistId);
+      return !playlist || !playlist.tracks.some((t) => t.id === op.trackId);
+    }
+    case "delete":
+      return !playlists.some((p) => p.id === op.playlistId);
+    case "fill": {
+      const playlist = playlists.find((p) => p.id === op.playlistId);
+      return !playlist || op.tracks.every((t) => playlist.tracks.some((x) => x.id === t.id));
+    }
+  }
 }

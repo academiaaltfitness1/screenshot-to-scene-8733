@@ -2,14 +2,20 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_PLAYLISTS,
   addTrackToPlaylist,
+  applyPlaylistOp,
   createPlaylist,
   deletePlaylist,
   ensurePlaylists,
+  parsePlaylistOp,
+  playlistOpBody,
+  playlistOpReflected,
+  reconstructPlaylists,
   removeFromQueue,
   removeTrackFromPlaylist,
   upcomingQueue,
   type MusicState,
   type MusicTrack,
+  type PlaylistOp,
 } from "./gym-music";
 
 const track = (id: string): MusicTrack => ({ id, title: `Música ${id}`, channel: "Canal", thumb: "" });
@@ -86,5 +92,72 @@ describe("playlists da academia", () => {
     expect(next.queue.map((t) => t.id)).toEqual(["a", "c"]);
     expect(next.index).toBe(0);
     expect(next.playing).toBe(true);
+  });
+});
+
+describe("playlist sem recepção conectada (diário no banco)", () => {
+  const op = (partial: Partial<PlaylistOp> & { kind: PlaylistOp["kind"] }): PlaylistOp =>
+    ({ v: 1, id: `op-${Math.random()}`, at: 1, by: "Professor", ...partial }) as PlaylistOp;
+
+  it("criar playlist e adicionar música pelo celular aparece na lista reconstruída", () => {
+    const ops: PlaylistOp[] = [
+      op({ kind: "create", playlistId: "pl-muay", name: "Muay Thai" }),
+      op({ kind: "add", playlistId: "pl-muay", track: track("x") }),
+      op({ kind: "add", playlistId: "treino-academia", track: track("y") }),
+    ];
+    const rebuilt = reconstructPlaylists(ops);
+    expect(rebuilt.hasSnapshot).toBe(false);
+    expect(rebuilt.playlists.find((p) => p.id === "pl-muay")!.tracks.map((t) => t.id)).toEqual(["x"]);
+    expect(rebuilt.playlists.find((p) => p.id === "treino-academia")!.tracks.map((t) => t.id)).toEqual(["y"]);
+  });
+
+  it("excluir playlist sem recepção não volta, nem com foto da recepção depois", () => {
+    const ops: PlaylistOp[] = [
+      op({ kind: "delete", playlistId: "sertanejo" }),
+      op({ kind: "delete", playlistId: "funk-treino" }),
+    ];
+    const rebuilt = reconstructPlaylists(ops);
+    expect(rebuilt.playlists.map((p) => p.id)).toEqual(["treino-academia", "rock-treino"]);
+    // Recepção abre, aplica e guarda a foto: continua sem sertanejo/funk.
+    const withSnapshot = reconstructPlaylists([
+      ...ops,
+      op({
+        kind: "snapshot",
+        playlists: rebuilt.playlists,
+        playlistsInitialized: true,
+      }),
+    ]);
+    expect(withSnapshot.hasSnapshot).toBe(true);
+    expect(withSnapshot.playlists.map((p) => p.id)).toEqual(["treino-academia", "rock-treino"]);
+  });
+
+  it("aplicar a mesma alteração duas vezes não duplica", () => {
+    const create = op({ kind: "create", playlistId: "pl-1", name: "Muay Thai" });
+    const add = op({ kind: "add", playlistId: "pl-1", track: track("x") });
+    let current = reconstructPlaylists([]);
+    for (const o of [create, add, create, add]) current = applyPlaylistOp(current, o);
+    expect(current.playlists.filter((p) => p.id === "pl-1")).toHaveLength(1);
+    expect(current.playlists.find((p) => p.id === "pl-1")!.tracks).toHaveLength(1);
+    expect(playlistOpReflected(current.playlists, add)).toBe(true);
+  });
+
+  it("foto da recepção traz o que já existia lá e alteração nova entra depois", () => {
+    const existing = ensurePlaylists(baseState()).playlists.map((p) =>
+      p.id === "rock-treino" ? { ...p, tracks: [track("old")] } : p,
+    );
+    const rebuilt = reconstructPlaylists([
+      op({ kind: "snapshot", playlists: existing, playlistsInitialized: true }),
+      op({ kind: "remove", playlistId: "rock-treino", trackId: "old" }),
+      op({ kind: "add", playlistId: "rock-treino", track: track("new") }),
+    ]);
+    expect(rebuilt.playlists.find((p) => p.id === "rock-treino")!.tracks.map((t) => t.id)).toEqual(["new"]);
+  });
+
+  it("registro interno vai e volta com marcador admin (aluno não vê)", () => {
+    const original = op({ kind: "create", playlistId: "pl-9", name: "Muay Thai" });
+    const body = playlistOpBody(original);
+    expect(body.startsWith("[[ALT_MSG:admin]]")).toBe(true);
+    expect(parsePlaylistOp(body)).toEqual(original);
+    expect(parsePlaylistOp("comunicado comum")).toBeNull();
   });
 });
