@@ -158,3 +158,40 @@ describe("valor e data falados (planos e matrículas)", () => {
     expect(parseVoiceDateValue("18/01/2028", today)).toBe("2028-01-18");
   });
 });
+
+describe("menu e tela pelo nome falado, com ou sem abre", () => {
+  it("menus da barra de cima abrem pelo nome sozinho", () => {
+    expect(parseVoiceIntent("financeiro")).toEqual({ kind: "abrir-menu", label: "Financeiro" });
+    expect(parseVoiceIntent("aplicativos")).toEqual({ kind: "abrir-menu", label: "Aplicativos" });
+    expect(parseVoiceIntent("controle")).toEqual({ kind: "abrir-menu", label: "Controle" });
+    expect(parseVoiceIntent("pesquisa")).toEqual({ kind: "abrir-menu", label: "Pesquisa" });
+    expect(parseVoiceIntent("utilitários")).toEqual({ kind: "abrir-menu", label: "Utilitários" });
+    expect(parseVoiceIntent("relatórios")).toEqual({ kind: "abrir-menu", label: "Relatórios" });
+    expect(parseVoiceIntent("abre o menu financeiro")).toEqual({ kind: "abrir-menu", label: "Financeiro" });
+  });
+
+  it("cadastro de aluno e de matrículas entram na hora", () => {
+    expect(parseVoiceIntent("cadastro de aluno")).toMatchObject({ kind: "cadastro-aluno" });
+    expect(parseVoiceIntent("cadastro de alunos")).toMatchObject({ kind: "abrir", path: "/alunos" });
+    expect(parseVoiceIntent("cadastro de matrícula")).toMatchObject({ kind: "abrir", path: "/matriculas" });
+    expect(parseVoiceIntent("cadastro de matrículas")).toMatchObject({ kind: "abrir", path: "/matriculas" });
+    expect(parseVoiceIntent("controle de matrículas")).toMatchObject({ kind: "abrir", path: "/matriculas" });
+  });
+
+  it("telas pelo nome sozinho e com abre", () => {
+    expect(parseVoiceIntent("contas a pagar")).toMatchObject({ kind: "abrir", path: "/pagar" });
+    expect(parseVoiceIntent("contas a receber")).toMatchObject({ kind: "abrir", path: "/receber" });
+    expect(parseVoiceIntent("alunos")).toMatchObject({ kind: "abrir", path: "/alunos" });
+    expect(parseVoiceIntent("funcionários")).toMatchObject({ kind: "abrir", path: "/funcionarios" });
+    expect(parseVoiceIntent("check-ins")).toMatchObject({ kind: "abrir", path: "/parceiros" });
+    expect(parseVoiceIntent("abre relatórios")).toMatchObject({ kind: "abrir", path: "/relatorios" });
+    expect(parseVoiceIntent("mensagens")).toEqual({ kind: "clicar-botao", label: "mensagens" });
+    expect(parseVoiceIntent("alt professor")).toMatchObject({ kind: "abrir", path: "/professor" });
+  });
+
+  it("valor de campo não vira navegação", () => {
+    expect(parseVoiceIntent("valor setenta").kind).toBe("desconhecido");
+    expect(parseVoiceIntent("nome do aluno Theo Gomes").kind).toBe("desconhecido");
+    expect(parseVoiceIntent("modalidade musculação").kind).toBe("desconhecido");
+  });
+});

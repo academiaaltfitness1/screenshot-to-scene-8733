@@ -50,7 +50,7 @@ const EXAMPLES = [
   "Quem está vencendo daqui a três dias? / Quem vence amanhã?",
   "Quem está inadimplente?",
   "Procura o aluno José Antônio",
-  "Abre contas a pagar / caixa / check-ins",
+  "Fale o menu ou a tela pelo nome: “financeiro”, “aplicativos”, “controle”, “cadastro de aluno”, “cadastro de matrículas”, “contas a pagar”",
   "Aniversariantes de hoje",
   "Quanto entrou no caixa hoje?",
   "Quem treinou hoje? / Quem está sumido há 15 dias?",
@@ -155,19 +155,19 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     // Autonomia instantânea: assim que ele fala, já troca de tela, já
     // escreve, já salva — sem esperar terminar a frase.
     if (confirmRef.current && /^(pode|sim|confirma|confirmar|isso)$/i.test(text.trim())) {
-      void handle(text);
+      void handle(text, true);
       return;
     }
     if (modeRef.current === "cadastro") {
       const intent = parseVoiceIntent(text);
-      const explicitOther = ["abrir", "inicio", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind)
+      const explicitOther = ["abrir", "abrir-menu", "clicar-botao", "inicio", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind)
         && !/^(volta|voltar)/i.test(text.trim());
       if (explicitOther) {
         const key = `interim:${intent.kind}:${text.trim().toLowerCase()}`;
         if (interimDoneRef.current.key !== key) {
           interimDoneRef.current = { key, at: Date.now() };
           setMode("geral");
-          void handle(text);
+          void handle(text, true);
         }
         return;
       }
@@ -185,7 +185,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
       interimDoneRef.current = { key, at: Date.now() };
       void applyScreenVoice(text, true).then((handled) => {
-        if (!handled && (plainInterim === "volta" || plainInterim === "voltar")) void handle(text);
+        if (!handled && (plainInterim === "volta" || plainInterim === "voltar")) void handle(text, true);
       });
       return;
     }
@@ -200,24 +200,27 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       }
       return;
     }
-    const instant = ["cadastro-aluno", "treino", "abrir", "inicio", "voltar", "clicar-botao", "liberar-catraca"].includes(intent.kind);
+    const instant = ["cadastro-aluno", "treino", "abrir", "abrir-menu", "inicio", "voltar", "clicar-botao", "liberar-catraca"].includes(intent.kind);
     if (instant) {
       const key = `interim:${intent.kind}:${text.trim().toLowerCase()}`;
       if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
       interimDoneRef.current = { key, at: Date.now() };
-      void handle(text);
+      void handle(text, true);
     }
   }
 
-  async function handle(text: string) {
+  async function handle(text: string, fromInterim = false) {
     setHeard(text);
     const formCommand = parseVoiceFormCommand(text);
     // Frase final igual ao comando que já executou na fala parcial: não repete.
     const intentEarly = parseVoiceIntent(text);
     const interimKey = `interim:${intentEarly.kind}:${text.trim().toLowerCase()}`;
-    if (modeRef.current === "geral" && interimDoneRef.current.key === interimKey
+    // A trava é só para a frase FINAL repetir o que a parcial já fez.
+    // Sem o fromInterim, a própria parcial caía na trava e nada abria:
+    // ele falava, digitava embaixo e nenhuma tela entrava.
+    if (!fromInterim && modeRef.current === "geral" && interimDoneRef.current.key === interimKey
         && Date.now() - interimDoneRef.current.at < 4000
-        && ["cadastro-aluno", "treino", "abrir", "inicio", "voltar", "clicar-botao", "liberar-catraca"].includes(intentEarly.kind)) {
+        && ["cadastro-aluno", "treino", "abrir", "abrir-menu", "inicio", "voltar", "clicar-botao", "liberar-catraca"].includes(intentEarly.kind)) {
       return;
     }
 
@@ -240,7 +243,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     // tela ou buscar sai do cadastro.
     if (modeRef.current === "cadastro") {
       const intent = parseVoiceIntent(text);
-      const explicitOther = !formCommand && ["abrir", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind);
+      const explicitOther = !formCommand && ["abrir", "abrir-menu", "clicar-botao", "inicio", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind);
       if (!explicitOther) {
         dispatchForm(text);
         if (!formCommand) {
@@ -254,7 +257,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     // Com a prescrição aberta, a fala monta os exercícios na ficha.
     if (modeRef.current === "treino") {
       const intent = parseVoiceIntent(text);
-      const explicitOther = !formCommand && ["abrir", "cadastro-aluno", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind);
+      const explicitOther = !formCommand && ["abrir", "abrir-menu", "clicar-botao", "cadastro-aluno", "inicio", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind);
       if (!explicitOther) {
         if (formCommand?.kind === "cancelar" || formCommand?.kind === "fechar") {
           setMode("geral");
@@ -323,6 +326,15 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           setMode("treino");
           setStatus("Prescrição aberta. Dite os exercícios.");
           navigate({ to: "/treinos" });
+          break;
+        }
+        case "abrir-menu": {
+          clearPanel();
+          const clicked = clickVoiceButton(intent.label);
+          setStatus(clicked
+            ? `Menu ${intent.label} aberto. Fale o item.`
+            : `Não achei o menu ${intent.label} nesta tela.`);
+          if (!clicked) show("Menu não achado", [{ title: `Procurei o menu “${intent.label}” e não achei.`, detail: "Ele fica na barra de cima do sistema." }]);
           break;
         }
         case "abrir":

@@ -249,6 +249,26 @@ function findButton(spoken: string, scope?: HTMLElement): VoiceScreenButton | nu
   return everywhere && (!inScope || everywhere.score > inScope.score) ? everywhere : inScope;
 }
 
+
+/** Aperta o elemento como o mouse faz. Menu, item de menu e opção de
+ *  select do ALT (Radix) abrem/escolhem no apertar do ponteiro, não no
+ *  clique simples: só el.click() digitava o comando e o menu não abria. */
+export function pressVoiceElement(el: HTMLElement) {
+  el.focus?.({ preventScroll: true });
+  const rect = el.getBoundingClientRect();
+  const init: PointerEventInit = {
+    bubbles: true, cancelable: true, composed: true,
+    pointerId: 1, pointerType: "mouse", isPrimary: true,
+    button: 0, buttons: 1,
+    clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+  };
+  el.dispatchEvent(new PointerEvent("pointerdown", init));
+  el.dispatchEvent(new MouseEvent("mousedown", { ...init, buttons: 1 }));
+  el.dispatchEvent(new PointerEvent("pointerup", { ...init, buttons: 0 }));
+  el.dispatchEvent(new MouseEvent("mouseup", { ...init, buttons: 0 }));
+  el.click();
+}
+
 /** Clica no botão/link/aba visível cujo texto combina com o nome falado. */
 export function clickVoiceButton(spokenLabel: string): string | null {
   const wanted = normalizeVoiceLabel(spokenLabel);
@@ -256,7 +276,7 @@ export function clickVoiceButton(spokenLabel: string): string | null {
   const best = findButton(wanted);
   if (!best) return null;
   highlight(best.el);
-  best.el.click();
+  pressVoiceElement(best.el);
   return best.label;
 }
 
@@ -346,7 +366,7 @@ async function chooseOption(field: VoiceScreenField, valueText: string): Promise
   }
 
   // Select do ALT (Radix) e seletor de aluno: abre e clica na opção falada.
-  if (el.getAttribute("aria-expanded") !== "true") el.click();
+  if (el.getAttribute("aria-expanded") !== "true") pressVoiceElement(el);
   let typedSearch = false;
   for (let attempt = 0; attempt < 24; attempt++) {
     await sleep(90);
@@ -370,7 +390,7 @@ async function chooseOption(field: VoiceScreenField, valueText: string): Promise
       .filter((o) => o.score >= 62)
       .sort((a, b) => b.score - a.score || a.label.length - b.label.length)[0];
     if (best) {
-      best.el.click();
+      pressVoiceElement(best.el);
       lastVoiceField = el;
       return { ok: true, status: `${field.label}: ${best.label}. Fale o próximo campo, ou diga “salvar”.` };
     }
@@ -409,7 +429,7 @@ async function setFieldValue(field: VoiceScreenField, valueText: string): Promis
     const checked = type === "checkbox" || type === "radio" ? input.checked : el.getAttribute("aria-checked") === "true";
     const wantsOff = /\b(nao|desmarca|desmarcar|tira|tirar|desativa)\b/.test(plain);
     const wantsOn = /\b(sim|marca|marcar|ativa|ativar|coloca|colocar)\b/.test(plain) || plain === "";
-    if ((wantsOn && !checked) || (wantsOff && checked) || (!wantsOn && !wantsOff)) el.click();
+    if ((wantsOn && !checked) || (wantsOff && checked) || (!wantsOn && !wantsOff)) pressVoiceElement(el);
     return { ok: true, status: `${field.label} ${wantsOff ? "desmarcado" : "marcado"}. Fale o próximo campo, ou diga “salvar”.` };
   }
 
@@ -472,7 +492,7 @@ function stripFillers(text: string): string {
   return out;
 }
 
-const DESTRUCTIVE = /\b(excluir|apagar|remover|deletar|cancelar matricula|cancelar plano)\b/;
+const DESTRUCTIVE = /\b(excluir|apagar|remover|deletar|cancelar matricula|cancelar plano)\b|^sair$/;
 
 function clickWithSafety(button: VoiceScreenButton): VoiceScreenResult {
   const inAlert = !!button.el.closest('[role="alertdialog"]');
@@ -489,13 +509,13 @@ function clickWithSafety(button: VoiceScreenButton): VoiceScreenResult {
         description: "Confira na tela o que está selecionado. Diga “confirma” ou toque no botão.",
         run: () => {
           const again = findButton(normalizeVoiceLabel(label));
-          if (again) { highlight(again.el); again.el.click(); }
+          if (again) { highlight(again.el); pressVoiceElement(again.el); }
         },
       },
     };
   }
   highlight(button.el);
-  button.el.click();
+  pressVoiceElement(button.el);
   return { handled: true, status: `Cliquei em “${button.label}”.` };
 }
 
@@ -578,7 +598,7 @@ export async function handleVoiceOnScreen(
       .filter((o) => o.score >= 78)
       .sort((a, b) => b.score - a.score || a.label.length - b.label.length)[0];
     if (best) {
-      best.el.click();
+      pressVoiceElement(best.el);
       return { handled: true, status: `Escolhi “${best.label}”. Fale o próximo campo, ou diga “salvar”.` };
     }
   }

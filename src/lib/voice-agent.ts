@@ -413,6 +413,7 @@ export type VoiceIntent =
   | { kind: "contas-pagar"; fromDays: number; toDays: number; label: string }
   | { kind: "buscar-aluno"; query: string }
   | { kind: "abrir"; path: string; label: string }
+  | { kind: "abrir-menu"; label: string }
   | { kind: "cadastro-aluno"; text: string }
   | { kind: "treino"; text: string }
   | { kind: "liberar-catraca" }
@@ -462,31 +463,85 @@ export function parseRelativePeriod(plain: string): { fromDays: number; toDays: 
   return null;
 }
 
-const OPEN_TARGETS: { re: RegExp; path?: string; button?: string; label: string }[] = [
-  // Mensagens e Música são botões no cabeçalho, não telas: "abre mensagens"
-  // clica no botão pelo nome, na hora.
-  { re: /\bmensagens?\b/, button: "mensagens", label: "Mensagens" },
-  { re: /\bmusica\b|\byoutube music\b/, button: "musica", label: "Música" },
-  { re: /\bcontas a pagar\b|\ba pagar\b/, path: "/pagar", label: "Contas a Pagar" },
-  { re: /\bcontas a receber\b|\ba receber\b/, path: "/receber", label: "Contas a Receber" },
-  { re: /\bcaixa\b/, path: "/caixa", label: "Caixa" },
-  { re: /\bcatraca\b/, path: "/catraca", label: "Catraca" },
-  { re: /\bcheck-?ins?\b|\bparceiros\b|\bgympass\b|\bwellhub\b|\btotalpass\b|\bgurupass\b/, path: "/parceiros", label: "Check-ins" },
-  { re: /\btreinos?\b|\bprescricao\b/, path: "/treinos", label: "Treinos" },
-  { re: /\brelatorios?\b|\bregua\b/, path: "/relatorios", label: "Relatórios" },
-  { re: /\bfrequencia\b/, path: "/frequencia", label: "Frequência" },
-  { re: /\bmatriculas\b/, path: "/matriculas", label: "Matrículas" },
-  { re: /\bfuncionarios\b|\bprofessores\b/, path: "/funcionarios", label: "Funcionários" },
-  { re: /\bturmas?\b|\baulas\b/, path: "/turmas", label: "Turmas" },
-  { re: /\bavaliacao\b/, path: "/avaliacao", label: "Avaliação Física" },
-  { re: /\bprodutos?\b/, path: "/produtos", label: "Produtos" },
-  { re: /\bvendas?\b/, path: "/venda", label: "Venda" },
-  { re: /\bbackup\b/, path: "/backup", label: "Backup" },
-  { re: /\bcomunicados?\b/, path: "/comunicados", label: "Comunicados" },
-  { re: /\balunos?\b/, path: "/alunos", label: "Alunos" },
-  { re: /\bpainel\b|\binicio\b|\bhome\b|\btela inicial\b/, path: "/painel", label: "Tela inicial" },
-  { re: /\bsistema\b|\bconfiguracoes\b/, path: "/sistema", label: "Sistema" },
+// Tudo que ele vê na barra de menus e nos atalhos, falado pelo nome — com
+// ou sem "abre": "financeiro" abre o menu Financeiro, "contas a pagar"
+// abre a tela, "cadastro de matrículas" entra nas Matrículas. Nome solto
+// só casa quando é a frase inteira (ou logo depois de abre/entra/vai),
+// para não roubar valor de campo ("valor setenta", "nome do aluno...").
+interface VoiceOpenTarget {
+  aliases: string[];
+  path?: string;
+  button?: string;
+  menu?: string;
+  label: string;
+}
+
+const OPEN_TARGETS: VoiceOpenTarget[] = [
+  // Menus da barra de cima: falar o nome abre o menu e ele fala o item.
+  { aliases: ["controle", "menu controle"], menu: "Controle", label: "Controle" },
+  { aliases: ["financeiro", "menu financeiro"], menu: "Financeiro", label: "Financeiro" },
+  { aliases: ["pesquisa", "menu pesquisa"], menu: "Pesquisa", label: "Pesquisa" },
+  { aliases: ["utilitarios", "menu utilitarios"], menu: "Utilitários", label: "Utilitários" },
+  { aliases: ["aplicativos", "menu aplicativos", "apps"], menu: "Aplicativos", label: "Aplicativos" },
+  { aliases: ["informacoes", "menu informacoes"], menu: "Informações", label: "Informações" },
+  // Mensagens e Música são botões no cabeçalho, não telas.
+  { aliases: ["mensagens", "mensagem", "mensagens faladas"], button: "mensagens", label: "Mensagens" },
+  { aliases: ["musica", "youtube music", "musica da academia"], button: "musica", label: "Música" },
+  // Telas, pelo nome do item de menu, do atalho ou do título da tela.
+  { aliases: ["contas a pagar", "a pagar", "conta a pagar"], path: "/pagar", label: "Contas a Pagar" },
+  { aliases: ["contas a receber", "a receber", "conta a receber"], path: "/receber", label: "Contas a Receber" },
+  { aliases: ["caixa", "controle do caixa"], path: "/caixa", label: "Caixa" },
+  { aliases: ["catraca", "terminal catraca", "terminal", "catraca henry"], path: "/catraca", label: "Catraca" },
+  { aliases: ["check ins", "check in", "checkins", "parceiros", "gympass", "wellhub", "totalpass", "total pass", "gurupass", "guru pass"], path: "/parceiros", label: "Check-ins" },
+  { aliases: ["treinos", "prescricao de treinos", "prescricao"], path: "/treinos", label: "Treinos" },
+  { aliases: ["relatorios", "auditoria relatorios", "auditoria", "regua", "regua de cobranca"], path: "/relatorios", label: "Relatórios" },
+  { aliases: ["frequencia", "controle de frequencia"], path: "/frequencia", label: "Frequência" },
+  { aliases: ["matriculas", "cadastro de matriculas", "cadastro de matricula", "controle de matriculas"], path: "/matriculas", label: "Matrículas" },
+  { aliases: ["funcionarios", "cadastro de funcionarios", "professores", "cadastro de professores"], path: "/funcionarios", label: "Funcionários" },
+  { aliases: ["turmas", "controle de turmas", "agenda de turmas", "aulas"], path: "/turmas", label: "Turmas" },
+  { aliases: ["avaliacao", "avaliacao fisica"], path: "/avaliacao", label: "Avaliação Física" },
+  { aliases: ["produtos", "cadastro de produtos"], path: "/produtos", label: "Produtos" },
+  { aliases: ["venda", "vendas", "venda de produtos"], path: "/venda", label: "Venda" },
+  { aliases: ["backup", "backup dos dados"], path: "/backup", label: "Backup" },
+  { aliases: ["comunicados", "email sms comunicados", "comunicados e promocoes"], path: "/comunicados", label: "Comunicados" },
+  { aliases: ["alunos", "cadastro de alunos", "telefones", "telefones cadastro de alunos"], path: "/alunos", label: "Alunos" },
+  { aliases: ["alt professor", "alt professor celular", "app professor", "aplicativo professor"], path: "/professor", label: "ALT Professor" },
+  { aliases: ["alt aluno", "alt aluno celular", "app aluno", "aplicativo aluno"], path: "/aluno", label: "ALT Aluno" },
+  { aliases: ["painel", "inicio", "home", "tela inicial"], path: "/painel", label: "Tela inicial" },
+  { aliases: ["sistema", "configuracoes", "configuracoes do sistema"], path: "/sistema", label: "Sistema" },
+  // Itens que só existem dentro de um menu aberto: clica pelo nome.
+  { aliases: ["troca de funcionario"], button: "troca de funcionario", label: "Troca de funcionário" },
+  { aliases: ["pesquisar aluno"], button: "pesquisar aluno", label: "Pesquisar aluno" },
+  { aliases: ["sobre o sistema"], button: "sobre o sistema", label: "Sobre o sistema" },
+  { aliases: ["atalhos do teclado", "atalhos"], button: "atalhos do teclado", label: "Atalhos do teclado" },
 ];
+
+const OPEN_VERB = /^(abre|abrir|vai para|vai pra|ir para|mostra|mostrar|entra|entrar|muda para|muda pra|acessa|acessar|clica|clicar|quero|me leva para|leva para)( em| na| no| para| pra| a| o| as| os)?\s+/;
+
+/** Nome de menu/tela falado, com ou sem "abre": "financeiro",
+ *  "abre aplicativos", "cadastro de matrículas", "contas a pagar".
+ *  "relatórios" sozinho abre o menu Relatórios (ele fala o item);
+ *  "abre relatórios" entra direto na tela. */
+export function parseVoiceOpenTarget(plain: string): VoiceIntent | null {
+  const hasVerb = OPEN_VERB.test(plain);
+  let rest = plain.replace(/-/g, " ").replace(OPEN_VERB, "").trim();
+  rest = rest.replace(/^(a tela de|a tela do|a tela da|tela de|tela do|tela da|o menu|menu)\s+/, "").trim();
+  if (!rest) return null;
+  if (rest === "relatorios" && !hasVerb) return { kind: "abrir-menu", label: "Relatórios" };
+  const exact = OPEN_TARGETS.find((t) => t.aliases.includes(rest));
+  const contained = hasVerb
+    ? OPEN_TARGETS
+        .flatMap((t) => t.aliases.map((alias) => ({ t, alias })))
+        .filter(({ alias }) => rest === alias || rest.startsWith(`${alias} `) || rest.endsWith(` ${alias}`))
+        .sort((a, b) => b.alias.length - a.alias.length)[0]?.t
+    : undefined;
+  const target = exact ?? contained;
+  if (!target) return null;
+  if (target.menu) return { kind: "abrir-menu", label: target.menu };
+  if (target.button) return { kind: "clicar-botao", label: target.button };
+  if (target.path) return { kind: "abrir", path: target.path, label: target.label };
+  return null;
+}
 
 export function parseVoiceIntent(raw: string): VoiceIntent {
   const text = raw.trim();
@@ -537,11 +592,8 @@ export function parseVoiceIntent(raw: string): VoiceIntent {
   const whoIs = text.match(/\bquem [ée]\s+(.+)$/i);
   if (whoIs) return { kind: "buscar-aluno", query: cleanValue(whoIs[1]) };
 
-  if (/\b(abre|abrir|vai para|vai pra|ir para|mostra|entra em|entra na|entra no|muda para|muda pra)\b/.test(plain)) {
-    const target = OPEN_TARGETS.find((t) => t.re.test(plain));
-    if (target?.button) return { kind: "clicar-botao", label: target.button };
-    if (target?.path) return { kind: "abrir", path: target.path, label: target.label };
-  }
+  const openTarget = parseVoiceOpenTarget(plain);
+  if (openTarget) return openTarget;
 
   return { kind: "desconhecido", text };
 }
