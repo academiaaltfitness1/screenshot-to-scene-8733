@@ -15,7 +15,7 @@ import { FacialAccess, FacialRecognizer } from "@/components/app/FacialAccess";
 import { DynamicQrControl } from "@/components/app/DynamicQrControl";
 import { settingsQuery, useStaff } from "@/hooks/use-staff";
 import { openStudentScreen, prefetchStudentScreen } from "@/lib/tela-aluno";
-import { AGENT_SYSTEM_URL, OUTDATED_AGENT_MESSAGE, agentAllowedOrigins, buildAgentZip, isOutdatedAgent } from "@/lib/agent-package";
+import { AGENT_SYSTEM_URL, agentAllowedOrigins, buildAgentZip, isOutdatedAgent, outdatedAgentMessage } from "@/lib/agent-package";
 import { fmtDateTime, errMsg } from "@/lib/format";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;
@@ -267,7 +267,7 @@ function CatracaPage() {
         const result = (await response.json().catch(() => ({}))) as { ok?: boolean; message?: string; already_active?: boolean; build?: string };
         const elapsedMs = Math.round(performance.now() - startedAt);
         if (isOutdatedAgent(result)) {
-          toast.error(OUTDATED_AGENT_MESSAGE, { duration: 20000 });
+          toast.error(outdatedAgentMessage(result), { duration: 20000 });
         } else if (!response.ok || !result.ok) {
           toast.error(result.message || "Não foi possível abrir o programa do teclado SKO-12 (scaTeclado.exe).");
           console.warn("ALT FITNESS: ativação do SKO-12 falhou após", elapsedMs, "ms.");
@@ -770,7 +770,7 @@ function CatracaPage() {
                     body: JSON.stringify({ action: "scrolllock", force: true }),
                   });
                   const result = await response.json().catch(() => ({}));
-                  if (isOutdatedAgent(result)) throw new Error(OUTDATED_AGENT_MESSAGE);
+                  if (isOutdatedAgent(result)) throw new Error(outdatedAgentMessage(result));
                   if (!response.ok || !result.ok) {
                     const detail = result.message || result.error || "resposta sem diagnóstico";
                     throw new Error(`Agente local não conseguiu ativar o SKO-12 (HTTP ${response.status}): ${detail}`);
@@ -799,7 +799,7 @@ function CatracaPage() {
                     body: JSON.stringify({ modo: "alt" }),
                   });
                   const result = await response.json().catch(() => ({}));
-                  if (isOutdatedAgent(result)) throw new Error(OUTDATED_AGENT_MESSAGE);
+                  if (isOutdatedAgent(result)) throw new Error(outdatedAgentMessage(result));
                   if (!response.ok || !result.ok) throw new Error(result.message || "Não foi possível assumir o teclado.");
                   if (result.procurando) toast.info(result.message || "Procurando o teclado: digite a matrícula no teclado físico e aperte a tecla verde.", { duration: 12000 });
                   else toast.success("Teclado SKO-12 agora está no ALT FITNESS. Digite a matrícula no teclado de senhas.");
@@ -822,7 +822,7 @@ function CatracaPage() {
                     body: JSON.stringify({ modo: "sca" }),
                   });
                   const result = await response.json().catch(() => ({}));
-                  if (isOutdatedAgent(result)) throw new Error(OUTDATED_AGENT_MESSAGE);
+                  if (isOutdatedAgent(result)) throw new Error(outdatedAgentMessage(result));
                   if (!response.ok || !result.ok) throw new Error(result.message || "Não foi possível devolver o teclado ao SCA.");
                   toast.success("Teclado SKO-12 devolvido ao SCA. Confira o LED verde.");
                 } catch (error) {

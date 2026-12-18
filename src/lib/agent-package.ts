@@ -274,6 +274,12 @@ try {
 cd /d "%~dp0"
 rem Fecha copias antigas do agente ALT FITNESS (outra pasta ou inicio automatico),
 rem para que a versao desta pasta seja a unica aberta. Nao fecha nenhum outro programa.
+rem Encerra copias antigas DO PROPRIO agente (node agente-henry.js em qualquer
+rem pasta, inclusive aninhada) e leitores SKO-12 orfaos, para a versao desta
+rem pasta ser a unica aberta e nenhuma copia antiga segurar a porta 3001 nem
+rem as portas seriais. Nao fecha nenhum programa do SCA.
+powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'node.exe' -and $_.CommandLine -like '*agente-henry.js*') -or ($_.Name -eq 'powershell.exe' -and ($_.CommandLine -like '*sko12-serial.ps1*' -or $_.CommandLine -like '*sko12-rawinput.ps1*')) -or ($_.Name -eq 'cmd.exe' -and $_.CommandLine -like '*iniciar-agente.bat*' -and $_.ProcessId -ne (Get-CimInstance Win32_Process -Filter \"ProcessId=$PID\").ParentProcessId) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>nul
+timeout /t 1 >nul
 taskkill /f /im cmd.exe /fi "WINDOWTITLE eq Agente Catraca - ALT FITNESS*" >nul 2>nul
 taskkill /f /im cmd.exe /fi "WINDOWTITLE eq Administrador: Agente Catraca - ALT FITNESS*" >nul 2>nul
 taskkill /f /im cmd.exe /fi "WINDOWTITLE eq Administrator: Agente Catraca - ALT FITNESS*" >nul 2>nul
@@ -415,14 +421,36 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-serial-31";
+export const AGENT_BUILD = "sko12-serial-32";
 
-export const OUTDATED_AGENT_MESSAGE =
-  "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +
-  "Clique em “Baixar Agente Local”, extraia na mesma pasta onde o agente está instalado, substituindo os arquivos, " +
-  "e abra o iniciar-agente.bat: ele fecha a cópia antiga sozinho.";
-
-/** Agentes anteriores ao scaTeclado.exe nao informam a versao nas respostas locais. */
-export function isOutdatedAgent(response: { build?: unknown }): boolean {
-  return response.build !== AGENT_BUILD;
+function agentBuildNumber(build: unknown): number | null {
+  if (typeof build !== "string") return null;
+  const match = build.match(/sko12-serial-(\d+)$/);
+  return match ? Number(match[1]) : null;
 }
+
+/**
+ * So e antigo quem nao informa a versao ou informa numero MENOR que o atual.
+ * Agente mais novo que o site publicado (ex.: baixou o 31 antes de publicar)
+ * NAO e antigo: a comparacao exata antiga acusava versao antiga justamente
+ * quando ele acabava de baixar a mais nova.
+ */
+export function isOutdatedAgent(response: { build?: unknown }): boolean {
+  const running = agentBuildNumber(response.build);
+  const expected = agentBuildNumber(AGENT_BUILD);
+  if (running === null || expected === null) return response.build !== AGENT_BUILD;
+  return running < expected;
+}
+
+export function outdatedAgentMessage(response: { build?: unknown }): string {
+  const running = typeof response.build === "string" && response.build ? response.build : "sem versão informada";
+  return (
+    `O agente aberto na recepção é o ${running}, mais antigo que o ${AGENT_BUILD} deste site. ` +
+    "Confira na janela preta a linha “Agente ALT FITNESS versao ...”: se ela mostrar a versão antiga, " +
+    "feche todas as janelas pretas do agente, extraia o Agente Local baixado na mesma pasta (sem apagar " +
+    "alunos-cache.json nem eventos-pendentes.json) e abra só o iniciar-agente.bat novo: ele encerra " +
+    "cópias antigas do próprio agente sozinho."
+  );
+}
+
+export const OUTDATED_AGENT_MESSAGE = outdatedAgentMessage({});

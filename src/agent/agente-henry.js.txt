@@ -30,7 +30,7 @@ var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
 var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-31";
+var AGENT_BUILD = "sko12-serial-32";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -454,7 +454,7 @@ function originAllowed(origin, req) {
   var remote = req && req.socket ? String(req.socket.remoteAddress || "") : "";
   return remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
 }
-http.createServer(function (req, res) {
+var servidorLocal = http.createServer(function (req, res) {
   var origin = req.headers.origin || "";
   if (originAllowed(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
@@ -645,16 +645,39 @@ http.createServer(function (req, res) {
   }
   res.writeHead(404);
   res.end(JSON.stringify({ ok: false }));
-}).listen(Number(CONFIG.porta_local || 3001), "127.0.0.1", function () {
-  log("Agente ALT FITNESS versao " + AGENT_BUILD + ". Servidor local em http://localhost:" + (CONFIG.porta_local || 3001));
-}).on("error", function (err) {
-  if (err && err.code === "EADDRINUSE") {
-    log("OUTRA COPIA DO AGENTE JA ESTA ABERTA na porta " + (CONFIG.porta_local || 3001) + " (provavelmente uma versao antiga). Feche todas as janelas \"Agente Catraca - ALT FITNESS\" e abra o iniciar-agente.bat desta pasta de novo.");
-  } else {
-    log("Falha ao abrir o servidor local:", err && err.message);
-  }
-  process.exit(1);
 });
+/* Ao abrir, o agente novo encerra copias antigas DELE MESMO (node
+ * agente-henry.js em qualquer pasta, inclusive aninhada) e leitores SKO-12
+ * orfaos, para ser a unica copia aberta: copia antiga segurava a porta 3001
+ * (o site falava com ela e acusava versao antiga mesmo apos baixar a nova)
+ * e as portas seriais (nenhuma candidata abria). Nunca fecha programa do
+ * SCA aqui; scaTeclado.exe so fecha no clique "Usar teclado no ALT". */
+function encerrarCopiasAntigasDoAgente(callback) {
+  if (process.platform !== "win32") return callback();
+  var cmd = "Get-CimInstance Win32_Process | Where-Object { " +
+    "($_.Name -eq 'node.exe' -and $_.CommandLine -like '*agente-henry.js*' -and $_.ProcessId -ne " + process.pid + ") -or " +
+    "($_.Name -eq 'powershell.exe' -and ($_.CommandLine -like '*sko12-serial.ps1*' -or $_.CommandLine -like '*sko12-rawinput.ps1*')) -or " +
+    "($_.Name -eq 'cmd.exe' -and $_.CommandLine -like '*iniciar-agente.bat*' -and $_.ProcessId -ne " + process.ppid + ") " +
+    "} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }";
+  childProcess.execFile("powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", cmd],
+    { windowsHide: true, timeout: 15000 }, function () { setTimeout(callback, 700); });
+}
+function abrirServidorLocal(tentativa) {
+  servidorLocal.listen(Number(CONFIG.porta_local || 3001), "127.0.0.1", function () {
+    log("Agente ALT FITNESS versao " + AGENT_BUILD + ". Servidor local em http://localhost:" + (CONFIG.porta_local || 3001));
+  });
+  servidorLocal.once("error", function (err) {
+    if (err && err.code === "EADDRINUSE" && tentativa < 5) {
+      log("Porta " + (CONFIG.porta_local || 3001) + " ainda ocupada por copia antiga do agente; encerrando copias antigas e tentando de novo...");
+      encerrarCopiasAntigasDoAgente(function () { abrirServidorLocal(tentativa + 1); });
+    } else {
+      log("Falha ao abrir o servidor local:", err && err.message);
+      process.exit(1);
+    }
+  });
+}
+encerrarCopiasAntigasDoAgente(function () { abrirServidorLocal(1); });
 
 /* ---------------- Teclado SMAK SKO-12 pelo scaTeclado.exe do SCA ----------------
  * O LED verde e a digitacao do SKO-12 sao ativados pelo programa original do SCA
