@@ -26,6 +26,7 @@ import { Route as AuthenticatedFuncionariosRouteImport } from './routes/_authent
 import { Route as AuthenticatedMatriculasRouteImport } from './routes/_authenticated/matriculas'
 import { Route as AuthenticatedPagarRouteImport } from './routes/_authenticated/pagar'
 import { Route as AuthenticatedPainelRouteImport } from './routes/_authenticated/painel'
+import { Route as AuthenticatedParceirosRouteImport } from './routes/_authenticated/parceiros'
 import { Route as AuthenticatedProdutosRouteImport } from './routes/_authenticated/produtos'
 import { Route as AuthenticatedReceberRouteImport } from './routes/_authenticated/receber'
 import { Route as AuthenticatedRelatoriosRouteImport } from './routes/_authenticated/relatorios'
@@ -124,6 +125,11 @@ const AuthenticatedPainelRoute = AuthenticatedPainelRouteImport.update({
   path: '/painel',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedParceirosRoute = AuthenticatedParceirosRouteImport.update({
+  id: '/parceiros',
+  path: '/parceiros',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedProdutosRoute = AuthenticatedProdutosRouteImport.update({
   id: '/produtos',
   path: '/produtos',
@@ -192,6 +198,7 @@ export interface FileRoutesByFullPath {
   '/matriculas': typeof AuthenticatedMatriculasRoute
   '/pagar': typeof AuthenticatedPagarRoute
   '/painel': typeof AuthenticatedPainelRoute
+  '/parceiros': typeof AuthenticatedParceirosRoute
   '/produtos': typeof AuthenticatedProdutosRoute
   '/receber': typeof AuthenticatedReceberRoute
   '/relatorios': typeof AuthenticatedRelatoriosRoute
@@ -220,6 +227,7 @@ export interface FileRoutesByTo {
   '/matriculas': typeof AuthenticatedMatriculasRoute
   '/pagar': typeof AuthenticatedPagarRoute
   '/painel': typeof AuthenticatedPainelRoute
+  '/parceiros': typeof AuthenticatedParceirosRoute
   '/produtos': typeof AuthenticatedProdutosRoute
   '/receber': typeof AuthenticatedReceberRoute
   '/relatorios': typeof AuthenticatedRelatoriosRoute
@@ -250,6 +258,7 @@ export interface FileRoutesById {
   '/_authenticated/matriculas': typeof AuthenticatedMatriculasRoute
   '/_authenticated/pagar': typeof AuthenticatedPagarRoute
   '/_authenticated/painel': typeof AuthenticatedPainelRoute
+  '/_authenticated/parceiros': typeof AuthenticatedParceirosRoute
   '/_authenticated/produtos': typeof AuthenticatedProdutosRoute
   '/_authenticated/receber': typeof AuthenticatedReceberRoute
   '/_authenticated/relatorios': typeof AuthenticatedRelatoriosRoute
@@ -280,6 +289,7 @@ export interface FileRouteTypes {
     | '/matriculas'
     | '/pagar'
     | '/painel'
+    | '/parceiros'
     | '/produtos'
     | '/receber'
     | '/relatorios'
@@ -308,6 +318,7 @@ export interface FileRouteTypes {
     | '/matriculas'
     | '/pagar'
     | '/painel'
+    | '/parceiros'
     | '/produtos'
     | '/receber'
     | '/relatorios'
@@ -337,6 +348,7 @@ export interface FileRouteTypes {
     | '/_authenticated/matriculas'
     | '/_authenticated/pagar'
     | '/_authenticated/painel'
+    | '/_authenticated/parceiros'
     | '/_authenticated/produtos'
     | '/_authenticated/receber'
     | '/_authenticated/relatorios'
@@ -481,6 +493,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPainelRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/parceiros': {
+      id: '/_authenticated/parceiros'
+      path: '/parceiros'
+      fullPath: '/parceiros'
+      preLoaderRoute: typeof AuthenticatedParceirosRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/produtos': {
       id: '/_authenticated/produtos'
       path: '/produtos'
@@ -567,6 +586,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedMatriculasRoute: typeof AuthenticatedMatriculasRoute
   AuthenticatedPagarRoute: typeof AuthenticatedPagarRoute
   AuthenticatedPainelRoute: typeof AuthenticatedPainelRoute
+  AuthenticatedParceirosRoute: typeof AuthenticatedParceirosRoute
   AuthenticatedProdutosRoute: typeof AuthenticatedProdutosRoute
   AuthenticatedReceberRoute: typeof AuthenticatedReceberRoute
   AuthenticatedRelatoriosRoute: typeof AuthenticatedRelatoriosRoute
@@ -589,6 +609,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedMatriculasRoute: AuthenticatedMatriculasRoute,
   AuthenticatedPagarRoute: AuthenticatedPagarRoute,
   AuthenticatedPainelRoute: AuthenticatedPainelRoute,
+  AuthenticatedParceirosRoute: AuthenticatedParceirosRoute,
   AuthenticatedProdutosRoute: AuthenticatedProdutosRoute,
   AuthenticatedReceberRoute: AuthenticatedReceberRoute,
   AuthenticatedRelatoriosRoute: AuthenticatedRelatoriosRoute,

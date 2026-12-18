@@ -597,7 +597,7 @@ function ReceivableDialog({ r, onClose }: { r: Partial<Receivable>; onClose: () 
             <StudentPicker
               value={student}
               onChange={setStudent}
-              allowEmpty={r.id ? "Sem aluno (avulso)" : undefined}
+              {...(r.id ? { allowEmpty: "Sem aluno (avulso)" } : {})}
             />
           </Field>
           <Field label="Histórico da conta" className="col-span-2">

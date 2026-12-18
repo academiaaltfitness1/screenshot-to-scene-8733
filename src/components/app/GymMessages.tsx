@@ -447,7 +447,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       sendSyncEvent("voice-ack", { commandId: cmd.commandId });
     });
     const offAck = onSyncEvent("voice-ack", (payload) => {
-      const id = String(payload.commandId ?? "");
+      const id = String(payload["commandId"] ?? "");
       const done = pendingAcksRef.current.get(id);
       if (done) { pendingAcksRef.current.delete(id); done(); }
     });
@@ -456,10 +456,10 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     });
     const applyRemoteConfig = (payload: Record<string, unknown>) => {
       if (!isAdminRef.current && !speakerHereRef.current) return;
-      const incoming = payload.config as Config | undefined;
+      const incoming = payload["config"] as Config | undefined;
       if (!incoming || !Array.isArray(incoming.presets)) return;
-      const incomingAt = Number(payload.configAt || 0);
-      const fromSpeaker = payload.fromSpeaker === true;
+      const incomingAt = Number(payload["configAt"] || 0);
+      const fromSpeaker = payload["fromSpeaker"] === true;
       if (!(incomingAt > configAtRef.current || (configAtRef.current === 0 && fromSpeaker))) return;
       configAtRef.current = Math.max(configAtRef.current, incomingAt || Date.now());
       try { localStorage.setItem("alt-gym-messages-config-at", String(configAtRef.current)); } catch { /* ignore */ }
@@ -703,7 +703,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
           <div className="grid gap-1 rounded border border-border p-2">
             <p className="text-sm font-bold">Mensagem avulsa agora</p>
             <textarea className="min-h-14 rounded border border-border bg-background p-2 text-sm" value={customText} onChange={(e) => setCustomText(e.target.value)} placeholder="Escreva o aviso que a voz vai falar para todos..." />
-            <Button size="sm" variant="accent" className="w-fit" disabled={!customText.trim()} onClick={() => speakRouted({ kind: "text", text: customText })}>>
+            <Button size="sm" variant="accent" className="w-fit" disabled={!customText.trim()} onClick={() => speakRouted({ kind: "text", text: customText })}>
               <Play /> Falar mensagem avulsa
             </Button>
           </div>

@@ -80,7 +80,7 @@ export function startAdminSync() {
   for (const event of EVENTS) {
     channel.on("broadcast", { event }, ({ payload }) => {
       const data = (payload ?? {}) as Record<string, unknown>;
-      if (data.origin === deviceId) return;
+      if (data["origin"] === deviceId) return;
       handlers.get(event)?.forEach((fn) => {
         try {
           fn(data);
