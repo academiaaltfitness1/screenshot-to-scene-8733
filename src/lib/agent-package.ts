@@ -424,7 +424,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-serial-33";
+export const AGENT_BUILD = "sko12-serial-34";
 
 function agentBuildNumber(build: unknown): number | null {
   if (typeof build !== "string") return null;

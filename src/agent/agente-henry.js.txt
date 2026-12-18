@@ -30,7 +30,7 @@ var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
 var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-33";
+var AGENT_BUILD = "sko12-serial-34";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -487,7 +487,17 @@ var servidorLocal = http.createServer(function (req, res) {
         return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, already_active: true,
           action: "teclado_no_alt", teclado: sko12Status(), serial: sko12SerialStatus() }));
       }
-      if (force) { sko12Modo = "sca"; if (typeof sko12SalvarModo === "function") sko12SalvarModo(); }
+      if (force && typeof sko12ModoSca === "function") {
+        // "Ativar teclado SKO 12" = devolver ao SCA de verdade: fecha a
+        // leitura serial do ALT, espera a porta liberar e so entao reabre o
+        // scaTeclado.exe uma vez. Antes so mudava o modo no papel: o leitor
+        // do ALT seguia com a COM11, o scaTeclado abria sem conectar
+        // ("Nao foi possivel conectar o teclado") e ficava assim para sempre.
+        return sko12ModoSca(function (result) {
+          if (!result.ok) { res.writeHead(503); return res.end(JSON.stringify({ ok: false, build: AGENT_BUILD, error: "sko12_falha", message: result.message || "Nao foi possivel devolver o teclado ao SCA.", teclado: sko12Status() })); }
+          return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, already_active: false, action: "teclado_devolvido_sca", teclado: sko12Status(), led_confirmation: "Confira o LED verde no teclado." }));
+        });
+      }
       ensureSko12Teclado(force, function (activation) {
         if (!activation.ok) {
           res.writeHead(activation.error === "sko12_indisponivel" ? 500 : 503);
@@ -590,11 +600,34 @@ var servidorLocal = http.createServer(function (req, res) {
           : source === "facial"
             ? (cache.students || []).filter(function (s) { return String(s.matricula) === credential; }).map(function (s) { return { s: s, source: "facial" }; })[0] || null
             : findStudent(credential);
+        if (!found && source === "sko12") {
+          // Copia local pode estar velha (poucos alunos): sincroniza com a
+          // nuvem e procura de novo uma vez antes de recusar.
+          return sync(false).catch(function () {}).then(function () {
+            var deNovo = findSko12Student(credential);
+            if (!deNovo) {
+              lastSko12Access = { at: new Date().toISOString(), matricula: "", name: null, allowed: false, message: "Codigo nao encontrado no ALT FITNESS" };
+              log("SKO-12: codigo de " + credential.length + " digitos nao encontrado no ALT FITNESS (" + (cache.students || []).length + " alunos na copia local, ja sincronizada). Confira se a matricula digitada e a do cadastro do ALT.");
+              res.writeHead(404);
+              return res.end(JSON.stringify({ ok: false, error: "aluno_nao_encontrado" }));
+            }
+            req.__sko12Retry = deNovo;
+            // Reprocessa pelo mesmo caminho, ja com o cadastro achado.
+            var student2 = deNovo.s;
+            var result2 = checkAccess(student2);
+            var info2 = result2.allowed ? nextAccessInfo(student2) : null;
+            var sent2 = result2.allowed ? releaseByComputer(result2.message + " " + String(student2.name || "").split(" ")[0]) : deny(result2.message);
+            if (sent2) {
+              if (result2.allowed) registerAccess(student2);
+              var ev3 = eventFor(student2, credential, source);
+              pushEvent({ student_id: ev3.student_id, credential: ev3.credential, source: ev3.source, allowed: result2.allowed, reason: result2.allowed ? null : result2.message, direction: info2 ? info2.direction : "entrada", occurred_at: new Date().toISOString() });
+            }
+            lastSko12Access = { at: new Date().toISOString(), matricula: "", name: student2.name, allowed: result2.allowed, message: result2.message, direction: info2 ? info2.direction : null, access_number: info2 ? info2.access_number : null };
+            log("SKO-12: reconhecido no ALT FITNESS apos sincronizar a copia local (" + (result2.allowed ? "liberado" : "bloqueado") + ").");
+            return res.end(JSON.stringify({ ok: sent2, allowed: result2.allowed, name: student2.name, message: result2.message, direction: info2 ? info2.direction : null, access_number: info2 ? info2.access_number : null }));
+          });
+        }
         if (!found) {
-          if (source === "sko12" || source === "teclado") {
-            lastSko12Access = { at: new Date().toISOString(), matricula: "", name: null, allowed: false, message: "Codigo nao encontrado no ALT FITNESS" };
-            log("SKO-12: codigo nao encontrado no ALT FITNESS (" + (cache.students || []).length + " alunos na copia local). O SCA Fit nao foi alterado e continua com a leitura dele.");
-          }
           res.writeHead(404);
           return res.end(JSON.stringify({ ok: false, error: "aluno_nao_encontrado" }));
         }
@@ -743,6 +776,9 @@ function ensureSko12Teclado(manual, callback) {
   if (typeof sko12Modo !== "undefined" && sko12Modo === "alt") {
     return callback({ ok: true, alreadyActive: true, message: "Teclado no ALT FITNESS." });
   }
+  if (typeof sko12Transicao !== "undefined" && sko12Transicao) {
+    return callback({ ok: true, alreadyActive: true, message: "Troca de teclado em andamento." });
+  }
   if (!sko12Enabled()) {
     return callback({ ok: false, error: 'sko12_indisponivel', message: 'Teclado SKO-12 disponivel somente no Windows e quando habilitado na configuracao.' });
   }
@@ -822,11 +858,9 @@ function ensureSko12Teclado(manual, callback) {
 // Chamado a cada validacao/liberacao de acesso: confere, no maximo a cada 5 s,
 // se o programa do teclado continua aberto. Nao altera a comunicacao com a Henry.
 function keepSko12TecladoAlive() {
-  if (sko12Modo === "alt") return;
-  if (!sko12Enabled() || CONFIG.sko12_auto_ativar === false) return;
-  if (Date.now() - sko12LastKeepAlive < 15000) return;
-  sko12LastKeepAlive = Date.now();
-  ensureSko12Teclado(false);
+  // Sem vigia: scaTeclado.exe so abre na abertura do agente (modo SCA) ou
+  // no clique "Devolver teclado ao SCA"/"Ativar teclado SKO 12". Reabrir
+  // sozinho durante a troca fazia os dois brigarem pela porta.
 }
 /* ---------------- Captura HID do SKO-12 ----------------
  * Inicia o helper PowerShell empacotado, que compila o codigo C# em memoria
@@ -896,7 +930,6 @@ if (sko12AutoStartEnabled()) {
     if (sko12Modo === "alt") { log("SKO-12: modo ALT salvo da ultima vez; retomando a leitura do teclado no ALT."); sko12IniciarSerial(function () {}); }
     else ensureSko12Teclado(false);
   }, 1500);
-  setInterval(function () { if (sko12Modo !== "alt") ensureSko12Teclado(false); }, 30000);
   ensureSko12InputCapture();
   setInterval(ensureSko12InputCapture, 5000);
 }
@@ -923,6 +956,7 @@ function sko12SalvarModo() {
 // o SCA para usar o teclado la, o agente nao pode ficar matando o programa
 // do teclado do SCA a cada tentativa e deixar o teclado morto nos dois.
 var sko12LiberarUmaVez = false;
+var sko12Transicao = false;
 var sko12SerialChild = null;
 var sko12SerialError = null;
 var sko12SerialAberto = false;
@@ -1102,6 +1136,10 @@ function sko12IniciarSerial(callback) {
   });
 }
 function sko12ModoAlt(callback) {
+  if (sko12Modo === "alt" && sko12SerialChild && sko12SerialChild.exitCode === null && sko12SerialAberto) {
+    return callback({ ok: true, modo: "alt", jaEstava: true });
+  }
+  sko12Transicao = true;
   sko12Modo = "alt";
   sko12SalvarModo();
   sko12LiberarUmaVez = true;
@@ -1109,7 +1147,7 @@ function sko12ModoAlt(callback) {
   sko12SerialProximaTentativa = 0;
   sko12SerialError = null;
   log("SKO-12 modo ALT: assumindo o teclado a pedido do usuario (fecha so o programa do teclado do SCA).");
-  sko12IniciarSerial(callback);
+  sko12IniciarSerial(function (result) { sko12Transicao = false; callback(result); });
 }
 setInterval(function () {
   if (sko12Modo !== "alt") return;
@@ -1118,6 +1156,7 @@ setInterval(function () {
   sko12IniciarSerial(function () {});
 }, 2000);
 function sko12ModoSca(callback) {
+  sko12Transicao = true;
   sko12Modo = "sca";
   sko12SalvarModo();
   sko12LiberarUmaVez = false;
@@ -1128,16 +1167,35 @@ function sko12ModoSca(callback) {
   sko12SerialProcurando = false;
   sko12SerialPortaAtual = null;
   sko12SerialSemPorta = false;
-  if (sko12SerialChild && sko12SerialChild.exitCode === null) {
-    try { sko12SerialChild.kill(); } catch (e) {}
-    sko12SerialChild = null;
-    log("SKO-12 modo SCA: porta serial fechada pelo agente e devolvida ao SCA.");
-  }
-  setTimeout(function () {
-    ensureSko12Teclado(true, function (activation) {
-      callback({ ok: activation.ok, modo: "sca", message: activation.message || null });
+  var child = sko12SerialChild;
+  sko12SerialChild = null;
+  var seguir = function () {
+    // Porta livre: fecha um scaTeclado.exe que tenha aberto sem conectar
+    // (ex.: aberto enquanto o ALT ainda segurava a COM11, janela "Nao foi
+    // possivel conectar o teclado") e reabre UMA vez, ja com a porta livre.
+    // So o programa do teclado, na troca pedida pelo usuario.
+    var image = path.win32.basename(sko12ExePath());
+    childProcess.execFile("taskkill.exe", ["/F", "/IM", image], { windowsHide: true, timeout: 8000 }, function () {
+      sko12Child = null; sko12.running = false; sko12LastNote = "";
+      setTimeout(function () {
+        sko12Transicao = false;
+        ensureSko12Teclado(true, function (activation) {
+          callback({ ok: activation.ok, modo: "sca", message: activation.message || null });
+        });
+      }, 700);
     });
-  }, 800);
+  };
+  if (child && child.exitCode === null) {
+    var feito = false;
+    var umaVez = function () { if (!feito) { feito = true; seguir(); } };
+    child.once("exit", umaVez);
+    try { child.kill(); } catch (e) {}
+    log("SKO-12 modo SCA: fechando a leitura serial do ALT e devolvendo a porta ao SCA.");
+    setTimeout(umaVez, 3000);
+  } else {
+    log("SKO-12 modo SCA: porta serial livre, devolvendo o teclado ao SCA.");
+    setTimeout(seguir, 300);
+  }
 }
 
 log("=== Agente ALT FITNESS iniciado ===  alunos na copia local: " + (cache.students || []).length);
