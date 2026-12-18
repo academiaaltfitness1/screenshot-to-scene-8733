@@ -30,7 +30,7 @@ var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
 var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-29";
+var AGENT_BUILD = "sko12-serial-30";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -484,7 +484,7 @@ http.createServer(function (req, res) {
         return res.end(JSON.stringify({ ok: true, build: AGENT_BUILD, already_active: true,
           action: "teclado_no_alt", teclado: sko12Status(), serial: sko12SerialStatus() }));
       }
-      if (force) sko12Modo = "sca";
+      if (force) { sko12Modo = "sca"; if (typeof sko12SalvarModo === "function") sko12SalvarModo(); }
       ensureSko12Teclado(force, function (activation) {
         if (!activation.ok) {
           res.writeHead(activation.error === "sko12_indisponivel" ? 500 : 503);
@@ -711,6 +711,12 @@ function sko12SpawnError(e) {
 }
 function ensureSko12Teclado(manual, callback) {
   callback = callback || function () {};
+  // No modo ALT quem le o teclado e o agente: nunca reabrir o scaTeclado.exe
+  // aqui, senao os dois brigam pela porta e o teclado morre nos dois sistemas.
+  // Voltar ao SCA e so pelo botao "Devolver teclado ao SCA" (modo muda antes).
+  if (typeof sko12Modo !== "undefined" && sko12Modo === "alt") {
+    return callback({ ok: true, alreadyActive: true, message: "Teclado no ALT FITNESS." });
+  }
   if (!sko12Enabled()) {
     return callback({ ok: false, error: 'sko12_indisponivel', message: 'Teclado SKO-12 disponivel somente no Windows e quando habilitado na configuracao.' });
   }
@@ -860,7 +866,10 @@ function sko12AutoStartEnabled() {
 }
 if (sko12AutoStartEnabled()) {
   log('SKO-12: conferindo o scaTeclado.exe na abertura do agente (' + sko12ExePath() + ').');
-  setTimeout(function () { ensureSko12Teclado(false); }, 1500);
+  setTimeout(function () {
+    if (sko12Modo === "alt") { log("SKO-12: modo ALT salvo da ultima vez; retomando a leitura do teclado no ALT."); sko12IniciarSerial(function () {}); }
+    else ensureSko12Teclado(false);
+  }, 1500);
   setInterval(function () { if (sko12Modo !== "alt") ensureSko12Teclado(false); }, 30000);
   ensureSko12InputCapture();
   setInterval(ensureSko12InputCapture, 5000);
@@ -876,6 +885,18 @@ if (sko12AutoStartEnabled()) {
  * scaTeclado.exe ao clicar "Usar teclado no ALT" e reabri-lo ao devolver.
  */
 var sko12Modo = "sca";
+try {
+  var sko12ModoSalvo = fs.readFileSync(path.join(DIR, "sko12-modo.txt"), "utf8").trim().toLowerCase();
+  if (sko12ModoSalvo === "alt" || sko12ModoSalvo === "sca") sko12Modo = sko12ModoSalvo;
+} catch (e) {}
+function sko12SalvarModo() {
+  try { fs.writeFileSync(path.join(DIR, "sko12-modo.txt"), sko12Modo); } catch (e) {}
+}
+// So o clique em "Usar teclado no ALT" fecha o scaTeclado.exe (uma vez).
+// As tentativas automaticas seguintes NAO fecham mais nada: se Ademar abrir
+// o SCA para usar o teclado la, o agente nao pode ficar matando o programa
+// do teclado do SCA a cada tentativa e deixar o teclado morto nos dois.
+var sko12LiberarUmaVez = false;
 var sko12SerialChild = null;
 var sko12SerialError = null;
 var sko12SerialAberto = false;
@@ -948,7 +969,9 @@ function sko12IniciarSerial(callback) {
     sko12SerialError = "Arquivo sko12-serial.ps1 nao encontrado. Baixe o Agente Local atualizado e extraia na mesma pasta.";
     return responder({ ok: false, error: "serial_script_ausente", message: sko12SerialError });
   }
-  sko12LiberarPorta(function () {
+  var liberarAgora = sko12LiberarUmaVez;
+  sko12LiberarUmaVez = false;
+  (liberarAgora ? sko12LiberarPorta : function (cb) { setTimeout(cb, 300); })(function () {
     if (sko12Modo !== "alt") return responder({ ok: false, error: "modo_alterado", message: "Teclado devolvido ao SCA." });
     if (sko12SerialChild && sko12SerialChild.exitCode === null) {
       return responder({ ok: sko12SerialAberto, modo: "alt", jaEstava: true, message: sko12SerialError });
@@ -1030,7 +1053,7 @@ function sko12IniciarSerial(callback) {
         : "Teclado SKO-12 ainda nao assumido: nenhuma porta serial candidata abriu (codigo " + code +
           (sko12SerialDetalhe ? "; " + sko12SerialDetalhe : "") +
           "). Provavel causa: o programa do teclado do SCA voltou ou outra copia do agente esta segurando a porta. " +
-          "O agente tenta de novo em " + esperaSeg + "s; se continuar, feche o SCA, clique em Devolver teclado ao SCA e depois em Usar teclado no ALT.";
+          "O agente tenta de novo em " + esperaSeg + "s sem fechar nada. Confira o cabo USB do teclado; para usar no SCA, clique em Devolver teclado ao SCA.";
       log("SKO-12 modo ALT: " + sko12SerialError);
       responder({ ok: false, error: "serial_porta_ocupada", message: sko12SerialError });
     });
@@ -1038,6 +1061,8 @@ function sko12IniciarSerial(callback) {
 }
 function sko12ModoAlt(callback) {
   sko12Modo = "alt";
+  sko12SalvarModo();
+  sko12LiberarUmaVez = true;
   sko12SerialTentativas = 0;
   sko12SerialProximaTentativa = 0;
   sko12SerialError = null;
@@ -1052,6 +1077,8 @@ setInterval(function () {
 }, 2000);
 function sko12ModoSca(callback) {
   sko12Modo = "sca";
+  sko12SalvarModo();
+  sko12LiberarUmaVez = false;
   sko12SerialTentativas = 0;
   sko12SerialProximaTentativa = 0;
   sko12SerialError = null;

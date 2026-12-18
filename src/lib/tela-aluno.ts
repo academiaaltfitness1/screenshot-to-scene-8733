@@ -46,7 +46,7 @@ function studentUrl(): string {
 function lockFresh(): boolean {
   try {
     const lock = JSON.parse(localStorage.getItem("alt-tela-aluno-lock") ?? "null") as { at?: number } | null;
-    return !!lock?.at && Date.now() - lock.at < 5000;
+    return !!lock?.at && Date.now() - lock.at < 15000;
   } catch { return false; }
 }
 

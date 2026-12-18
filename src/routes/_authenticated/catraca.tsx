@@ -78,12 +78,12 @@ function CatracaPage() {
     if (isPopup) claim();
     else {
       const existing = readLock();
-      if (existing && existing.id !== myId && Date.now() - existing.at < 5000) setDuplicateAluno(true);
+      if (existing && existing.id !== myId && Date.now() - existing.at < 15000) setDuplicateAluno(true);
       else claim();
     }
     const heartbeat = window.setInterval(() => {
       const now = readLock();
-      if (!now || now.id === myId || Date.now() - now.at >= 5000) {
+      if (!now || now.id === myId || Date.now() - now.at >= 15000) {
         claim();
         setDuplicateAluno(false);
       } else {
@@ -105,14 +105,27 @@ function CatracaPage() {
   useEffect(() => {
     if (!monitorAluno) return;
     const enter = () => {
-      if (!document.fullscreenElement) void monitorRef.current?.requestFullscreen?.().catch(() => { /* aguarda o primeiro toque */ });
+      // Maximiza a janela no monitor onde ela esta (some a barra do Chrome
+      // mesmo se a tela cheia for barrada) e tenta a tela cheia de verdade.
+      try {
+        window.moveTo(window.screen.availLeft, window.screen.availTop);
+        window.resizeTo(window.screen.availWidth, window.screen.availHeight);
+      } catch { /* janela em aba: segue para a tela cheia */ }
+      if (!document.fullscreenElement) {
+        const alvo = document.documentElement;
+        void (alvo.requestFullscreen?.() ?? Promise.reject()).catch(() =>
+          monitorRef.current?.requestFullscreen?.().catch(() => { /* aguarda o primeiro toque */ }),
+        );
+      }
     };
-    const timer = window.setTimeout(enter, 350);
+    const timers = [350, 1500, 4000].map((ms) => window.setTimeout(enter, ms));
     const onPointer = () => enter();
     document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onPointer);
     return () => {
-      window.clearTimeout(timer);
+      timers.forEach((t) => window.clearTimeout(t));
       document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onPointer);
     };
   }, [monitorAluno]);
 
@@ -242,7 +255,7 @@ function CatracaPage() {
   // O agente já abre o scaTeclado.exe do SCA sozinho ao iniciar. Ao entrar na tela, só confere:
   // se o programa já estiver aberto, o agente o mantém como está (o LED não apaga).
   useEffect(() => {
-    if (!data || data.allow_sko12 === false) return;
+    if (monitorAluno || !data || data.allow_sko12 === false) return;
     const startedAt = performance.now();
     fetch("http://127.0.0.1:3001/sko12/ativar", {
       method: "POST",
@@ -323,13 +336,24 @@ function CatracaPage() {
     if (!monitorAluno || duplicateAluno) return;
     let stream: MediaStream | null = null;
     let timer = 0;
+    let retryTimer = 0;
     let busy = false;
     let stopped = false;
     let lastValue = "";
     let lastAt = 0;
+    function scheduleCameraRetry() {
+      if (stopped || retryTimer) return;
+      retryTimer = window.setTimeout(() => { retryTimer = 0; void startMonitorCamera(); }, 3000);
+    }
     async function startMonitorCamera() {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 960 }, height: { ideal: 540 } }, audio: false });
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 960 }, height: { ideal: 540 } }, audio: false });
+        } catch {
+          // Resolucao pedida indisponivel ou camera ocupada num primeiro
+          // instante: tenta do jeito simples antes de desistir.
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
         if (stopped) { stream.getTracks().forEach((track) => track.stop()); return; }
         // O elemento de video pode montar um instante depois do efeito.
         for (let i = 0; i < 20 && !monitorVideoRef.current && !stopped; i++) {
@@ -339,6 +363,16 @@ function CatracaPage() {
         monitorVideoRef.current.srcObject = stream;
         await monitorVideoRef.current.play();
         setMonitorStatus("Aproxime o QR Code ou olhe para a câmera.");
+        // Se a camera cair (cabo, outro programa assumiu), tenta de novo
+        // sozinha em vez de ficar preta ate alguem recarregar a tela.
+        stream.getVideoTracks().forEach((track) => {
+          track.onended = () => {
+            if (timer) window.clearInterval(timer);
+            timer = 0;
+            setMonitorStatus("Webcam indisponível: tentando abrir de novo…");
+            scheduleCameraRetry();
+          };
+        });
 
         // BarcodeDetector nao existe em todo Chrome/Windows; jsQR (CDN,
         // mesmo padrao da biblioteca facial) garante a leitura.
@@ -411,13 +445,18 @@ function CatracaPage() {
           finally { busy = false; }
         }, 450);
       } catch {
-        setMonitorStatus("Webcam indisponível: confira a permissão e se outro programa está usando.");
+        // Camera ocupada pelo SCA ou permissao pendente: nao fica preta
+        // para sempre. Tenta de novo a cada 3s; quando o outro programa
+        // fechar a camera, ela abre sozinha aqui.
+        setMonitorStatus("Webcam indisponível: confira a permissão e se outro programa está usando. Tentando de novo…");
+        scheduleCameraRetry();
       }
     }
     void startMonitorCamera();
     return () => {
       stopped = true;
       if (timer) window.clearInterval(timer);
+      if (retryTimer) window.clearTimeout(retryTimer);
       stream?.getTracks().forEach((track) => track.stop());
       if (monitorVideoRef.current) monitorVideoRef.current.srcObject = null;
       setMonitorAim(false);
