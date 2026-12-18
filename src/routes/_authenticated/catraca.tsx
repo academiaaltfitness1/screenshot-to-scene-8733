@@ -138,6 +138,13 @@ function CatracaPage() {
     direction?: "entrada" | "saida" | null; access_number?: number | null;
   } | null>(null);
   const lastSko12SeenAt = useRef<string | null>(null);
+  // Estado do leitor serial do SKO-12 informado pelo agente: se a porta nao
+  // abrir (ocupada pelo SCA ou por outra copia do agente), a tela avisa o
+  // que fazer em vez de o teclado simplesmente nao responder.
+  const [sko12Serial, setSko12Serial] = useState<{
+    modo?: string; aberto?: boolean; lendo?: boolean; erro?: string | null;
+    proxima_tentativa_seg?: number;
+  } | null>(null);
   // Regra de acessos por dia (fica no agente local da recepcao):
   // aluno 2 acessos/dia (entrada + saida); professores ilimitados.
   useEffect(() => { prefetchStudentScreen(); }, []);
@@ -209,6 +216,7 @@ function CatracaPage() {
       try {
         const response = await fetch("http://127.0.0.1:3001/status", { cache: "no-store" });
         const result = await response.json().catch(() => ({}));
+        if (!cancelled && result?.sko12_serial) setSko12Serial(result.sko12_serial);
         const access = result?.ultimo_acesso_sko12;
         if (cancelled || !access?.at || access.at === lastSko12SeenAt.current) return;
         const firstCheck = lastSko12SeenAt.current === null;
@@ -785,6 +793,22 @@ function CatracaPage() {
               Devolver teclado ao SCA
             </Button>
           </div>
+          {sko12Serial?.modo === "alt" && sko12Serial.erro && !sko12Serial.aberto && (
+            <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900" role="alert">
+              <p className="font-bold">Teclado SKO-12 ainda não está lendo no ALT</p>
+              <p className="mt-1">{sko12Serial.erro}</p>
+              <p className="mt-1">
+                Um passo por vez: feche o SCA se ele estiver aberto, clique em
+                “Devolver teclado ao SCA”, espere a luz verde e depois clique em
+                “Usar teclado no ALT”. Não precisa fechar o ALT.
+              </p>
+            </div>
+          )}
+          {sko12Serial?.modo === "alt" && sko12Serial.aberto && (
+            <p className="text-sm font-semibold text-green-700">
+              Teclado SKO-12 lendo no ALT FITNESS. Digite a matrícula e aperte a tecla verde.
+            </p>
+          )}
           <Button variant="outline" disabled={f.allow_qrcode === false} onClick={() => setCameraActive((v) => !v)}>
             {cameraActive ? "Parar leitura da webcam" : "Abrir câmera para ler QR Code"}
           </Button>

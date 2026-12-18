@@ -103,6 +103,7 @@ $porta.ReadTimeout = 500
 try {
  $porta.Open()
  Registrar ("SKO-12 serial aberto em "+$SerialPort+" "+$Baud+" bps paridade "+$Parity+". Aguardando digitacao no teclado de senhas.")
+ Write-Output ("SKO12_SERIAL_ABERTO "+$SerialPort)
  $buffer = ""
  $ultimo = Get-Date
  while ($true) {
@@ -133,6 +134,7 @@ try {
  }
 } catch {
  Registrar ("ERRO serial: "+$_.Exception.Message)
+ Write-Output ("SKO12_SERIAL_ERRO: "+$_.Exception.Message)
  exit 1
 } finally {
  try { if ($porta.IsOpen) { $porta.Close() } } catch {}
@@ -184,7 +186,9 @@ rem Fecha capturadores SKO-12 orfaos de aberturas anteriores do agente.
 rem O capturador roda em powershell.exe e sobrevivia ao fechamento do agente,
 rem acumulando copias a cada reinicio. Filtro restrito ao sko12-rawinput.ps1
 rem do ALT FITNESS: nenhum outro programa e fechado.
-powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like '*sko12-rawinput.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>nul
+powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like '*sko12-rawinput.ps1*' -or $_.CommandLine -like '*sko12-serial.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>nul
+rem O leitor serial orfao segurava a COM11 e fazia o agente novo entrar em
+rem loop "leitor encerrou (codigo 1)". Por isso ele tambem e fechado aqui.
 title Agente Catraca - ALT FITNESS
 where node >nul 2>nul
 if errorlevel 1 (
@@ -313,7 +317,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-serial-27";
+export const AGENT_BUILD = "sko12-serial-28";
 
 export const OUTDATED_AGENT_MESSAGE =
   "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +
