@@ -359,6 +359,20 @@ function TreinosPage() {
   }
 
 
+  // Agente de voz global: "monta um treino" abre esta tela e a fala vai
+  // entrando na ficha; "pode salvar" salva sem tocar.
+  const saveRef = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    const onVoice = (event: Event) => {
+      const detail = (event as CustomEvent<{ type?: string; text?: string }>).detail;
+      if (detail?.type === "salvar") void saveRef.current();
+      else if (detail?.type === "dictate" && detail.text) applyVoice(detail.text);
+    };
+    window.addEventListener("alt-voice-workout", onVoice);
+    return () => window.removeEventListener("alt-voice-workout", onVoice);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function save() {
     if (!student) return;
     const invalidVideo = plan.flatMap((w) => w.exercises).find((e) => (e.video_url ?? "").trim() && !isAllowedYoutubeUrl((e.video_url ?? "").trim()));
@@ -424,6 +438,8 @@ function TreinosPage() {
     }
   }
 
+  saveRef.current = save;
+
   const onDragStart = (event: PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (!target.closest("header") || target.closest("button, input")) return;
@@ -484,8 +500,11 @@ function TreinosPage() {
             </Button>
             <VoiceAgentButton
               label="Montar treino por voz"
-              hint="Ouvindo… fale: “treino A peito”, “supino reto, supino inclinado e crucifixo, quatro séries de dez a doze, bi-set”."
-              onFinal={applyVoice}
+              hint="Ouvindo… fale: “treino A peito”, “supino reto, supino inclinado e crucifixo, quatro séries de dez a doze, bi-set”. Termine com “pode salvar”."
+              onFinal={(text) => {
+                if (/^(pode )?(salvar|salva)\b/i.test(text.trim())) void save();
+                else applyVoice(text);
+              }}
               className="min-h-9 px-3 py-1"
             />
           </>

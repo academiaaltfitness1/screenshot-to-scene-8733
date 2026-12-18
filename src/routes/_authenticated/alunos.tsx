@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { assertCatracaPasswordNotProfessor } from "@/lib/staff.functions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
 import { Plus, Upload, Printer, MessageCircle, Mail, Pencil, Trash2, Ban, RefreshCw, Check, CheckCircle2, ChevronDown, FileText, Dumbbell, MapPin } from "lucide-react";
@@ -34,7 +34,7 @@ import { todayISO } from "@/lib/access";
 import { PAYMENT_METHODS, recordCash } from "@/lib/cash";
 import { isProfessorStaff } from "@/lib/professor";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
-import { parseVoiceStudentRegistration, voiceDraftFields, type VoiceStudentDraft } from "@/lib/voice-agent";
+import { composeVoiceAddress, parseVoiceFormCommand, parseVoiceStudentRegistration, voiceDraftFields, type VoiceStudentDraft } from "@/lib/voice-agent";
 
 export const Route = createFileRoute("/_authenticated/alunos")({
   validateSearch: z.object({ id: z.string().optional(), enroll: z.boolean().optional() }),
@@ -109,6 +109,9 @@ function AlunosPage() {
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("todos");
   const [editing, setEditing] = useState<Partial<Student> | null>(null);
+  const [dialogNonce, setDialogNonce] = useState(0);
+  const editingRef = useRef<Partial<Student> | null>(null);
+  editingRef.current = editing;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [enrollDraft, setEnrollDraft] = useState<Draft | null>(null);
   const { staff } = useStaff();
@@ -276,13 +279,35 @@ function AlunosPage() {
   const activeEnrollment = selectedEnrollments.find((e) => e.status === "ativa");
   const cancelledEnrollment = selectedEnrollments.find((e) => e.status === "cancelada");
 
-  const dictateStudent = (text: string) => {
+  // Agente de voz: "faça um cadastro" abre a tela de cadastro NA HORA e a
+  // fala seguinte já vai escrevendo nos campos, na frente dele.
+  const openVoiceStudentForm = (text: string) => {
+    if (professor) return;
     const draft = parseVoiceStudentRegistration(text);
-    const fields = voiceDraftFields(draft);
+    setDialogNonce((n) => n + 1);
     setEditing(studentFromVoiceDraft(draft));
-    toast.success(fields.length
-      ? `Preenchi ${fields.join(", ")}. Confira e clique em Salvar.`
-      : "Abri o cadastro. Toque em “Preencher por voz” e fale nome, rua, número, bairro, cidade, WhatsApp, CPF e RG.");
+  };
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      if (professor) return;
+      const text = (event as CustomEvent<{ text?: string }>).detail?.text ?? "";
+      // Cadastro novo já aberto: a frase vai direto para os campos dele.
+      if (editingRef.current && !editingRef.current.id) {
+        window.dispatchEvent(new CustomEvent("alt-voice-student-form", { detail: { type: "dictate", text } }));
+        return;
+      }
+      openVoiceStudentForm(text);
+    };
+    window.addEventListener("alt-voice-open-student-form", onOpen);
+    return () => window.removeEventListener("alt-voice-open-student-form", onOpen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [professor]);
+  // Botão "Cadastrar aluno por voz" da lista: abre o formulário ao tocar e
+  // a fala escreve nos campos abertos (interim já mostra escrevendo).
+  const voiceFormProps = {
+    onStart: () => { if (!editingRef.current) openVoiceStudentForm(""); },
+    onInterim: (text: string) => window.dispatchEvent(new CustomEvent("alt-voice-student-form", { detail: { type: "dictate", text, interim: true } })),
+    onFinal: (text: string) => window.dispatchEvent(new CustomEvent("alt-voice-student-form", { detail: { type: "dictate", text } })),
   };
 
   const invalidateStudents = () => ["students-overview", "students-mini", "enrollments", "home-alerts"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
@@ -324,8 +349,8 @@ function AlunosPage() {
           <span className="flex items-start gap-1.5">
             <VoiceAgentButton
               label="Cadastrar aluno por voz"
-              hint="Ouvindo… fale: “faz um cadastro de aluno, nome..., rua..., número..., bairro..., cidade..., WhatsApp..., CPF..., RG...”"
-              onFinal={dictateStudent}
+              hint="Cadastro aberto. Fale nome, rua, número, bairro, cidade e WhatsApp — vai escrevendo na tela. Diga “pode salvar” ou “pode cancelar”."
+              {...voiceFormProps}
               className="min-h-9 px-3 py-1"
             />
             <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}>
@@ -412,8 +437,8 @@ function AlunosPage() {
               <span className="col-span-2">
                 <VoiceAgentButton
                   label="Cadastrar aluno por voz"
-                  hint="Ouvindo… fale nome, rua, número, bairro, cidade, WhatsApp, CPF e RG."
-                  onFinal={dictateStudent}
+                  hint="Cadastro aberto. Fale nome, rua, número, bairro, cidade e WhatsApp — vai escrevendo na tela. Diga “pode salvar” ou “pode cancelar”."
+                  {...voiceFormProps}
                   className="min-h-9 w-full px-3 py-1"
                 />
               </span>
@@ -431,7 +456,7 @@ function AlunosPage() {
           <p className="hidden text-[11px] leading-tight text-muted-foreground md:block">Confira os dados abrindo o cadastro do aluno; a nova matrícula fica lá dentro. Matrículas é só visualização por modalidade.</p>
         </aside>
       </div>
-      {editing && <StudentDialog student={editing} onClose={() => setEditing(null)} onEnroll={(id) => { setEditing(null); openEnroll(id); }} onWorkout={(id) => navigate({ to: "/treinos", search: { studentId: id } })} />}
+      {editing && <StudentDialog key={`${editing.id ?? "novo"}-${dialogNonce}`} student={editing} onClose={() => setEditing(null)} onEnroll={(id) => { setEditing(null); openEnroll(id); }} onWorkout={(id) => navigate({ to: "/treinos", search: { studentId: id } })} />}
       {enrollDraft && <EnrollDialog draft={enrollDraft} setDraft={setEnrollDraft} plans={plans} onAfterEnroll={(studentId) => { if (confirm("Matrícula registrada! Deseja montar a prescrição de treino agora?")) navigate({ to: "/treinos", search: { studentId } }); }} />}
     </ModuleWindow>
   );
@@ -493,6 +518,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       return data;
     },
     onSuccess: (d) => {
+      window.dispatchEvent(new CustomEvent("alt-voice-student-form-result", { detail: { status: "saved" } }));
       toast.success(isNew ? `${isProfessor ? "Professor" : "Aluno"} cadastrado — matrícula ${d.matricula}` : "Cadastro atualizado");
       qc.invalidateQueries({ queryKey: ["students-overview"] });
       qc.invalidateQueries({ queryKey: ["students-mini"] });
@@ -501,12 +527,127 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       else if (!isProfessor && confirm("Cadastro confirmado! Deseja fazer a matrícula agora?")) onEnroll(d.id);
     },
     onError: (e) => {
+      window.dispatchEvent(new CustomEvent("alt-voice-student-form-result", { detail: { status: "error", message: errMsg(e) } }));
       const m = errMsg(e);
       toast.error(m.includes("access_password") ? "Esta senha de acesso já é usada por outro cadastro." : m.includes("card_number") ? "Este cartão já está cadastrado." : m);
     },
   });
 
 
+
+  // --- Cadastro ditado na tela aberta -------------------------------------
+  // A fala escreve nos campos ao vivo (interim inclusive); "pode salvar",
+  // "pode cancelar" e "escreve Jefferson com J" funcionam sem tocar.
+  const voicePartsRef = useRef<Pick<VoiceStudentDraft, "street" | "number" | "district" | "city" | "state" | "zip">>({});
+  const [voiceField, setVoiceField] = useState<string | null>(null);
+  const fRef = useRef(f);
+  fRef.current = f;
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
+  function applyVoiceDraft(draft: VoiceStudentDraft, correction = false) {
+    const filled = voiceDraftFields(draft);
+    if (filled.length) setVoiceField(filled[0]);
+    setF((prev) => {
+      const next: Partial<Student> = { ...prev };
+      if (draft.name) {
+        // Correção de um nome só ("escreve Jefferson com J") troca o primeiro
+        // nome e mantém o sobrenome que já estava na tela.
+        const current = (prev.name ?? "").trim().split(/\s+/).filter(Boolean);
+        next.name = correction && draft.name.trim().split(/\s+/).length === 1 && current.length > 1
+          ? [draft.name.trim(), ...current.slice(1)].join(" ")
+          : draft.name;
+      }
+      if (draft.cpf) next.cpf = draft.cpf;
+      if (draft.whatsapp) next.whatsapp = draft.whatsapp;
+      if (draft.email) next.email = draft.email;
+      if (draft.birth_date) next.birth_date = draft.birth_date;
+      if (draft.gender) next.gender = draft.gender;
+      const parts = voicePartsRef.current;
+      if (draft.street) parts.street = draft.street;
+      if (draft.number) parts.number = draft.number;
+      if (draft.district) parts.district = draft.district;
+      if (draft.city) parts.city = draft.city;
+      if (draft.state) parts.state = draft.state;
+      if (draft.zip) parts.zip = draft.zip;
+      const address = composeVoiceAddress(parts);
+      if (address) next.address = address;
+      else if (draft.address) next.address = draft.address;
+      if (draft.rg || draft.reference) {
+        let notes = (prev.notes ?? "")
+          .replace(/RG: [^·]+/g, "")
+          .replace(/Ponto de referência: [^·]+/g, "")
+          .replace(/\s*·\s*/g, " · ")
+          .replace(/^\s*·\s*|\s*·\s*$/g, "")
+          .trim();
+        const extra = [
+          draft.rg ? `RG: ${draft.rg}` : "",
+          draft.reference ? `Ponto de referência: ${draft.reference}` : "",
+        ].filter(Boolean).join(" · ");
+        notes = [notes, extra].filter(Boolean).join(" · ");
+        next.notes = notes || null;
+      }
+      return next;
+    });
+    return filled;
+  }
+
+  function handleVoicePhrase(text: string, interim = false) {
+    if (professor) return;
+    if (!interim) {
+      const command = parseVoiceFormCommand(text);
+      if (command) {
+        if (command.kind === "salvar") {
+          if (!fRef.current.name?.trim()) {
+            toast.error("Ainda falta o nome do aluno. Fale o nome e depois diga “pode salvar”.");
+            window.dispatchEvent(new CustomEvent("alt-voice-student-form-result", { detail: { status: "error", message: "Falta o nome do aluno." } }));
+            return;
+          }
+          toast.success("Salvando o cadastro…");
+          saveRef.current.mutate();
+          return;
+        }
+        if (command.kind === "cancelar" || command.kind === "fechar") {
+          window.dispatchEvent(new CustomEvent("alt-voice-student-form-result", { detail: { status: "cancelled" } }));
+          onClose();
+          return;
+        }
+        if (command.kind === "corrigir") {
+          const filled = applyVoiceDraft(command.draft, true);
+          toast.success(`Corrigido: ${filled.join(", ") || "campo"}. Confira na tela.`);
+          return;
+        }
+        if (command.kind === "apagar-campo") {
+          if (command.field === "address") voicePartsRef.current = {};
+          setF((prev) => ({ ...prev, [command.field]: command.field === "name" ? "" : null }));
+          toast.success("Campo apagado. Fale de novo para preencher.");
+          return;
+        }
+      }
+    }
+    const draft = parseVoiceStudentRegistration(text);
+    // Frase sem rótulo com o nome ainda vazio é o nome ("Theo Gomes Almeida").
+    const currentName = (fRef.current.name ?? "").trim().toLowerCase();
+    const spoken = text.trim().toLowerCase();
+    if (
+      !Object.keys(draft).length && !/\d/.test(text) && text.trim().split(/\s+/).length <= 5 &&
+      (!currentName || spoken.startsWith(currentName) || currentName.startsWith(spoken))
+    ) {
+      draft.name = parseVoiceStudentRegistration(`nome ${text}`).name;
+    }
+    if (Object.keys(draft).length) applyVoiceDraft(draft);
+  }
+  const handleVoicePhraseRef = useRef(handleVoicePhrase);
+  handleVoicePhraseRef.current = handleVoicePhrase;
+
+  useEffect(() => {
+    const onVoice = (event: Event) => {
+      const detail = (event as CustomEvent<{ type?: string; text?: string; interim?: boolean }>).detail;
+      if (detail?.type === "dictate" && detail.text) handleVoicePhraseRef.current(detail.text, !!detail.interim);
+    };
+    window.addEventListener("alt-voice-student-form", onVoice);
+    return () => window.removeEventListener("alt-voice-student-form", onVoice);
+  }, []);
 
   async function uploadPhoto(file: File) {
     const path = `${crypto.randomUUID()}.${file.name.split(".").pop() ?? "jpg"}`;
@@ -518,7 +659,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="h-[100dvh] max-h-[100dvh] w-[100dvw] max-w-none overflow-auto rounded-none p-3 sm:h-auto sm:max-h-[96dvh] sm:w-[96vw] sm:max-w-6xl sm:rounded-lg sm:p-5">
+      <DialogContent className="h-[100dvh] max-h-[100dvh] w-[100dvw] max-w-none overflow-auto rounded-none p-3 pb-28 sm:h-auto sm:pb-5 sm:max-h-[96dvh] sm:w-[96vw] sm:max-w-6xl sm:rounded-lg sm:p-5">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <DialogTitle>{isNew ? (isProfessor ? "Novo professor" : "Novo aluno") : `${isProfessor ? "Professor" : "Aluno"} ${f.matricula} — ${f.name}`}</DialogTitle>
@@ -529,27 +670,13 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#facc15]/60 bg-[#facc15]/10 p-2">
             <VoiceAgentButton
               label="Preencher por voz"
-              hint="Ouvindo… fale nome, rua, número, bairro, cidade, ponto de referência, WhatsApp, CPF e RG."
-              onFinal={(text) => {
-                const draft = parseVoiceStudentRegistration(text);
-                const filled = studentFromVoiceDraft(draft);
-                setF((prev) => {
-                  const next = { ...prev };
-                  (Object.keys(filled) as (keyof Student)[]).forEach((k) => {
-                    const v = filled[k];
-                    if (v != null && v !== "") (next as any)[k] = v;
-                  });
-                  return next;
-                });
-                const fields = voiceDraftFields(draft);
-                toast.success(fields.length
-                  ? `Preenchi ${fields.join(", ")}. Confira tudo antes de Salvar.`
-                  : "Não entendi os dados. Fale nome, rua, número, bairro, cidade, WhatsApp, CPF e RG.");
-              }}
+              hint="Ouvindo… fale nome, rua, número, bairro, cidade e WhatsApp. Vai escrevendo na tela; diga “pode salvar” ou “pode cancelar”."
+              onInterim={(text) => handleVoicePhrase(text, true)}
+              onFinal={(text) => handleVoicePhrase(text)}
               className="min-h-9 px-3 py-1"
             />
             <p className="text-xs text-muted-foreground">
-              Fale os dados e o agente preenche. Nada é salvo sem você conferir e clicar em Salvar. Senha nunca por voz.
+              Fale os dados e veja escrevendo nos campos. Corrija falando “escreve Jefferson com J”; termine com “pode salvar” ou “pode cancelar”. Senha nunca por voz.
             </p>
           </div>
         )}
@@ -586,16 +713,16 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                   {isProfessor && <p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">Professor novo é cadastrado em Funcionários (uma senha só para sistema e catraca). Este cadastro antigo continua passando ilimitado com a matrícula gerada ou a senha dele.</p>}
                 </Field>
                 <Field label="Nome completo" className="sm:col-span-2">
-                  <Input value={f.name ?? ""} onChange={(e) => set("name", e.target.value)} autoFocus disabled={professor} />
+                  <Input value={f.name ?? ""} onChange={(e) => set("name", e.target.value)} autoFocus disabled={professor} className={voiceField === "nome" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>
                 {!professor && (<Field label="CPF">
-                  <Input value={f.cpf ?? ""} onChange={(e) => set("cpf", e.target.value)} />
+                  <Input value={f.cpf ?? ""} onChange={(e) => set("cpf", e.target.value)} className={voiceField === "CPF" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>)}
                 <Field label="Data de nascimento">
                   <Input type="date" value={f.birth_date ?? ""} onChange={(e) => set("birth_date", e.target.value)} />
                 </Field>
                 {!professor && (<Field label="WhatsApp">
-                  <Input value={f.whatsapp ?? ""} onChange={(e) => set("whatsapp", e.target.value)} placeholder="(00) 00000-0000" />
+                  <Input value={f.whatsapp ?? ""} onChange={(e) => set("whatsapp", e.target.value)} placeholder="(00) 00000-0000" className={voiceField === "WhatsApp" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>)}
                 {!professor && (<Field label="E-mail">
                   <Input type="email" value={f.email ?? ""} onChange={(e) => set("email", e.target.value)} />
@@ -625,7 +752,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                   </Select>
                 </Field>
                 {!professor && (<Field label="Endereço (rua, número - bairro)" className="sm:col-span-2">
-                  <Input value={f.address ?? ""} onChange={(e) => set("address", e.target.value)} />
+                  <Input value={f.address ?? ""} onChange={(e) => set("address", e.target.value)} className={voiceField === "endereço" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>)}
               </div>
             </div>

@@ -4,36 +4,46 @@ import { toast } from "sonner";
 
 // Botão do agente de voz (Web Speech API, pt-BR) usado no app do professor,
 // na prescrição de treinos e no cadastro de aluno do ALT do administrador.
-// Cada frase final reconhecida vai para onFinal; nada é salvo aqui dentro.
+// A fala vai aparecendo ao vivo (onInterim) e cada frase final vai para
+// onFinal; nada é salvo aqui dentro. Enquanto estiver ouvindo, o
+// reconhecimento religa sozinho depois de uma pausa, para ele poder ir
+// falando campo a campo sem tocar no aparelho.
 export function VoiceAgentButton({
   label,
   hint,
   onFinal,
+  onInterim,
+  onStart,
+  autoStart = false,
   className = "",
   heardClassName = "text-xs text-muted-foreground",
 }: {
   label: string;
   hint?: string;
   onFinal: (text: string) => void;
+  onInterim?: (text: string) => void;
+  onStart?: () => void;
+  autoStart?: boolean;
   className?: string;
   heardClassName?: string;
 }) {
   const [listening, setListening] = useState(false);
   const [heard, setHeard] = useState("");
   const recognitionRef = useRef<any>(null);
+  const wantListeningRef = useRef(false);
   const onFinalRef = useRef(onFinal);
   onFinalRef.current = onFinal;
+  const onInterimRef = useRef(onInterim);
+  onInterimRef.current = onInterim;
+  const onStartRef = useRef(onStart);
+  onStartRef.current = onStart;
 
   useEffect(() => () => {
+    wantListeningRef.current = false;
     try { recognitionRef.current?.stop(); } catch { /* já parado */ }
   }, []);
 
-  function toggle() {
-    if (listening) {
-      try { recognitionRef.current?.stop(); } catch { /* já parado */ }
-      setListening(false);
-      return;
-    }
+  function start() {
     const Recognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!Recognition) {
       toast.error("Este navegador não reconhece voz. Use o Chrome no celular e permita o microfone.");
@@ -49,30 +59,62 @@ export function VoiceAgentButton({
         const text = result[0]?.transcript ?? "";
         setHeard(text);
         if (result.isFinal && text.trim()) onFinalRef.current(text.trim());
+        else if (text.trim()) onInterimRef.current?.(text.trim());
       }
     };
     rec.onerror = (event: any) => {
-      setListening(false);
-      if (event.error === "not-allowed") toast.error("Permita o microfone para usar o agente de voz.");
-      else if (event.error === "no-speech") toast.error("Não ouvi nada. Toque no microfone e fale de novo.");
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        wantListeningRef.current = false;
+        setListening(false);
+        toast.error("Permita o microfone para usar o agente de voz.");
+      }
+      // "no-speech"/"aborted" numa pausa: o onend religa sozinho.
     };
-    rec.onend = () => setListening(false);
+    rec.onend = () => {
+      if (wantListeningRef.current) {
+        // Pausa na fala não encerra o ditado: religa e continua ouvindo.
+        window.setTimeout(() => {
+          if (!wantListeningRef.current) return;
+          try { rec.start(); } catch { /* já ouvindo */ }
+        }, 250);
+      } else {
+        setListening(false);
+      }
+    };
     recognitionRef.current = rec;
+    wantListeningRef.current = true;
     try {
       rec.start();
     } catch {
+      wantListeningRef.current = false;
       toast.error("Não foi possível abrir o microfone agora.");
       return;
     }
     setListening(true);
+    onStartRef.current?.();
     if (hint) toast.success(hint);
   }
+
+  function stop() {
+    wantListeningRef.current = false;
+    try { recognitionRef.current?.stop(); } catch { /* já parado */ }
+    setListening(false);
+  }
+
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (autoStart && !startedRef.current) {
+      startedRef.current = true;
+      start();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart]);
 
   return (
     <span className="inline-flex flex-col items-stretch gap-1">
       <button
         type="button"
-        onClick={toggle}
+        onClick={() => (listening ? stop() : start())}
         className={
           (listening ? "bg-red-500 text-white " : "bg-[#facc15] text-black ") +
           "inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-black " +

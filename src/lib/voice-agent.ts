@@ -10,6 +10,14 @@
 
 export interface VoiceStudentDraft {
   name?: string;
+  // Partes do endereço, para ir escrevendo campo a campo conforme ele fala
+  // ("rua..." numa frase, "número..." na seguinte) sem perder o que já entrou.
+  street?: string;
+  number?: string;
+  district?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
   cpf?: string;
   rg?: string;
   whatsapp?: string;
@@ -128,7 +136,83 @@ function parseBirth(value: string): string | undefined {
 /** true quando a fala é o comando de abrir um cadastro de aluno. */
 export function isStudentRegistrationCommand(text: string): boolean {
   const plain = stripAccents(text.toLowerCase());
-  return /\b(cadastro|cadastrar|matricular)\b.*\baluno\b|\bnovo aluno\b/.test(plain);
+  // "faça um cadastro", "faz um cadastro de aluno", "abre um cadastro",
+  // "novo aluno"...: abre a tela de cadastro na hora, sem tela preta.
+  return (
+    /\b(cadastro|cadastrar|matricular)\b.*\baluno\b/.test(plain) ||
+    /\bnovo aluno\b/.test(plain) ||
+    /\b(faz|faca|abre|abrir|cria|criar|comeca|comecar|inicia|iniciar|novo|nova)\b[^.]*\bcadastro\b/.test(plain)
+  );
+}
+
+// Comandos falados com a tela aberta (cadastro, treino): salvar, cancelar e
+// corrigir a escrita sem tocar no aparelho. Ex.: "pode salvar",
+// "pode cancelar", "não é assim que escreve, escreve Jefferson com J",
+// "corrige o nome para Jefferson Gomes", "apaga o WhatsApp".
+export type VoiceFormCommand =
+  | { kind: "salvar" }
+  | { kind: "cancelar" }
+  | { kind: "fechar" }
+  | { kind: "corrigir"; draft: VoiceStudentDraft }
+  | { kind: "apagar-campo"; field: "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference" };
+
+export function parseVoiceFormCommand(raw: string): VoiceFormCommand | null {
+  const text = raw.trim();
+  const plain = stripAccents(text.toLowerCase()).replace(/[.,;:!?]/g, " ").replace(/\s+/g, " ").trim();
+  if (!plain) return null;
+  if (/^(pode )?(salvar|salva|gravar|grava|confirmar|confirma)( o cadastro| o treino| ai| agora)?$/.test(plain)) return { kind: "salvar" };
+  if (/^(pode )?(cancelar|cancela|descartar|descarta)( o cadastro| o treino| ai| agora)?$/.test(plain)) return { kind: "cancelar" };
+  if (/^(pode )?(fechar|fecha)( o cadastro| a tela| ai| agora)?$/.test(plain)) return { kind: "fechar" };
+
+  const clear = plain.match(/^(?:apaga|apagar|limpa|limpar|remove|remover) (?:o |a )?(nome|whatsapp|telefone|celular|cpf|rg|e-?mail|endereco|rua|referencia)$/);
+  if (clear) {
+    const map: Record<string, "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference"> = {
+      nome: "name", whatsapp: "whatsapp", telefone: "whatsapp", celular: "whatsapp",
+      cpf: "cpf", rg: "rg", email: "email", "e-mail": "email", endereco: "address", rua: "address", referencia: "reference",
+    };
+    return { kind: "apagar-campo", field: map[clear[1]] };
+  }
+
+  const correction = text.match(
+    /(?:não é assim que escreve|nao e assim que escreve|corrige|corrigir|escreve|escrever|troca|muda|o nome é|nome correto é)\s*[:,]?\s*(.+)$/i,
+  );
+  if (correction) {
+    let segment = cleanValue(correction[1]);
+    // "Jefferson com J": a letra confirma a inicial e sai do valor.
+    const letter = segment.match(/^(.*?)\s+com\s+([a-zA-Z])$/);
+    if (letter) segment = letter[1].trim();
+    segment = segment.replace(/^(?:escreve|escrever|corrige|corrigir)\s*[:,]?\s*/i, "").replace(/^(?:para|o|a)\s+/i, "").replace(/^(nome|bairro|cidade|endere[çc]o)\s+para\s+/i, "$1 ");
+    if (!segment) return null;
+    // Com rótulo ("o bairro Jardim...", "whatsapp onze...") usa o parser;
+    // sem rótulo, a correção é do nome ("escreve Jefferson").
+    const labelled = /^(nome|rua|avenida|bairro|cidade|whats\s?app|telefone|celular|cpf|rg|e-?mail|endere[çc]o|refer[êe]ncia|n[úu]mero)\b/i.test(segment);
+    const draft = parseVoiceStudentRegistration(labelled ? segment : `nome ${segment}`);
+    if (Object.keys(draft).length) return { kind: "corrigir", draft };
+  }
+  return null;
+}
+
+/** Monta o endereço no formato da tela: "Rua X, 123 - Bairro, Cidade - UF". */
+export function composeVoiceAddress(parts: Pick<VoiceStudentDraft, "street" | "number" | "district" | "city" | "state" | "zip">): string {
+  let address = "";
+  if (parts.street) {
+    let streetText = titleCase(parts.street);
+    // Número falado no fim da rua, sem rótulo: "rua das flores 123".
+    const trailing = !parts.number ? streetText.match(/^(.*?)\s+(\d+[a-z]?)$/i) : null;
+    if (trailing) streetText = `${trailing[1]}, ${trailing[2]}`;
+    else if (parts.number) streetText = `${streetText}, ${parts.number}`;
+    address = streetText;
+  } else if (parts.number) {
+    address = parts.number;
+  }
+  if (parts.district) address += `${address ? " - " : ""}${titleCase(parts.district)}`;
+  if (parts.city) address += `${address ? ", " : ""}${titleCase(parts.city)}${parts.state ? ` - ${parts.state.toUpperCase().slice(0, 2)}` : ""}`;
+  else if (parts.state) address += `${address ? " - " : ""}${parts.state.toUpperCase().slice(0, 2)}`;
+  if (parts.zip) {
+    const d = parts.zip.replace(/\D/g, "").slice(0, 8);
+    if (d) address += `${address ? " - " : ""}${d.length === 8 ? `${d.slice(0, 5)}-${d.slice(5)}` : d}`;
+  }
+  return address;
 }
 
 export function parseVoiceStudentRegistration(raw: string): VoiceStudentDraft {
@@ -206,23 +290,13 @@ export function parseVoiceStudentRegistration(raw: string): VoiceStudentDraft {
   const reference = values.get("reference");
   if (reference) draft.reference = titleCase(reference);
 
-  // Formato que a tela de Alunos já entende: "Rua X, 123 - Bairro, Cidade - UF"
-  let address = "";
-  if (street) {
-    let streetText = titleCase(street);
-    // Número falado no fim da rua, sem rótulo: "rua das flores 123".
-    const trailing = !number ? streetText.match(/^(.*?)\s+(\d+[a-z]?)$/i) : null;
-    if (trailing) streetText = `${trailing[1]}, ${trailing[2]}`;
-    else if (number) streetText = `${streetText}, ${spokenDigits(number) || number}`;
-    address = streetText;
-  }
-  if (district) address += `${address ? " - " : ""}${titleCase(district)}`;
-  if (city) address += `${address ? ", " : ""}${titleCase(city)}${state ? ` - ${state.trim().toUpperCase().slice(0, 2)}` : ""}`;
-  else if (state) address += `${address ? " - " : ""}${state.trim().toUpperCase().slice(0, 2)}`;
-  if (zip) {
-    const d = spokenDigits(zip).replace(/\D/g, "").slice(0, 8);
-    if (d) address += `${address ? " - " : ""}${d.length === 8 ? `${d.slice(0, 5)}-${d.slice(5)}` : d}`;
-  }
+  if (street) draft.street = titleCase(street);
+  if (number) draft.number = spokenDigits(number) || number;
+  if (district) draft.district = titleCase(district);
+  if (city) draft.city = titleCase(city);
+  if (state) draft.state = state.trim().toUpperCase().slice(0, 2);
+  if (zip) draft.zip = spokenDigits(zip).replace(/\D/g, "").slice(0, 8);
+  const address = composeVoiceAddress(draft);
   if (address) draft.address = address;
 
   return draft;

@@ -821,8 +821,11 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
           <>
             <VoiceAgentButton
               label="Montar treino por voz"
-              hint="Ouvindo… fale: “treino A peito”, “supino reto, supino inclinado e crucifixo, quatro séries de dez a doze, bi-set”."
-              onFinal={applyVoice}
+              hint="Ouvindo… fale os exercícios e veja entrando na ficha. Termine com “pode salvar” e o aluno já visualiza."
+              onFinal={(text) => {
+                if (/^(pode )?(salvar|salva)\b/i.test(text.trim())) void save();
+                else applyVoice(text);
+              }}
               className="mt-3 w-full p-4 text-lg"
               heardClassName="text-sm text-zinc-300"
             />

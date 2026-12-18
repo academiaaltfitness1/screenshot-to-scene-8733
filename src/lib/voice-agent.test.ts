@@ -57,3 +57,39 @@ describe("comando de voz inteligente", () => {
     expect(parseVoiceIntent("quem treinou hoje")).toEqual({ kind: "frequencia-hoje" });
   });
 });
+
+describe("tela aberta por voz: salvar, cancelar e corrigir", () => {
+  it("entende pode salvar / pode cancelar / fechar", async () => {
+    const { parseVoiceFormCommand, isStudentRegistrationCommand } = await import("./voice-agent");
+    expect(parseVoiceFormCommand("pode salvar")).toEqual({ kind: "salvar" });
+    expect(parseVoiceFormCommand("pode cancelar")).toEqual({ kind: "cancelar" });
+    expect(parseVoiceFormCommand("pode fechar")).toEqual({ kind: "fechar" });
+    expect(isStudentRegistrationCommand("faça um cadastro")).toBe(true);
+    expect(isStudentRegistrationCommand("faz um cadastro de aluno")).toBe(true);
+  });
+
+  it("corrige a escrita do nome e de outros campos", async () => {
+    const { parseVoiceFormCommand } = await import("./voice-agent");
+    expect(parseVoiceFormCommand("não é assim que escreve, escreve Jefferson com J")).toEqual({
+      kind: "corrigir", draft: { name: "Jefferson" },
+    });
+    expect(parseVoiceFormCommand("corrige o nome para Jefferson Gomes")).toEqual({
+      kind: "corrigir", draft: { name: "Jefferson Gomes" },
+    });
+    expect(parseVoiceFormCommand("escreve o bairro Jardim das Ipês")).toMatchObject({
+      kind: "corrigir", draft: { district: "Jardim das Ipês" },
+    });
+    expect(parseVoiceFormCommand("apaga o WhatsApp")).toEqual({ kind: "apagar-campo", field: "whatsapp" });
+  });
+
+  it("endereço em frases separadas compõe rua, número, bairro e cidade", async () => {
+    const { parseVoiceStudentRegistration, composeVoiceAddress } = await import("./voice-agent");
+    const parts = {
+      ...parseVoiceStudentRegistration("rua das Flores"),
+      ...parseVoiceStudentRegistration("número 123"),
+      ...parseVoiceStudentRegistration("bairro Jardim das Ipês"),
+      ...parseVoiceStudentRegistration("cidade Suzano"),
+    };
+    expect(composeVoiceAddress(parts)).toBe("Rua das Flores, 123 - Jardim das Ipês, Suzano");
+  });
+});

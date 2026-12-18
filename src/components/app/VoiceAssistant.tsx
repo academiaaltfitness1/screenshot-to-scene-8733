@@ -1,19 +1,21 @@
-import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Mic, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
-import { parseVoiceIntent, parseVoiceStudentRegistration, voiceDraftFields } from "@/lib/voice-agent";
+import { parseVoiceFormCommand, parseVoiceIntent, parseVoiceStudentRegistration } from "@/lib/voice-agent";
 import { todayISO } from "@/lib/access";
 import { brl, errMsg, fmtDate } from "@/lib/format";
 import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { openStudentScreen } from "@/lib/tela-aluno";
 
-// Agente de voz do administrador: controle total falando, no celular ou na
-// recepção. Busca só mostra o resultado nesta tela para conferir; ação que
-// altera dado (liberar catraca, anunciar, cadastrar, montar treino) só
-// acontece depois do toque de confirmação / salvamento na tela própria.
+// Agente de voz do administrador, SEM tela preta: uma barrinha flutuante
+// sobre o sistema, ouvindo e mostrando a fala ao vivo. O comando abre a
+// tela de verdade na hora ("faça um cadastro" abre o cadastro) e a fala
+// seguinte já vai escrevendo nos campos abertos. Busca abre a tela
+// correspondente e mostra o resultado numa caixinha sobre ela; só ação que
+// altera dado de verdade (liberar catraca, anunciar) pede confirmação.
 
 interface ResultRow {
   title: string;
@@ -28,6 +30,8 @@ interface PendingConfirm {
   run: () => Promise<void> | void;
 }
 
+type VoiceMode = "geral" | "cadastro" | "treino";
+
 function addDaysISO(days: number): string {
   const d = new Date(`${todayISO()}T12:00:00`);
   d.setDate(d.getDate() + days);
@@ -36,26 +40,51 @@ function addDaysISO(days: number): string {
 }
 
 const EXAMPLES = [
-  "Quem está vencendo daqui a três dias?",
-  "Quem vence amanhã? / Quem venceu ontem?",
+  "Faça um cadastro (abre a tela e você vai falando os dados)",
+  "Quem está vencendo daqui a três dias? / Quem vence amanhã?",
   "Quem está inadimplente?",
   "Procura o aluno José Antônio",
-  "Faz um cadastro de aluno, nome..., rua..., número..., bairro..., cidade..., WhatsApp..., CPF..., RG...",
   "Abre contas a pagar / caixa / check-ins",
   "Aniversariantes de hoje",
   "Quanto entrou no caixa hoje?",
   "Quem treinou hoje? / Quem está sumido há 15 dias?",
+  "Monta um treino (abre a prescrição e você dita os exercícios)",
   "Fala na academia: guardem os pesos",
   "Libera a catraca",
 ];
 
 export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [heard, setHeard] = useState("");
-  const [title, setTitle] = useState("Fale um comando");
+  const [status, setStatus] = useState("Ouvindo… fale um comando. Ex.: “faça um cadastro”.");
+  const [title, setTitle] = useState("");
   const [rows, setRows] = useState<ResultRow[]>([]);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<VoiceMode>("geral");
+  const modeRef = useRef<VoiceMode>("geral");
+  modeRef.current = mode;
+  const confirmRef = useRef<PendingConfirm | null>(null);
+  confirmRef.current = confirm;
+
+  // Cadastro salvo/cancelado na tela: o agente volta ao modo geral.
+  useEffect(() => {
+    const onResult = (event: Event) => {
+      const detail = (event as CustomEvent<{ status?: string; message?: string }>).detail;
+      if (detail?.status === "saved") {
+        setMode("geral");
+        setStatus("Cadastro salvo. Pode falar outro comando.");
+      } else if (detail?.status === "cancelled") {
+        setMode("geral");
+        setStatus("Cadastro cancelado, nada foi salvo. Pode falar outro comando.");
+      } else if (detail?.status === "error") {
+        setStatus(`Não salvou: ${detail.message ?? "confira a tela"}. Continue falando ou diga “pode cancelar”.`);
+      }
+    };
+    window.addEventListener("alt-voice-student-form-result", onResult);
+    return () => window.removeEventListener("alt-voice-student-form-result", onResult);
+  }, []);
 
   if (!open) return null;
 
@@ -64,18 +93,111 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     setRows(r);
     setConfirm(null);
   };
+  const clearPanel = () => { setTitle(""); setRows([]); setConfirm(null); };
+  const dispatchForm = (text: string, interim = false) =>
+    window.dispatchEvent(new CustomEvent("alt-voice-student-form", { detail: { type: "dictate", text, interim } }));
+
+  function handleInterim(text: string) {
+    setHeard(text);
+    // No cadastro, a escrita aparece nos campos enquanto ele ainda fala.
+    if (modeRef.current === "cadastro") dispatchForm(text, true);
+  }
 
   async function handle(text: string) {
     setHeard(text);
-    setConfirm(null);
+    const formCommand = parseVoiceFormCommand(text);
+
+    // Confirmação falada de ação pendente ("confirma", "pode salvar").
+    if (confirmRef.current && (formCommand?.kind === "salvar" || /^(pode|sim|confirma|confirmar|isso)$/i.test(text.trim()))) {
+      const pending = confirmRef.current;
+      setConfirm(null);
+      setBusy(true);
+      try { await pending.run(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+      return;
+    }
+    if (confirmRef.current && formCommand?.kind === "cancelar") {
+      setConfirm(null);
+      setStatus("Cancelado. Pode falar outro comando.");
+      return;
+    }
+
+    // Com o cadastro aberto, a fala escreve nos campos; salvar/cancelar/
+    // corrigir obedecem na tela. Só um comando explícito de abrir outra
+    // tela ou buscar sai do cadastro.
+    if (modeRef.current === "cadastro") {
+      const intent = parseVoiceIntent(text);
+      const explicitOther = !formCommand && ["abrir", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind);
+      if (!explicitOther) {
+        dispatchForm(text);
+        setStatus(formCommand?.kind === "salvar"
+          ? "Salvando o cadastro…"
+          : formCommand?.kind === "cancelar" || formCommand?.kind === "fechar"
+            ? "Fechando o cadastro sem salvar…"
+            : "Escrevendo no cadastro… continue falando, ou diga “pode salvar” / “pode cancelar”.");
+        return;
+      }
+      setMode("geral");
+    }
+
+    // Com a prescrição aberta, a fala monta os exercícios na ficha.
+    if (modeRef.current === "treino") {
+      const intent = parseVoiceIntent(text);
+      const explicitOther = !formCommand && ["abrir", "cadastro-aluno", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind);
+      if (!explicitOther) {
+        if (formCommand?.kind === "cancelar" || formCommand?.kind === "fechar") {
+          setMode("geral");
+          setStatus("Parei de montar treino por voz. A ficha continua na tela para conferir.");
+          return;
+        }
+        window.dispatchEvent(new CustomEvent("alt-voice-workout", {
+          detail: { type: formCommand?.kind === "salvar" ? "salvar" : "dictate", text },
+        }));
+        setStatus(formCommand?.kind === "salvar"
+          ? "Salvando a ficha… o aluno já visualiza no aplicativo."
+          : "Montando na ficha… continue falando os exercícios, ou diga “pode salvar”.");
+        return;
+      }
+      setMode("geral");
+    }
+
     const intent = parseVoiceIntent(text);
     setBusy(true);
     try {
       switch (intent.kind) {
         case "ajuda":
           show("Exemplos do que você pode falar", EXAMPLES.map((e) => ({ title: e })));
+          setStatus("Fale um comando.");
+          break;
+        case "cadastro-aluno": {
+          // Abre a tela de cadastro NA HORA; a fala seguinte escreve nela.
+          clearPanel();
+          setMode("cadastro");
+          setStatus("Cadastro aberto. Fale nome, rua, número, bairro, cidade e WhatsApp — vai escrevendo na tela. Termine com “pode salvar” ou “pode cancelar”.");
+          if (pathname !== "/alunos") {
+            try {
+              sessionStorage.setItem("alt-voice-student-draft", JSON.stringify(parseVoiceStudentRegistration(intent.text)));
+            } catch { /* sem storage */ }
+            navigate({ to: "/alunos" });
+          }
+          window.setTimeout(() => {
+            window.dispatchEvent(new CustomEvent("alt-voice-open-student-form", { detail: { text: intent.text } }));
+          }, pathname === "/alunos" ? 0 : 450);
+          break;
+        }
+        case "treino": {
+          clearPanel();
+          setMode("treino");
+          setStatus("Prescrição aberta. Escolha o aluno e dite os exercícios — vão entrando na ficha. Termine com “pode salvar”.");
+          navigate({ to: "/treinos" });
+          break;
+        }
+        case "abrir":
+          clearPanel();
+          navigate({ to: intent.path as any });
+          setStatus(`Abri ${intent.label}. Pode falar outro comando.`);
           break;
         case "vencimentos": {
+          navigate({ to: "/receber" });
           const from = addDaysISO(intent.fromDays);
           const to = addDaysISO(intent.toDays);
           const { data, error } = await supabase
@@ -94,14 +216,14 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               title: `${r.students?.matricula ?? "—"} — ${r.students?.name ?? r.description}`,
               detail: `Vence ${fmtDate(r.due_date)} · ${brl(Number(r.amount))} · ${r.description}`,
               actionLabel: r.student_id ? "Abrir aluno" : undefined,
-              onAction: r.student_id
-                ? () => { onClose(); navigate({ to: "/alunos", search: { id: r.student_id } }); }
-                : undefined,
+              onAction: r.student_id ? () => navigate({ to: "/alunos", search: { id: r.student_id } }) : undefined,
             })),
           );
+          setStatus("Abri Contas a Receber com o resultado aqui embaixo.");
           break;
         }
         case "contas-pagar": {
+          navigate({ to: "/pagar" });
           const { data, error } = await supabase
             .from("payables")
             .select("id,description,due_date,amount,supplier")
@@ -117,10 +239,9 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
             (data ?? []).map((r) => ({
               title: r.description,
               detail: `Vence ${fmtDate(r.due_date)} · ${brl(Number(r.amount))}${r.supplier ? ` · ${r.supplier}` : ""}`,
-              actionLabel: "Abrir A Pagar",
-              onAction: () => { onClose(); navigate({ to: "/pagar" }); },
             })),
           );
+          setStatus("Abri Contas a Pagar com o resultado aqui embaixo.");
           break;
         }
         case "buscar-aluno": {
@@ -130,54 +251,28 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           query = digits && digits === q ? query.eq("matricula", Number(digits)) : query.ilike("name", `%${q}%`);
           const { data, error } = await query.order("name");
           if (error) throw error;
+          if (data?.length === 1 && data[0].id) {
+            clearPanel();
+            navigate({ to: "/alunos", search: { id: data[0].id } });
+            setStatus(`Abri o cadastro de ${data[0].matricula} — ${data[0].name}.`);
+            break;
+          }
+          navigate({ to: "/alunos" });
           show(
             `Alunos encontrados para “${q}”: ${data?.length ?? 0}`,
             (data ?? []).map((s) => ({
               title: `${s.matricula ?? "—"} — ${s.name ?? ""}`,
               detail: `Situação: ${s.status ?? "—"}${s.valid_until ? ` · válido até ${fmtDate(s.valid_until)}` : ""}`,
               actionLabel: "Abrir cadastro",
-              onAction: s.id ? () => { onClose(); navigate({ to: "/alunos", search: { id: s.id! } }); } : undefined,
+              onAction: s.id ? () => navigate({ to: "/alunos", search: { id: s.id! } }) : undefined,
             })),
           );
+          setStatus("Abri Alunos com o resultado aqui embaixo.");
           break;
         }
-        case "abrir":
-          show(`Abrir ${intent.label}?`, []);
-          setConfirm({
-            label: `Abrir ${intent.label}`,
-            description: "Só abre a tela, não altera nenhum dado.",
-            run: () => { onClose(); navigate({ to: intent.path as any }); },
-          });
-          break;
-        case "cadastro-aluno": {
-          const draft = parseVoiceStudentRegistration(intent.text);
-          const fields = voiceDraftFields(draft);
-          show("Cadastro de aluno por voz", [
-            { title: draft.name ?? "Nome ainda não ouvido", detail: fields.length ? `Preenchido: ${fields.join(", ")}` : "Fale nome, rua, número, bairro, cidade, WhatsApp, CPF e RG." },
-            ...(draft.address ? [{ title: draft.address, detail: draft.reference ? `Referência: ${draft.reference}` : undefined }] : []),
-            ...(draft.whatsapp ? [{ title: `WhatsApp ${draft.whatsapp}` }] : []),
-          ]);
-          setConfirm({
-            label: "Abrir cadastro preenchido",
-            description: "Abre o formulário para você conferir. Nada é salvo sem você clicar em Salvar.",
-            run: () => {
-              try { sessionStorage.setItem("alt-voice-student-draft", JSON.stringify(draft)); } catch { /* sem storage */ }
-              onClose();
-              navigate({ to: "/alunos" });
-            },
-          });
-          break;
-        }
-        case "treino":
-          show("Montar treino por voz", [{ title: intent.text, detail: "Abre a prescrição para escolher o aluno e ditar os exercícios." }]);
-          setConfirm({
-            label: "Abrir prescrição de treinos",
-            description: "Na tela de treinos, toque em “Montar treino por voz” e fale os exercícios.",
-            run: () => { onClose(); navigate({ to: "/treinos" }); },
-          });
-          break;
         case "liberar-catraca":
           show("Liberar a catraca?", []);
+          setStatus("Diga “confirma” ou toque em Confirmar.");
           setConfirm({
             label: "Confirmar liberação",
             description: "Libera uma passagem agora, pela recepção quando você estiver no celular.",
@@ -186,23 +281,27 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               toast.success(result.mode === "remote" && !result.confirmed
                 ? "Pedido enviado; a recepção ainda não confirmou."
                 : "Catraca liberada.");
-              onClose();
+              clearPanel();
+              setStatus("Catraca liberada. Pode falar outro comando.");
             },
           });
           break;
         case "anuncio":
           show("Anunciar na academia?", [{ title: `“${intent.text}”` }]);
+          setStatus("Diga “confirma” ou toque em Confirmar.");
           setConfirm({
             label: "Confirmar anúncio",
             description: "Toca no alto-falante da academia, na voz das mensagens.",
             run: () => {
               window.dispatchEvent(new CustomEvent("alt-voice-announce", { detail: { text: intent.text } }));
               toast.success("Anúncio enviado para a academia.");
-              onClose();
+              clearPanel();
+              setStatus("Anúncio enviado. Pode falar outro comando.");
             },
           });
           break;
         case "aniversariantes": {
+          navigate({ to: "/alunos" });
           const { data, error } = await supabase
             .from("students").select("id,name,matricula,birth_date")
             .not("birth_date", "is", null).neq("status", "inativo").order("name").limit(1000);
@@ -220,11 +319,13 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               title: `${s.matricula} — ${s.name}`,
               detail: s.birth_date ? fmtDate(s.birth_date) : undefined,
               actionLabel: "Abrir aluno",
-              onAction: () => { onClose(); navigate({ to: "/alunos", search: { id: s.id } }); },
+              onAction: () => navigate({ to: "/alunos", search: { id: s.id } }),
             })));
+          setStatus("Abri Alunos com os aniversariantes aqui embaixo.");
           break;
         }
         case "caixa-hoje": {
+          navigate({ to: "/caixa" });
           const start = `${todayISO()}T00:00:00`;
           const { data, error } = await supabase
             .from("cash_movements").select("type,amount,method,description,created_at")
@@ -237,9 +338,11 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               title: `${m.type === "entrada" ? "+" : "-"} ${brl(Number(m.amount))} · ${m.method}`,
               detail: m.description,
             })));
+          setStatus("Abri o Caixa com o resumo aqui embaixo.");
           break;
         }
         case "frequencia-hoje": {
+          navigate({ to: "/frequencia" });
           const start = `${todayISO()}T00:00:00`;
           const { data, error } = await supabase
             .from("attendance").select("student_id,direction,allowed,occurred_at,students(name,matricula)")
@@ -252,9 +355,11 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               title: `${r.students?.matricula ?? "—"} — ${r.students?.name ?? "Aluno"}`,
               detail: new Date(r.occurred_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
             })));
+          setStatus("Abri a Frequência com quem treinou hoje aqui embaixo.");
           break;
         }
         case "sumidos": {
+          navigate({ to: "/frequencia" });
           const cutoff = addDaysISO(-intent.days);
           const [{ data: students, error: e1 }, { data: attendance, error: e2 }] = await Promise.all([
             supabase.from("students").select("id,name,matricula").eq("status", "ativo").order("name").limit(1000),
@@ -269,15 +374,17 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
             missing.slice(0, 60).map((s) => ({
               title: `${s.matricula} — ${s.name}`,
               actionLabel: "Abrir aluno",
-              onAction: () => { onClose(); navigate({ to: "/alunos", search: { id: s.id } }); },
+              onAction: () => navigate({ to: "/alunos", search: { id: s.id } }),
             })));
+          setStatus("Abri a Frequência com os sumidos aqui embaixo.");
           break;
         }
         default:
           show("Não entendi esse comando", [
-            { title: `Ouvi: “${text}”`, detail: "Toque no microfone e tente um dos exemplos abaixo." },
+            { title: `Ouvi: “${text}”`, detail: "Tente um dos exemplos." },
             ...EXAMPLES.slice(0, 5).map((e) => ({ title: e })),
           ]);
+          setStatus("Não entendi. Fale de novo, por exemplo: “faça um cadastro”.");
       }
     } catch (e) {
       toast.error(errMsg(e));
@@ -288,61 +395,76 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
   }
 
   return (
-    <div className="fixed inset-0 z-[60] overflow-auto bg-black/70 p-3" role="dialog" aria-label="Agente de voz">
-      <div className="mx-auto max-w-2xl rounded-2xl bg-[#111] p-4 text-white shadow-2xl">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-lg font-black"><Mic className="h-5 w-5 text-[#facc15]" /> Agente de voz</h2>
-          <button type="button" onClick={onClose} className="rounded-lg border border-white/20 p-2" aria-label="Fechar">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-        <VoiceAgentButton
-          label="Falar comando"
-          hint="Ouvindo… fale, por exemplo: “quem está vencendo daqui a três dias?”"
-          onFinal={(text) => void handle(text)}
-          className="w-full p-4 text-lg"
-          heardClassName="text-sm text-zinc-300"
-        />
-        {heard && <p className="mt-2 text-sm text-zinc-300">Comando: “{heard}”</p>}
-        <h3 className="mt-4 text-base font-black">{busy ? "Buscando…" : title}</h3>
-        <div className="mt-2 max-h-[45dvh] space-y-1.5 overflow-auto">
-          {rows.map((row, i) => (
-            <div key={i} className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2">
-              <div className="min-w-0">
-                <p className="truncate font-semibold">{row.title}</p>
-                {row.detail && <p className="truncate text-xs text-zinc-400">{row.detail}</p>}
+    <div
+      className="fixed bottom-3 left-1/2 z-[70] w-[min(96vw,44rem)] -translate-x-1/2"
+      role="dialog"
+      aria-label="Agente de voz"
+    >
+      {(title || rows.length > 0 || confirm) && (
+        <div className="mb-2 max-h-[38dvh] overflow-auto rounded-2xl border border-[#facc15]/50 bg-zinc-950/95 p-3 text-white shadow-2xl">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="text-sm font-black">{busy ? "Buscando…" : title}</h3>
+            <button type="button" onClick={clearPanel} className="rounded-md border border-white/20 p-1" aria-label="Fechar resultado">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="mt-2 space-y-1.5">
+            {rows.map((row, i) => (
+              <div key={i} className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold">{row.title}</p>
+                  {row.detail && <p className="truncate text-xs text-zinc-400">{row.detail}</p>}
+                </div>
+                {row.actionLabel && row.onAction && (
+                  <button type="button" onClick={row.onAction} className="shrink-0 rounded-md bg-[#facc15] px-2.5 py-1.5 text-xs font-black text-black">
+                    {row.actionLabel}
+                  </button>
+                )}
               </div>
-              {row.actionLabel && row.onAction && (
-                <button type="button" onClick={row.onAction} className="shrink-0 rounded-md bg-[#facc15] px-2.5 py-1.5 text-xs font-black text-black">
-                  {row.actionLabel}
+            ))}
+          </div>
+          {confirm && (
+            <div className="mt-2 rounded-xl border border-[#facc15]/50 bg-[#facc15]/10 p-3">
+              <p className="text-sm text-zinc-200">{confirm.description}</p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => { const pending = confirm; setConfirm(null); setBusy(true); try { await pending.run(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); } }}
+                  className="flex-1 rounded-lg bg-[#facc15] p-2.5 font-black text-black disabled:opacity-60"
+                >
+                  {confirm.label}
                 </button>
-              )}
-            </div>
-          ))}
-          {!rows.length && !confirm && (
-            <div className="space-y-1 text-sm text-zinc-400">
-              {EXAMPLES.map((e) => <p key={e}>• {e}</p>)}
+                <button type="button" onClick={() => setConfirm(null)} className="rounded-lg border border-white/25 px-4 font-bold">
+                  Cancelar
+                </button>
+              </div>
             </div>
           )}
         </div>
-        {confirm && (
-          <div className="mt-3 rounded-xl border border-[#facc15]/50 bg-[#facc15]/10 p-3">
-            <p className="text-sm text-zinc-200">{confirm.description}</p>
-            <div className="mt-2 flex gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={async () => { setBusy(true); try { await confirm.run(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); } }}
-                className="flex-1 rounded-lg bg-[#facc15] p-3 font-black text-black disabled:opacity-60"
-              >
-                {confirm.label}
-              </button>
-              <button type="button" onClick={() => setConfirm(null)} className="rounded-lg border border-white/25 px-4 font-bold">
-                Cancelar
-              </button>
-            </div>
-          </div>
-        )}
+      )}
+      <div className="flex items-center gap-2 rounded-2xl border border-[#facc15]/60 bg-zinc-950/95 p-2 text-white shadow-2xl">
+        <Mic className="ml-1 h-5 w-5 shrink-0 text-[#facc15]" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-bold">{heard ? `“${heard}”` : "Agente de voz"}</p>
+          <p className="text-xs leading-tight text-zinc-300">{status}</p>
+        </div>
+        <VoiceAgentButton
+          label="Falar"
+          autoStart
+          onInterim={handleInterim}
+          onFinal={(text) => void handle(text)}
+          className="min-h-11 shrink-0 px-4 text-base"
+          heardClassName="hidden"
+        />
+        <button
+          type="button"
+          onClick={() => { setMode("geral"); clearPanel(); onClose(); }}
+          className="shrink-0 rounded-lg border border-white/20 p-2.5"
+          aria-label="Fechar agente de voz"
+        >
+          <X className="h-5 w-5" />
+        </button>
       </div>
     </div>
   );
