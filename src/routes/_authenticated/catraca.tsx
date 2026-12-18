@@ -15,6 +15,7 @@ import { FacialAccess, FacialRecognizer } from "@/components/app/FacialAccess";
 import { DynamicQrControl } from "@/components/app/DynamicQrControl";
 import { settingsQuery, useStaff } from "@/hooks/use-staff";
 import { openStudentScreen, prefetchStudentScreen } from "@/lib/tela-aluno";
+import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { AGENT_SYSTEM_URL, agentAllowedOrigins, buildAgentZip, isOutdatedAgent, outdatedAgentMessage } from "@/lib/agent-package";
 import { fmtDateTime, errMsg } from "@/lib/format";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
@@ -552,21 +553,22 @@ function CatracaPage() {
 
   const release = useMutation({
     mutationFn: async () => {
-      // Envio direto ao agente local; nao bloquear pelo heartbeat da nuvem,
-      // que pode estar atrasado mesmo com a conexao TCP da Henry ativa.
-      const startedAt = performance.now();
-      const response = await fetch("http://127.0.0.1:3001/liberar", {
-        method: "POST",
-        cache: "no-store",
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.ok) {
-        throw new Error(result.message || "Não foi possível enviar a liberação ao agente local.");
-      }
-      return Math.round(performance.now() - startedAt);
+      // Na recepção, envio direto ao agente local (sem bloquear pelo
+      // heartbeat da nuvem). Em outro aparelho (celular do administrador),
+      // pedido para a recepção liberar pela fila de comandos existente,
+      // sem pedir agente local neste aparelho.
+      return releaseTurnstileSmart();
     },
-    onSuccess: (elapsedMs) => {
-      toast.success(`Comando recebido pelo agente local em ${elapsedMs} ms.`);
+    onSuccess: (result) => {
+      if (result.mode === "remote" && !result.confirmed) {
+        toast.warning("Pedido enviado, mas a recepção ainda não confirmou. Confira o computador e o agente da recepção ligados.");
+      } else {
+        toast.success(
+          result.mode === "remote"
+            ? "Catraca liberada pela recepção."
+            : `Comando recebido pelo agente local em ${result.elapsedMs} ms.`,
+        );
+      }
       qc.invalidateQueries({ queryKey: ["settings"] });
     },
     onError: (e) => toast.error(errMsg(e)),

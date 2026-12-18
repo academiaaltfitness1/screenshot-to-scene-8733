@@ -13,6 +13,7 @@ import { brl, fmtDate, addDaysISO } from "@/lib/format";
 import { todayISO } from "@/lib/access";
 import { cn } from "@/lib/utils";
 import { checkAccess } from "@/lib/access";
+import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -41,19 +42,21 @@ function Painel() {
       return;
     }
     setReleasingTurnstile(true);
-    const startedAt = performance.now();
     try {
-      const response = await fetch("http://127.0.0.1:3001/liberar", {
-        method: "POST",
-        cache: "no-store",
-      });
-      const result = (await response.json().catch(() => ({}))) as { ok?: boolean; message?: string };
-      if (!response.ok || !result.ok) {
-        throw new Error(result.message || "O agente local não conseguiu enviar o comando à catraca.");
+      // Recepção: direto ao agente local. Celular do administrador: pedido
+      // para a recepção liberar, sem tela de câmera nem agente aqui.
+      const result = await releaseTurnstileSmart();
+      if (result.mode === "remote" && !result.confirmed) {
+        toast.warning("Pedido enviado, mas a recepção ainda não confirmou. Confira o computador e o agente da recepção ligados.");
+      } else {
+        toast.success(
+          result.mode === "remote"
+            ? "Catraca liberada pela recepção."
+            : `Comando enviado à catraca em ${result.elapsedMs} ms.`,
+        );
       }
-      toast.success(`Comando enviado à catraca em ${Math.round(performance.now() - startedAt)} ms.`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível comunicar com o agente local.");
+      toast.error(error instanceof Error ? error.message : "Não foi possível liberar a catraca.");
     } finally {
       setReleasingTurnstile(false);
     }

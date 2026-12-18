@@ -15,6 +15,7 @@ import { BirthdayEntryPrompt, GymMessages, GymVoiceMiniControl } from "@/compone
 import { OfflineMode } from "@/components/app/OfflineMode";
 import { broadcastRefresh, markRemoteRefresh, onSyncEvent, startAdminSync } from "@/lib/admin-sync";
 import { openStudentScreen, prefetchStudentScreen } from "@/lib/tela-aluno";
+import { releaseTurnstileSmart, warmAgentProbe } from "@/lib/turnstile-release";
 
 export function useSignOut() {
   const queryClient = useQueryClient();
@@ -76,36 +77,27 @@ export function AppShell() {
   const [releasingTurnstile, setReleasingTurnstile] = useState(false);
   const [showMessages, setShowMessages] = useState(false);
 
-  useEffect(() => { prefetchStudentScreen(); }, []);
+  useEffect(() => { prefetchStudentScreen(); warmAgentProbe(); }, []);
 
   const releaseTurnstile = async () => {
     if (releasingTurnstile) return;
     setReleasingTurnstile(true);
-    // Comando a catraca PRIMEIRO, sem esperar janela nenhuma: abrir/focar a
-    // tela do aluno antes segurava o clique e a mensagem ficava na tela.
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 4000);
-    const command = fetch("http://127.0.0.1:3001/liberar", {
-      method: "POST",
-      cache: "no-store",
-      signal: controller.signal,
-    });
-    // Janela unica da tela do aluno: reaproveita a existente sem recarregar
-    // e sem roubar o foco da recepcao a cada clique.
     try {
-      if (!openStudentScreen()) toast.warning("O Chrome bloqueou a janela da tela do aluno. Permita janelas pop-up para este site e clique em LIBERAR CATRACA de novo.", { duration: 3000 });
-    } catch { /* a liberacao continua mesmo sem a janela */ }
-    try {
-      const response = await command;
-      const result = (await response.json().catch(() => ({}))) as { ok?: boolean; message?: string };
-      if (!response.ok || !result.ok) {
-        throw new Error(result.message || "O agente local não conseguiu enviar o comando à catraca.");
+      // Na recepção: caminho de sempre, comando direto ao agente e janela
+      // única da tela do aluno no monitor 2. Em outro aparelho (celular do
+      // administrador): pedido para a recepção liberar, sem abrir tela de
+      // câmera aqui e sem pedir agente local neste aparelho.
+      const result = await releaseTurnstileSmart(() => {
+        if (!openStudentScreen()) toast.warning("O Chrome bloqueou a janela da tela do aluno. Permita janelas pop-up para este site e clique em LIBERAR CATRACA de novo.", { duration: 3000 });
+      });
+      if (result.mode === "remote" && !result.confirmed) {
+        toast.warning("Pedido enviado, mas a recepção ainda não confirmou. Confira o computador e o agente da recepção ligados.", { duration: 5000 });
+      } else {
+        toast.success(result.mode === "remote" ? "Catraca liberada pela recepção." : "Catraca liberada.", { duration: 2000 });
       }
-      toast.success("Catraca liberada.", { duration: 1500 });
     } catch (error) {
-      toast.error(error instanceof Error && error.name !== "AbortError" ? error.message : "O agente local não respondeu. Confira se a janela preta do agente está aberta.", { duration: 4000 });
+      toast.error(error instanceof Error ? error.message : "Não foi possível liberar a catraca.", { duration: 4000 });
     } finally {
-      window.clearTimeout(timeout);
       setReleasingTurnstile(false);
     }
   };

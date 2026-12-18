@@ -92,6 +92,18 @@ export function startAdminSync() {
   }
   channel.subscribe((status) => {
     joined = status === "SUBSCRIBED";
+    // Canal caiu (internet oscilou, aparelho dormiu): reconectar sozinho
+    // em vez de ficar mudo até recarregar a página — era um dos motivos de
+    // a mensagem do celular não chegar à recepção.
+    if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+      const dead = channel;
+      channel = null;
+      started = false;
+      window.setTimeout(() => {
+        if (dead) void supabase.removeChannel(dead).catch(() => undefined);
+        startAdminSync();
+      }, 3000);
+    }
   });
 }
 
@@ -115,6 +127,39 @@ export function sendSyncEvent(event: SyncEvent, payload: Record<string, unknown>
 
 export function syncJoined(): boolean {
   return joined;
+}
+
+/**
+ * Envio com confirmação do canal: espera a conexão ficar pronta (o clique
+ * logo ao abrir o aplicativo no celular caía no vazio) e só considera
+ * enviado quando o canal confirma o recebimento. Tenta duas vezes.
+ */
+export async function sendSyncEventAsync(
+  event: SyncEvent,
+  payload: Record<string, unknown>,
+  waitMs = 6000,
+): Promise<boolean> {
+  startAdminSync();
+  const deadline = Date.now() + waitMs;
+  while ((!channel || !joined) && Date.now() < deadline) {
+    await new Promise((resolve) => window.setTimeout(resolve, 150));
+  }
+  if (!channel || !joined) return false;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const status = await channel.send({
+        type: "broadcast",
+        event,
+        payload: { ...payload, origin: syncDeviceId(), sentAt: Date.now() },
+      });
+      if (status === "ok") return true;
+    } catch {
+      /* tenta de novo abaixo */
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 800));
+    if (!channel || !joined) return false;
+  }
+  return false;
 }
 
 // "refresh": avisa os outros aparelhos para atualizarem as telas depois de

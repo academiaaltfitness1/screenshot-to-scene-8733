@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { synthesizeSpeech } from "@/lib/tts.functions";
 import { useStaff } from "@/hooks/use-staff";
-import { onSyncEvent, sendSyncEvent, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
+import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio } from "@/assets/vozes";
 
 let currentAudio: HTMLAudioElement | null = null;
@@ -387,27 +387,35 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       return;
     }
     const commandId = `${syncDeviceId()}-${Date.now()}`;
-    const sent = sendSyncEvent("voice", { ...cmd, commandId, volume });
-    if (!sent) {
-      executeRef.current({ ...cmd, commandId: "local", volume });
-      toast.warning("Sem conexão com a recepção agora: a mensagem tocou neste aparelho.");
-      return;
-    }
     toast.success("Enviando para o alto-falante da academia...");
-    const fallback = window.setTimeout(() => {
-      pendingAcksRef.current.delete(commandId);
-      executeRef.current({ ...cmd, commandId: "local", volume });
-      toast.warning("A recepção não confirmou (ALT aberto lá?): a mensagem tocou neste aparelho.");
-    }, 3000);
+    let acked = false;
     pendingAcksRef.current.set(commandId, () => {
-      window.clearTimeout(fallback);
+      acked = true;
       toast.success("Tocando no alto-falante da academia.");
     });
+    // Reenvia o mesmo comando (a recepção reconhece o commandId e não fala
+    // duas vezes) até ela confirmar: clique logo ao abrir o aplicativo ou
+    // oscilação de internet não perde mais a mensagem. Só depois de ~12s
+    // sem confirmação é que toca neste aparelho, avisando o que conferir.
+    void (async () => {
+      for (let attempt = 0; attempt < 4 && !acked; attempt++) {
+        await sendSyncEventAsync("voice", { ...cmd, commandId, volume });
+        if (acked) return;
+        await new Promise((resolve) => window.setTimeout(resolve, 3000));
+      }
+      if (acked) return;
+      pendingAcksRef.current.delete(commandId);
+      executeRef.current({ ...cmd, commandId: "local", volume });
+      toast.warning(
+        "A recepção não confirmou: confira o ALT aberto e atualizado (Ctrl+F5) no computador da recepção. A mensagem tocou neste aparelho.",
+        { duration: 6000 },
+      );
+    })();
   };
   const speakPresetRouted = (preset: Preset) =>
     speakRouted({ kind: "preset", presetId: preset.id, text: preset.text });
   const stopRouted = () => {
-    if (!speakerHereRef.current && isAdminRef.current) sendSyncEvent("voice-stop", {});
+    if (!speakerHereRef.current && isAdminRef.current) void sendSyncEventAsync("voice-stop", {});
     stopGymVoice();
   };
 
@@ -429,7 +437,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       if (mine) sendSyncEvent("speaker-heartbeat", {});
     };
     void evaluateSpeaker();
-    const speakerTimer = window.setInterval(() => { void evaluateSpeaker(); }, 10_000);
+    const speakerTimer = window.setInterval(() => { void evaluateSpeaker(); }, 5_000);
     const onlineTimer = window.setInterval(() => {
       if (!cancelled) setSpeakerOnline(speakerHereRef.current || Date.now() - lastSpeakerSeenRef.current < 25_000);
     }, 5000);
@@ -441,10 +449,14 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     const offVoice = onSyncEvent("voice", (payload) => {
       if (!speakerHereRef.current) return;
       const cmd = payload as unknown as VoiceCommand;
-      if (!cmd.commandId || seenCommandsRef.current.includes(cmd.commandId)) return;
+      if (!cmd.commandId) return;
+      // Confirma antes de falar e também no reenvio do mesmo comando (sem
+      // falar de novo): o celular para de reenviar assim que souber que a
+      // recepção recebeu.
+      void sendSyncEventAsync("voice-ack", { commandId: cmd.commandId });
+      if (seenCommandsRef.current.includes(cmd.commandId)) return;
       seenCommandsRef.current = [...seenCommandsRef.current.slice(-19), cmd.commandId];
-      executeRef.current(cmd);
-      sendSyncEvent("voice-ack", { commandId: cmd.commandId });
+      try { executeRef.current(cmd); } catch { /* a confirmação já foi enviada */ }
     });
     const offAck = onSyncEvent("voice-ack", (payload) => {
       const id = String(payload["commandId"] ?? "");
