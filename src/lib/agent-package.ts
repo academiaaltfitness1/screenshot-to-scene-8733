@@ -96,12 +96,16 @@ $ErrorActionPreference="Stop"
 function Registrar([string]$msg) {
  try { Add-Content -LiteralPath $LogPath -Value ("["+(Get-Date -Format "dd/MM/yyyy, HH:mm:ss")+"] "+$msg) } catch {}
 }
-# Leitura simples, como a que ja funcionava: abre UMA porta so.
-# 1) A porta preferida (COM11) se ela ainda existe no Windows.
-# 2) Se ela sumiu (adaptador USB trocou de porta), usa a unica porta COM
-#    USB-serial que houver. Nunca abre varias portas ao mesmo tempo nem
-#    segura porta de outro programa: isso deixava o teclado morto tambem
-#    no SCA. Se nao houver porta clara, avisa para conferir o cabo USB.
+# Leitura simples, como a que ja funcionava: abre UMA porta so por vez.
+# 1) Porta ja identificada pela digitacao fisica (sko12-porta.txt), a
+#    preferida (COM11) ou a unica USB-serial clara: usa direto, como antes.
+# 2) Se a COM11 sumiu e restaram portas sem identificacao clara (ex.:
+#    COM3, COM4, COM1, COM5, COM10), procura o teclado nelas UMA POR VEZ,
+#    em rodizio curto: abre uma, escuta alguns segundos e fecha antes de
+#    tentar a proxima. Nunca segura varias portas nem fecha programa de
+#    outro sistema. A primeira digitacao fisica (digito ou tecla verde)
+#    identifica a porta certa, que fica salva em sko12-porta.txt.
+# Porta ocupada por outro programa simplesmente nao abre e e pulada.
 $nomes = @([System.IO.Ports.SerialPort]::GetPortNames())
 $descricoes = @{}
 try {
@@ -111,67 +115,120 @@ try {
   }
  }
 } catch {}
-$escolhida = $null
-if ($nomes -contains $SerialPort) {
- $escolhida = $SerialPort
- Registrar ("Porta preferida "+$SerialPort+" encontrada; usando somente ela, como antes.")
-} else {
- $semBluetooth = @($nomes | Where-Object { [string]$descricoes[$_] -notmatch 'Bluetooth' })
- $usb = @($semBluetooth | Where-Object { [string]$descricoes[$_] -match 'USB|CH340|CH341|CP210|FTDI|Prolific|Silicon Labs' })
- if ($usb.Count -eq 1) { $escolhida = $usb[0] }
- elseif ($semBluetooth.Count -eq 1) { $escolhida = $semBluetooth[0] }
- if ($escolhida) {
-  Registrar ("Porta preferida "+$SerialPort+" nao existe mais; usando a unica porta serial encontrada: "+$escolhida+". "+[string]$descricoes[$escolhida])
- } else {
-  Registrar ("Nenhuma porta serial clara do teclado. Portas COM no Windows: "+($(if ($nomes.Count) { $nomes -join ", " } else { "nenhuma" }))+". Confira o cabo USB do SKO-12.")
-  Write-Output ("SKO12_SERIAL_SEM_PORTA: nenhuma porta serial clara (COM no Windows: "+($(if ($nomes.Count) { $nomes -join "," } else { "nenhuma" }))+")")
-  exit 1
- }
+$arquivoPorta = Join-Path $PSScriptRoot "sko12-porta.txt"
+$portaSalva = ""
+try { $portaSalva = (Get-Content -LiteralPath $arquivoPorta -Raw -ErrorAction SilentlyContinue).Trim().ToUpper() } catch {}
+$semBluetooth = @($nomes | Where-Object { [string]$descricoes[$_] -notmatch 'Bluetooth' } | Sort-Object { [int]($_ -replace '\D','') })
+$usb = @($semBluetooth | Where-Object { [string]$descricoes[$_] -match 'USB|CH340|CH341|CP210|FTDI|Prolific|Silicon Labs' })
+$direta = $null
+if ($portaSalva -and ($nomes -contains $portaSalva)) { $direta = $portaSalva }
+elseif ($nomes -contains $SerialPort) { $direta = $SerialPort }
+elseif ($usb.Count -eq 1) { $direta = $usb[0] }
+$candidatas = @()
+foreach ($c in @($portaSalva,$SerialPort) + $usb + $semBluetooth) {
+ if ($c -and ($nomes -contains $c) -and ($candidatas -notcontains $c)) { $candidatas += $c }
 }
-$porta = New-Object System.IO.Ports.SerialPort($escolhida,$Baud,[System.IO.Ports.Parity]::$Parity,8,[System.IO.Ports.StopBits]::One)
-$porta.DtrEnable = $true
-$porta.RtsEnable = $true
-$porta.ReadTimeout = 500
-try {
- $porta.Open()
-} catch {
- Registrar ("Nao abriu "+$escolhida+": "+$_.Exception.Message)
- Write-Output ("SKO12_SERIAL_ERRO: "+$escolhida+" nao abriu ("+$_.Exception.Message+")")
+if ($candidatas.Count -eq 0) {
+ Registrar ("Nenhuma porta serial no Windows. Confira o cabo USB do SKO-12.")
+ Write-Output ("SKO12_SERIAL_SEM_PORTA: nenhuma porta serial (COM no Windows: "+($(if ($nomes.Count) { $nomes -join "," } else { "nenhuma" }))+")")
  exit 1
 }
-Registrar ("SKO-12 serial aberto em "+$escolhida+" "+$Baud+" bps paridade "+$Parity+".")
-Write-Output ("SKO12_SERIAL_ABERTO "+$escolhida)
-$buffer = ""
-$ultimo = Get-Date
+$script:buffer = ""
+$script:ultimo = Get-Date
+$script:escolhida = $null
+function ProcessarByte([int]$b) {
+ $script:ultimo = Get-Date
+ $hex = "{0:X2}" -f $b
+ $chr = if ($b -ge 32 -and $b -le 126) { [char]$b } else { "." }
+ Registrar ("Byte recebido na "+$script:escolhida+": 0x"+$hex+" ("+$b+") '"+$chr+"'")
+ if ($b -ge 48 -and $b -le 57) { $script:buffer += [char]$b }
+ elseif ($b -eq 13 -or $b -eq 10 -or $chr -eq "#" -or $chr -eq "E") {
+  if ($script:buffer.Length -gt 0) {
+   Registrar ("Confirmacao recebida na "+$script:escolhida+" (tecla verde, byte 0x"+$hex+"). Matricula digitada.")
+   try { Invoke-RestMethod -Uri ("http://127.0.0.1:"+$AgentPort+"/identificar") -Method Post -ContentType "application/json" -Body (@{credential=$script:buffer;source="sko12-serial"} | ConvertTo-Json) | Out-Null } catch { Registrar ("Falha ao enviar ao agente: "+$_.Exception.Message) }
+   $script:buffer = ""
+  }
+ }
+ elseif ($chr -eq "*" -or $b -eq 8 -or $b -eq 27) { $script:buffer = ""; Registrar ("Buffer limpo pela tecla de correcao.") }
+}
+function AbrirPorta([string]$nome) {
+ $sp = New-Object System.IO.Ports.SerialPort($nome,$Baud,[System.IO.Ports.Parity]::$Parity,8,[System.IO.Ports.StopBits]::One)
+ $sp.DtrEnable = $true
+ $sp.RtsEnable = $true
+ $sp.ReadTimeout = 500
+ $sp.Open()
+ return $sp
+}
+$porta = $null
+if ($direta) {
+ try {
+  $porta = AbrirPorta $direta
+  $script:escolhida = $direta
+  Registrar ("Porta "+$direta+" aberta direto (salva, preferida ou unica USB-serial clara). "+[string]$descricoes[$direta])
+ } catch {
+  Registrar ("Porta direta "+$direta+" nao abriu ("+$_.Exception.Message+"); procurando nas outras, uma por vez.")
+  $porta = $null
+ }
+}
+if (-not $porta) {
+ Registrar ("Procurando o teclado uma porta por vez, nesta ordem: "+($candidatas -join ", ")+". Digite a matricula no teclado fisico e aperte a tecla verde para identificar a porta.")
+ Write-Output ("SKO12_SERIAL_PROCURANDO "+($candidatas -join ","))
+ while (-not $porta) {
+  foreach ($c in $candidatas) {
+   $tentativa = $null
+   try { $tentativa = AbrirPorta $c } catch {
+    Registrar ("Porta "+$c+" nao abriu, pulando sem segurar nada: "+$_.Exception.Message)
+    continue
+   }
+   Registrar ("Escutando a "+$c+" por alguns segundos, esperando digitacao no teclado fisico.")
+   $limite = (Get-Date).AddSeconds(12)
+   $achou = $false
+   while ((Get-Date) -lt $limite -and -not $achou) {
+    if ($tentativa.BytesToRead -gt 0) {
+     $b = $tentativa.ReadByte()
+     if (($b -ge 48 -and $b -le 57) -or $b -eq 13 -or $b -eq 10 -or $b -eq 35) {
+      $script:escolhida = $c
+      $porta = $tentativa
+      $achou = $true
+      try { Set-Content -LiteralPath $arquivoPorta -Value $c -Encoding ASCII } catch {}
+      Registrar ("Teclado identificado pela digitacao fisica na "+$c+"; porta salva em sko12-porta.txt.")
+      Write-Output ("SKO12_SERIAL_IDENTIFICADO "+$c)
+      ProcessarByte $b
+     } else {
+      Registrar ("Byte ignorado na "+$c+" durante a procura (nao e digito nem tecla verde): "+$b)
+     }
+    } else { Start-Sleep -Milliseconds 30 }
+   }
+   if (-not $achou) {
+    try { $tentativa.Close() } catch {}
+    Registrar ("Nada digitado na "+$c+"; fechada e tentando a proxima.")
+   }
+   if ($porta) { break }
+  }
+  if (-not $porta) {
+   Registrar ("Rodizio completo sem digitacao; recomecando a procura. Confira o cabo USB e digite no teclado fisico.")
+   Write-Output ("SKO12_SERIAL_PROCURANDO "+($candidatas -join ","))
+  }
+ }
+}
+Registrar ("SKO-12 serial aberto em "+$script:escolhida+" "+$Baud+" bps paridade "+$Parity+".")
+Write-Output ("SKO12_SERIAL_ABERTO "+$script:escolhida)
 try {
  while ($porta.IsOpen) {
   $leu = $false
   while ($porta.BytesToRead -gt 0) {
-   $b = $porta.ReadByte()
    $leu = $true
-   $ultimo = Get-Date
-   $hex = "{0:X2}" -f $b
-   $chr = if ($b -ge 32 -and $b -le 126) { [char]$b } else { "." }
-   Registrar ("Byte recebido na "+$escolhida+": 0x"+$hex+" ("+$b+") '"+$chr+"'")
-   if ($b -ge 48 -and $b -le 57) { $buffer += [char]$b }
-   elseif ($b -eq 13 -or $b -eq 10 -or $chr -eq "#" -or $chr -eq "E") {
-    if ($buffer.Length -gt 0) {
-     Registrar ("Confirmacao recebida na "+$escolhida+" (tecla verde, byte 0x"+$hex+"). Matricula digitada: "+$buffer)
-     try { Invoke-RestMethod -Uri ("http://127.0.0.1:"+$AgentPort+"/identificar") -Method Post -ContentType "application/json" -Body (@{credential=$buffer;source="sko12-serial"} | ConvertTo-Json) | Out-Null } catch { Registrar ("Falha ao enviar ao agente: "+$_.Exception.Message) }
-     $buffer = ""
-    }
-   }
-   elseif ($chr -eq "*" -or $b -eq 8 -or $b -eq 27) { $buffer = ""; Registrar ("Buffer limpo pela tecla de correcao.") }
+   ProcessarByte ($porta.ReadByte())
   }
   # Sem envio automatico por tempo: so a tecla verde de confirmacao envia.
-  if ($buffer.Length -gt 0 -and ((Get-Date)-$ultimo).TotalMilliseconds -gt 20000) {
-   Registrar ("Digitacao abandonada limpa sem confirmacao (tecla verde nao apertada): "+$buffer)
-   $buffer = ""
+  if ($script:buffer.Length -gt 0 -and ((Get-Date)-$script:ultimo).TotalMilliseconds -gt 20000) {
+   Registrar ("Digitacao abandonada limpa sem confirmacao (tecla verde nao apertada).")
+   $script:buffer = ""
   }
   if (-not $leu) { Start-Sleep -Milliseconds 30 }
  }
- Registrar ("ERRO serial: a porta "+$escolhida+" fechou.")
- Write-Output ("SKO12_SERIAL_SEM_PORTA: a porta "+$escolhida+" fechou")
+ Registrar ("ERRO serial: a porta "+$script:escolhida+" fechou.")
+ Write-Output ("SKO12_SERIAL_SEM_PORTA: a porta "+$script:escolhida+" fechou")
  exit 1
 } catch {
  Registrar ("ERRO serial: "+$_.Exception.Message)
@@ -358,7 +415,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-serial-30";
+export const AGENT_BUILD = "sko12-serial-31";
 
 export const OUTDATED_AGENT_MESSAGE =
   "O agente aberto na recepção é uma versão antiga e ainda não captura as matrículas do SKO-12 em segundo plano. " +

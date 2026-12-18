@@ -30,7 +30,7 @@ var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
 var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-30";
+var AGENT_BUILD = "sko12-serial-31";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -905,6 +905,7 @@ var sko12SerialProximaTentativa = 0;
 var sko12SerialDetalhe = "";
 var sko12SerialPortaAtual = null;
 var sko12SerialSemPorta = false;
+var sko12SerialProcurando = false;
 function sko12SerialStatus() {
   return {
     modo: sko12Modo,
@@ -913,6 +914,7 @@ function sko12SerialStatus() {
     baud: Number(CONFIG.sko12_baud_rate || 9600),
     lendo: !!sko12SerialChild && sko12SerialChild.exitCode === null,
     aberto: sko12SerialAberto,
+    procurando: sko12SerialProcurando,
     erro: sko12SerialError,
     tentativas: sko12SerialTentativas,
     proxima_tentativa_seg: sko12SerialProximaTentativa > Date.now()
@@ -990,6 +992,7 @@ function sko12IniciarSerial(callback) {
     sko12SerialDetalhe = "";
     sko12SerialPortaAtual = null;
     sko12SerialSemPorta = false;
+    sko12SerialProcurando = false;
     var saida = "";
     var tratarSaida = function (chunk) {
       saida += String(chunk || "");
@@ -1000,6 +1003,7 @@ function sko12IniciarSerial(callback) {
         if (!linha) return;
         if (linha.indexOf("SKO12_SERIAL_ABERTO") >= 0) {
           sko12SerialAberto = true;
+          sko12SerialProcurando = false;
           sko12SerialError = null;
           sko12SerialTentativas = 0;
           sko12SerialProximaTentativa = 0;
@@ -1010,6 +1014,17 @@ function sko12IniciarSerial(callback) {
         } else if (linha.indexOf("SKO12_SERIAL_IDENTIFICADO") >= 0) {
           sko12SerialPortaAtual = linha.replace(/^.*SKO12_SERIAL_IDENTIFICADO\s*/, "").trim() || sko12SerialPortaAtual;
           log("SKO-12 modo ALT: teclado identificado pela digitacao fisica na porta " + sko12SerialPortaAtual + ".");
+        } else if (linha.indexOf("SKO12_SERIAL_PROCURANDO") >= 0) {
+          /* COM11 sumiu e as portas restantes nao tem identificacao clara:
+           * o leitor testa uma por vez, em rodizio curto, sem segurar porta
+           * de outro programa. A digitacao fisica identifica a certa. */
+          sko12SerialProcurando = true;
+          sko12SerialError = "Procurando o teclado nas portas " +
+            linha.replace(/^.*SKO12_SERIAL_PROCURANDO\s*/, "").trim() +
+            ", uma por vez. Digite a matricula no teclado fisico SKO-12 e aperte a tecla verde; " +
+            "se nao reconhecer de primeira, digite de novo. Confira tambem o cabo USB bem encaixado.";
+          log("SKO-12 modo ALT: " + sko12SerialError);
+          responder({ ok: true, modo: "alt", procurando: true, message: sko12SerialError });
         } else if (linha.indexOf("SKO12_SERIAL_SEM_PORTA") >= 0) {
           sko12SerialSemPorta = true;
           sko12SerialDetalhe = linha.replace(/^.*SKO12_SERIAL_SEM_PORTA:\s*/, "").slice(0, 220);
@@ -1034,6 +1049,7 @@ function sko12IniciarSerial(callback) {
       if (sko12SerialChild === child) sko12SerialChild = null;
       var estavaAberto = sko12SerialAberto;
       sko12SerialAberto = false;
+      sko12SerialProcurando = false;
       sko12SerialPortaAtual = null;
       if (sko12Modo !== "alt") return;
       sko12SerialTentativas += 1;
@@ -1043,7 +1059,7 @@ function sko12IniciarSerial(callback) {
       sko12SerialProximaTentativa = Date.now() + esperaSeg * 1000;
       sko12SerialError = sko12SerialSemPorta
         ? "Nenhuma porta serial do teclado foi encontrada no Windows: a porta " +
-          String(CONFIG.sko12_port || "COM11") + " sumiu e nenhuma outra porta COM USB respondeu" +
+          String(CONFIG.sko12_port || "COM11") + " sumiu e nenhuma porta serial foi encontrada" +
           (sko12SerialDetalhe ? " (" + sko12SerialDetalhe + ")" : "") +
           ". Confira primeiro o cabo USB do SKO-12, bem encaixado no teclado e no computador. " +
           "O agente procura de novo sozinho em " + esperaSeg + "s e detecta a porta nova automaticamente quando o cabo voltar."
@@ -1083,6 +1099,7 @@ function sko12ModoSca(callback) {
   sko12SerialProximaTentativa = 0;
   sko12SerialError = null;
   sko12SerialAberto = false;
+  sko12SerialProcurando = false;
   sko12SerialPortaAtual = null;
   sko12SerialSemPorta = false;
   if (sko12SerialChild && sko12SerialChild.exitCode === null) {

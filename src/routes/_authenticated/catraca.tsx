@@ -155,7 +155,7 @@ function CatracaPage() {
   // abrir (ocupada pelo SCA ou por outra copia do agente), a tela avisa o
   // que fazer em vez de o teclado simplesmente nao responder.
   const [sko12Serial, setSko12Serial] = useState<{
-    modo?: string; aberto?: boolean; lendo?: boolean; erro?: string | null; porta?: string;
+    modo?: string; aberto?: boolean; lendo?: boolean; procurando?: boolean; erro?: string | null; porta?: string;
     proxima_tentativa_seg?: number;
   } | null>(null);
   // Regra de acessos por dia (fica no agente local da recepcao):
@@ -801,7 +801,8 @@ function CatracaPage() {
                   const result = await response.json().catch(() => ({}));
                   if (isOutdatedAgent(result)) throw new Error(OUTDATED_AGENT_MESSAGE);
                   if (!response.ok || !result.ok) throw new Error(result.message || "Não foi possível assumir o teclado.");
-                  toast.success("Teclado SKO-12 agora está no ALT FITNESS. Digite a matrícula no teclado de senhas.");
+                  if (result.procurando) toast.info(result.message || "Procurando o teclado: digite a matrícula no teclado físico e aperte a tecla verde.", { duration: 12000 });
+                  else toast.success("Teclado SKO-12 agora está no ALT FITNESS. Digite a matrícula no teclado de senhas.");
                 } catch (error) {
                   toast.error(error instanceof Error ? error.message : "Não foi possível assumir o teclado.");
                 }
@@ -832,7 +833,13 @@ function CatracaPage() {
               Devolver teclado ao SCA
             </Button>
           </div>
-          {sko12Serial?.modo === "alt" && sko12Serial.erro && !sko12Serial.aberto && (
+          {sko12Serial?.modo === "alt" && sko12Serial.procurando && !sko12Serial.aberto && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+              <p className="font-bold">Procurando o teclado SKO-12</p>
+              <p className="mt-1">{sko12Serial.erro}</p>
+            </div>
+          )}
+          {sko12Serial?.modo === "alt" && sko12Serial.erro && !sko12Serial.aberto && !sko12Serial.procurando && (
             <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900" role="alert">
               <p className="font-bold">Teclado SKO-12 ainda não está lendo no ALT</p>
               <p className="mt-1">{sko12Serial.erro}</p>
