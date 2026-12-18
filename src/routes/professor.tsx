@@ -439,20 +439,16 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
   }
   return (
     <>
-      <Card title="Música tocando na academia" icon={Music}>
-        <p className="mb-3 text-sm text-zinc-400">
-          Aqui você vê a música que está tocando lá, troca, coloca outra e aumenta o volume.
-          Toca no computador da recepção; quem clicar muda, na hora.
-        </p>
-        <GymMusicRemote byName={me.name} />
-      </Card>
-
       <Card title="Check-ins dos parceiros" icon={BadgeCheck}>
         <PartnerCheckins validatorName={me.name} />
         <button onClick={() => void release()} disabled={releasing}
           className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-4 text-lg font-black text-black disabled:opacity-50">
           {releasing ? <Loader2 className="animate-spin" /> : <Unlock />} LIBERAR CATRACA
         </button>
+      </Card>
+
+      <Card title="Música da academia" icon={Music}>
+        <GymMusicRemote byName={me.name} />
       </Card>
 
       <Card title="Aulas de hoje" icon={CalendarClock}>

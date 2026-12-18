@@ -103,17 +103,15 @@ export function PartnerCheckins({ validatorName }: { validatorName: string }) {
   const todayLog = log.filter((row) => new Date(row.created_at).toDateString() === today);
 
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-zinc-400">
-        Um botão só: toque em <strong className="text-zinc-200">Validar check-in</strong> e confirme
-        o aluno. Validar sem sair do ALT só liga quando a integração oficial do parceiro for
-        aprovada; até lá, o botão abre direto a confirmação dele na conta da academia e, ao voltar,
-        o mesmo botão registra aqui. Depois é só liberar a catraca.
+    <div className="space-y-2">
+      <p className="text-xs text-zinc-400">
+        Um botão só por parceiro: <strong className="text-zinc-200">Validar check-in</strong>,
+        confirme o aluno e, ao voltar, o mesmo botão registra aqui. Depois, liberar a catraca.
       </p>
 
       <div className="grid gap-2 sm:grid-cols-3">
         {PARTNERS.map((partner) => (
-          <div key={partner.id} className="rounded-xl border border-white/15 bg-black p-3 text-white">
+          <div key={partner.id} className="rounded-xl border border-white/15 bg-black p-2.5 text-white">
             <p className="flex items-center gap-2 font-extrabold">
               <BadgeCheck className="text-[#facc15]" size={18} />
               {partner.label}
@@ -123,7 +121,7 @@ export function PartnerCheckins({ validatorName }: { validatorName: string }) {
               onClick={() => pending === partner.id ? void registerValidated(partner) : openValidation(partner)}
               disabled={registering !== null}
               className={
-                "mt-3 flex w-full items-center justify-center gap-2 rounded-lg p-3 font-black disabled:opacity-50 " +
+                "mt-2 flex w-full items-center justify-center gap-2 rounded-lg p-2.5 font-black disabled:opacity-50 " +
                 (pending === partner.id ? "bg-emerald-400 text-black" : "bg-[#facc15] text-black")
               }
             >
@@ -141,12 +139,12 @@ export function PartnerCheckins({ validatorName }: { validatorName: string }) {
         ))}
       </div>
 
-      <div className="rounded-xl border border-white/10 bg-black/60 p-3 text-white">
+      <div className="rounded-xl border border-white/10 bg-black/60 p-2.5 text-white">
         <p className="text-sm font-bold">
           Validados hoje no ALT: {todayLog.length}
         </p>
         {todayLog.length > 0 ? (
-          <ul className="mt-2 space-y-1 text-sm text-zinc-300">
+          <ul className="mt-1 max-h-28 space-y-1 overflow-y-auto text-sm text-zinc-300">
             {todayLog.slice(0, 8).map((row) => (
               <li key={row.id} className="flex flex-wrap gap-x-2">
                 <span className="font-bold text-[#facc15]">

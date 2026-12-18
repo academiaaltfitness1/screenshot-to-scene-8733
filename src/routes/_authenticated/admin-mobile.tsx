@@ -105,14 +105,13 @@ function AdminMobile() {
           <GymMessages defaultOpen onClose={() => setShowMessages(false)} />
         </div>
       </div>
-      <section>
-        <h2 className="mb-2 text-lg font-extrabold text-[#facc15]">Música tocando na academia</h2>
-        <p className="mb-2 text-sm text-zinc-400">Veja a música que está tocando lá, troque, coloque outra e aumente o volume daqui.</p>
-        <GymMusicRemote byName={staff?.name ?? "Administrador"} />
-      </section>
-      <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
-        <h2 className="mb-3 text-lg font-extrabold text-[#facc15]">Check-ins dos parceiros</h2>
+      <section className="rounded-xl border border-white/10 bg-[#151515] p-3">
+        <h2 className="mb-2 text-lg font-extrabold text-[#facc15]">Check-ins dos parceiros</h2>
         <PartnerCheckins validatorName={staff?.name ?? "Administrador"} />
+      </section>
+      <section>
+        <h2 className="mb-2 text-lg font-extrabold text-[#facc15]">Música da academia</h2>
+        <GymMusicRemote byName={staff?.name ?? "Administrador"} />
       </section>
       <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {can("alunos") && <article className="rounded-xl border border-white/10 bg-[#151515] p-3"><Users className="mb-2 text-[#facc15]"/><strong className="text-2xl">{stats?.students ?? "—"}</strong><p className="text-xs text-zinc-400">Alunos ativos</p></article>}

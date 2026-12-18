@@ -3,6 +3,7 @@ import {
   DEFAULT_PLAYLISTS,
   addTrackToPlaylist,
   createPlaylist,
+  deletePlaylist,
   ensurePlaylists,
   removeFromQueue,
   removeTrackFromPlaylist,
@@ -61,6 +62,21 @@ describe("playlists da academia", () => {
     playlists = createPlaylist(playlists, { id: "pl-1", name: "Muay Thai" }, "Professor");
     playlists = createPlaylist(playlists, { id: "pl-2", name: "muay thai" }, "Administrador");
     expect(playlists.filter((p) => p.name.toLowerCase() === "muay thai")).toHaveLength(1);
+  });
+
+  it("excluir playlist inteira tira ela e não volta sozinha", () => {
+    let playlists = ensurePlaylists(baseState()).playlists;
+    playlists = deletePlaylist(playlists, "sertanejo");
+    playlists = deletePlaylist(playlists, "funk-treino");
+    expect(playlists.map((p) => p.id)).toEqual(["treino-academia", "rock-treino"]);
+    // Excluiu todas: lista vazia inicializada é respeitada, sem padrão voltar.
+    const empty = ensurePlaylists(
+      baseState({ playlists: [], playlistsInitialized: true }),
+    );
+    expect(empty.playlists).toEqual([]);
+    // Aparelho atrasado adicionando numa playlist excluída não a ressuscita.
+    const after = addTrackToPlaylist(playlists, "sertanejo", track("x"), "Professor");
+    expect(after.map((p) => p.id)).toEqual(["treino-academia", "rock-treino"]);
   });
 
   it("fila mostra o que vai tocar em seguida e excluir não corta a atual", () => {

@@ -31,6 +31,12 @@ export interface MusicState {
   at: number;
   playlists: GymPlaylist[];
   activePlaylistId: string;
+  /**
+   * true depois que as playlists padrão já foram criadas uma vez. Sem isso,
+   * excluir todas (sertanejo, funk etc.) faria as padrão voltarem sozinhas
+   * na próxima abertura — lista vazia de propósito tem que ser respeitada.
+   */
+  playlistsInitialized?: boolean;
 }
 
 /** As playlists que já existiam como atalhos, agora de verdade. */
@@ -43,12 +49,22 @@ export const DEFAULT_PLAYLISTS: GymPlaylist[] = [
 
 export function ensurePlaylists(state: MusicState): MusicState {
   if (Array.isArray(state.playlists) && state.playlists.length > 0) {
-    return { ...state, activePlaylistId: state.activePlaylistId ?? "" };
+    return {
+      ...state,
+      activePlaylistId: state.activePlaylistId ?? "",
+      playlistsInitialized: true,
+    };
+  }
+  // Lista vazia já inicializada = ele excluiu todas de propósito.
+  // Não recria as padrão.
+  if (state.playlistsInitialized) {
+    return { ...state, playlists: [], activePlaylistId: state.activePlaylistId ?? "" };
   }
   return {
     ...state,
     playlists: DEFAULT_PLAYLISTS.map((p) => ({ ...p, tracks: [...p.tracks] })),
     activePlaylistId: state.activePlaylistId ?? "",
+    playlistsInitialized: true,
   };
 }
 
@@ -63,19 +79,19 @@ export function createPlaylist(
   return [...playlists, { id: playlist.id, name, tracks: [], updatedBy: by }];
 }
 
-/** Inclui a música na playlist (sem duplicar). Vale para todo mundo. */
+/**
+ * Inclui a música na playlist (sem duplicar). Vale para todo mundo.
+ * Playlist que não existe (excluída) NÃO é recriada: um aparelho atrasado
+ * adicionando nela não pode ressuscitar a playlist que ele excluiu.
+ */
 export function addTrackToPlaylist(
   playlists: GymPlaylist[],
   playlistId: string,
   track: MusicTrack,
   by: string,
-  playlistName?: string,
 ): GymPlaylist[] {
-  const exists = playlists.some((p) => p.id === playlistId);
-  const base = exists
-    ? playlists
-    : createPlaylist(playlists, { id: playlistId, name: playlistName ?? "Playlist da academia" }, by);
-  return base.map((p) => {
+  if (!playlists.some((p) => p.id === playlistId)) return playlists;
+  return playlists.map((p) => {
     if (p.id !== playlistId) return p;
     if (p.tracks.some((t) => t.id === track.id)) return p;
     return { ...p, tracks: [...p.tracks, track], updatedBy: by };
@@ -94,6 +110,11 @@ export function removeTrackFromPlaylist(
       ? { ...p, tracks: p.tracks.filter((t) => t.id !== trackId), updatedBy: by }
       : p,
   );
+}
+
+/** Exclui a playlist inteira. Vale para todo mundo e não volta sozinha. */
+export function deletePlaylist(playlists: GymPlaylist[], playlistId: string): GymPlaylist[] {
+  return playlists.filter((p) => p.id !== playlistId);
 }
 
 /**

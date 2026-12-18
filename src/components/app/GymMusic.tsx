@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  ChevronDown, ChevronUp, ListMusic, ListPlus, Loader2, Minus, Music, Pause, Play, Plus,
+  ChevronDown, ChevronUp, ListPlus, Loader2, Minus, Music, Pause, Play, Plus,
   Search, SkipBack, SkipForward, Trash2, Volume2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -11,7 +11,8 @@ import {
 import { isPhoneLike } from "@/lib/device";
 import { searchYoutubeVideos } from "@/lib/youtube.functions";
 import {
-  DEFAULT_PLAYLISTS, addTrackToPlaylist, createPlaylist, ensurePlaylists, removeFromQueue,
+  DEFAULT_PLAYLISTS, addTrackToPlaylist, createPlaylist, deletePlaylist, ensurePlaylists,
+  removeFromQueue,
   removeTrackFromPlaylist, upcomingQueue,
   type GymPlaylist, type MusicState, type MusicTrack,
 } from "@/lib/gym-music";
@@ -50,6 +51,7 @@ type MusicCommand =
   | { action: "add-to-playlist"; playlistId: string; playlistName: string; track: MusicTrack; by: string }
   | { action: "remove-from-playlist"; playlistId: string; trackId: string; by: string }
   | { action: "create-playlist"; playlistId: string; name: string; by: string }
+  | { action: "delete-playlist"; playlistId: string; by: string }
   | { action: "remove-from-queue"; queueIndex: number; by: string };
 
 const STATE_KEY = "alt-gym-music-v1";
@@ -58,7 +60,7 @@ const SPEAKER_MANUAL_KEY = "alt-speaker-manual";
 
 const EMPTY_STATE: MusicState = ensurePlaylists({
   enabled: false, queue: [], index: 0, playing: false, volume: 70, updatedBy: "", at: 0,
-  playlists: [], activePlaylistId: "",
+  playlists: [], activePlaylistId: "", playlistsInitialized: false,
 });
 
 function loadHostState(): MusicState {
@@ -194,7 +196,12 @@ export function GymMusicHost() {
       switch (cmd.action) {
         case "play": {
           const track = current.queue[current.index];
-          if (!track) return;
+          if (!track) {
+            // Ligar neste computador mesmo sem fila: confirma para todos
+            // que a recepção está conectada e pronta.
+            applyState({ ...current, enabled: true, playing: false, updatedBy: cmd.by });
+            return;
+          }
           applyState({ ...current, enabled: true, playing: true, updatedBy: cmd.by });
           if (ready) {
             try {
@@ -259,7 +266,7 @@ export function GymMusicHost() {
           applyState({
             ...current,
             playlists: addTrackToPlaylist(
-              current.playlists, cmd.playlistId, cmd.track, cmd.by, cmd.playlistName,
+              current.playlists, cmd.playlistId, cmd.track, cmd.by,
             ),
             updatedBy: cmd.by,
           });
@@ -290,6 +297,18 @@ export function GymMusicHost() {
             playlists: createPlaylist(
               current.playlists, { id: cmd.playlistId, name: cmd.name }, cmd.by,
             ),
+            updatedBy: cmd.by,
+          });
+          break;
+        case "delete-playlist":
+          // Exclui a playlist inteira para todo mundo; a música que está
+          // tocando não é cortada, só deixa de ser "esta playlist".
+          applyState({
+            ...current,
+            playlists: deletePlaylist(current.playlists, cmd.playlistId),
+            playlistsInitialized: true,
+            activePlaylistId:
+              current.activePlaylistId === cmd.playlistId ? "" : current.activePlaylistId,
             updatedBy: cmd.by,
           });
           break;
@@ -451,93 +470,165 @@ export function GymMusicHost() {
 }
 
 // ---------------------------------------------------------------------------
-// Controle remoto: app do professor, celular do administrador e tela de
-// Check-ins. Quem clicar muda a música da academia, na hora.
+// Controle remoto compacto: app do professor, celular do administrador e
+// tela de Check-ins. Abas curtas (Tocando · Playlists · Buscar · Fila) para
+// nada empurrar o check-in lá para baixo nem obrigar a rolar a tela toda.
+//
+// Regra de ouro da playlist: sucesso só depois que a recepção confirma no
+// estado que volta dela. Sem recepção conectada, avisa com clareza em vez
+// de dizer "adicionada" e a música não aparecer em lugar nenhum.
 // ---------------------------------------------------------------------------
 
-// As playlists que já existiam como atalhos viraram playlists de verdade
-// (ver DEFAULT_PLAYLISTS em @/lib/gym-music).
+type MusicTab = "tocando" | "playlists" | "buscar" | "fila";
 
 export function GymMusicRemote({ byName }: { byName: string }) {
   const search = useServerFn(searchYoutubeVideos);
   const [state, setState] = useState<MusicState | null>(null);
   const [lastSeenAt, setLastSeenAt] = useState(0);
+  const [now, setNow] = useState(Date.now());
+  const [tab, setTab] = useState<MusicTab>("tocando");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MusicTrack[]>([]);
   const [searching, setSearching] = useState(false);
+  const [busy, setBusy] = useState("");
   const [isReception, setIsReception] = useState(false);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState(DEFAULT_PLAYLISTS[0].id);
   const [expandedPlaylistId, setExpandedPlaylistId] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState("");
+  const [lastAddedTrackId, setLastAddedTrackId] = useState("");
   const [newPlaylistName, setNewPlaylistName] = useState("");
+  // Estado confirmado pela recepção (não o otimista desta tela).
+  const confirmedRef = useRef<MusicState | null>(null);
+  const lastSeenRef = useRef(0);
 
   useEffect(() => {
     startAdminSync();
+    const accept = (next: MusicState | undefined) => {
+      if (!next) return;
+      const ensured = ensurePlaylists(next);
+      confirmedRef.current = ensured;
+      lastSeenRef.current = Date.now();
+      setState(ensured);
+      setLastSeenAt(lastSeenRef.current);
+    };
     const off = onSyncEvent("music-state", (payload) => {
-      const next = payload["state"] as MusicState | undefined;
-      if (next) {
-        setState(ensurePlaylists(next));
-        setLastSeenAt(Date.now());
-      }
+      accept(payload["state"] as MusicState | undefined);
     });
     // Na recepção, o player avisa direto neste navegador.
     const onLocalState = (event: Event) => {
-      const next = (event as CustomEvent<MusicState>).detail;
-      if (next) {
-        setState(ensurePlaylists(next));
-        setLastSeenAt(Date.now());
-      }
+      accept((event as CustomEvent<MusicState>).detail);
     };
     window.addEventListener("alt-music-state", onLocalState);
     void sendSyncEventAsync("music-state-request", {});
     void isReceptionHere().then(setIsReception);
     const timer = window.setInterval(() => {
+      setNow(Date.now());
       void sendSyncEventAsync("music-state-request", {});
-    }, 20_000);
+    }, 10_000);
+    const tick = window.setInterval(() => setNow(Date.now()), 5_000);
     return () => {
       off();
       window.removeEventListener("alt-music-state", onLocalState);
       window.clearInterval(timer);
+      window.clearInterval(tick);
     };
   }, []);
 
-  const receptionOnline = Date.now() - lastSeenAt < 30_000;
+  const receptionOnline = lastSeenAt > 0 && now - lastSeenAt < 30_000;
+  const hasReception = state !== null && receptionOnline;
   const track = state?.queue[state.index];
-  const playlists: GymPlaylist[] = state?.playlists?.length ? state.playlists : DEFAULT_PLAYLISTS;
+  // Sem estado da recepção não inventa playlist: mostra o aviso e espera.
+  const playlists: GymPlaylist[] = state?.playlists ?? [];
   const selectedPlaylist =
     playlists.find((pl) => pl.id === selectedPlaylistId) ?? playlists[0];
   const upcoming = state ? upcomingQueue(state) : [];
 
-  // Mostra a mudança na hora neste aparelho; o computador da academia
-  // confirma em seguida e vale para todo mundo.
   const patchLocal = (fn: (current: MusicState) => MusicState) => {
     setState((current) => (current ? fn(ensurePlaylists(current)) : current));
   };
 
-  const send = async (command: MusicCommand) => {
-    // Na própria recepção o comando vale aqui mesmo; nos outros aparelhos
-    // vai pelo canal e a recepção executa, confirmando no estado.
+  const send = async (command: MusicCommand): Promise<boolean> => {
     window.dispatchEvent(new CustomEvent("alt-music-command", { detail: command }));
     const sent = await sendSyncEventAsync("music-command", { command });
-    if (!sent && !isReception) {
-      toast.error("Sem conexão com a recepção agora. Confira a internet e tente de novo.");
+    return sent || isReception;
+  };
+
+  /** Espera a recepção confirmar a mudança no estado que volta dela. */
+  const waitConfirmed = async (
+    predicate: (confirmed: MusicState) => boolean,
+    ms = 6_000,
+  ): Promise<boolean> => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      const confirmed = confirmedRef.current;
+      if (confirmed && predicate(confirmed)) return true;
+      await new Promise((resolve) => window.setTimeout(resolve, 200));
+    }
+    const confirmed = confirmedRef.current;
+    return Boolean(confirmed && predicate(confirmed));
+  };
+
+  const warnOffline = () => {
+    toast.error(
+      "Recepção não conectada: nada foi alterado. Na recepção, deixe o ALT aberto e a música ligada neste computador; aí tente de novo.",
+      { duration: 6000 },
+    );
+  };
+
+  /**
+   * Mexida em playlist com confirmação de verdade: mostra na hora nesta
+   * tela, mas só diz que deu certo quando a recepção confirma. Se não
+   * confirmar, volta ao estado confirmado e avisa — sem sucesso de faz
+   * de conta.
+   */
+  const playlistChange = async (opts: {
+    busyKey: string;
+    optimistic: (current: MusicState) => MusicState;
+    command: MusicCommand;
+    confirmed: (confirmed: MusicState) => boolean;
+    success: string;
+  }): Promise<boolean> => {
+    if (!hasReception) {
+      // Pode ser só o estado ainda chegando: pede de novo e espera um pouco
+      // antes de dizer que a recepção não está conectada.
+      void sendSyncEventAsync("music-state-request", {});
+      const deadline = Date.now() + 3_500;
+      while (Date.now() < deadline && Date.now() - lastSeenRef.current >= 30_000) {
+        await new Promise((resolve) => window.setTimeout(resolve, 200));
+      }
+      if (Date.now() - lastSeenRef.current >= 30_000 || !confirmedRef.current) {
+        warnOffline();
+        return false;
+      }
+    }
+    setBusy(opts.busyKey);
+    patchLocal(opts.optimistic);
+    try {
+      const sent = await send(opts.command);
+      const ok = sent && (await waitConfirmed(opts.confirmed));
+      if (!ok) {
+        if (confirmedRef.current) setState(confirmedRef.current);
+        toast.error(
+          "A recepção não confirmou a alteração, então ela não foi guardada. Confira o computador da recepção com o ALT aberto e tente de novo.",
+          { duration: 6000 },
+        );
+        return false;
+      }
+      toast.success(opts.success);
+      return true;
+    } finally {
+      setBusy("");
     }
   };
 
-  const runSearch = async (term: string, playAll = false) => {
+  const runSearch = async (term: string) => {
     const q = term.trim();
     if (q.length < 2 || searching) return;
     setSearching(true);
     try {
       const found = (await search({ data: { query: q, raw: true } })) as MusicTrack[];
-      if (playAll) {
-        if (found.length) {
-          await send({ action: "play-list", tracks: found, by: byName });
-          toast.success("Tocando na academia. Quem quiser, troca pelo celular.");
-        } else toast.error("Não achei músicas para tocar agora.");
-      } else {
-        setResults(found);
-        if (!found.length) toast.error("Não achei essa música. Tente outro nome.");
-      }
+      setResults(found);
+      if (!found.length) toast.error("Não achei essa música. Tente outro nome.");
     } catch {
       toast.error("Não foi possível buscar música agora.");
     } finally {
@@ -546,29 +637,48 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   };
 
   const enableHere = async () => {
-    // Clique na recepção: libera o som neste computador (exigência do
-    // Chrome) e já começa a tocar a fila salva ou uma playlist de treino.
     await send({ action: "play", by: byName });
-    if (!state?.queue.length) {
-      const first = playlists[0];
-      if (first?.tracks.length) {
-        await send({ action: "play-playlist", playlistId: first.id, by: byName });
-      } else if (first?.searchTerm) {
-        await runSearch(first.searchTerm, true);
-      }
+    const ok = await waitConfirmed((c) => c.enabled, 4_000);
+    if (!ok) {
+      toast.error(
+        "Não consegui ligar a música neste computador. Confira se esta é a tela da recepção e tente de novo.",
+        { duration: 6000 },
+      );
+      return;
     }
     toast.success("Música ligada neste computador. Agora qualquer professor troca pelo celular.");
+    if (!confirmedRef.current?.queue.length) {
+      const first = confirmedRef.current?.playlists[0] ?? playlists[0];
+      if (first) await playPlaylist(first);
+    }
   };
 
   const playPlaylist = async (playlist: GymPlaylist) => {
+    if (!hasReception && !isReception) {
+      warnOffline();
+      return;
+    }
     setSelectedPlaylistId(playlist.id);
     if (playlist.tracks.length) {
-      await send({ action: "play-playlist", playlistId: playlist.id, by: byName });
-      toast.success(`Tocando a playlist ${playlist.name} na academia.`);
+      const ok = await playlistChange({
+        busyKey: `play-${playlist.id}`,
+        optimistic: (current) => ({
+          ...current,
+          queue: playlist.tracks,
+          index: 0,
+          playing: true,
+          activePlaylistId: playlist.id,
+        }),
+        command: { action: "play-playlist", playlistId: playlist.id, by: byName },
+        confirmed: (c) => c.activePlaylistId === playlist.id && c.queue.length > 0,
+        success: `Tocando a playlist ${playlist.name} na academia.`,
+      });
+      if (ok) setTab("tocando");
       return;
     }
     if (!playlist.searchTerm) {
-      toast.error("Essa playlist ainda está sem músicas. Busque abaixo e toque em Adicionar.");
+      toast.error("Essa playlist ainda está sem músicas. Vá em Buscar e toque em Adicionar.");
+      setTab("buscar");
       return;
     }
     // Primeira vez: busca, toca e já guarda as músicas na playlist.
@@ -581,20 +691,25 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         toast.error("Não achei músicas para essa playlist agora.");
         return;
       }
-      patchLocal((current) => ({
-        ...current,
-        queue: found,
-        index: 0,
-        playing: true,
-        activePlaylistId: playlist.id,
-        playlists: current.playlists.map((pl) =>
-          pl.id === playlist.id ? { ...pl, tracks: found, updatedBy: byName } : pl,
-        ),
-      }));
-      await send({
-        action: "play-playlist", playlistId: playlist.id, tracks: found, by: byName,
+      const ok = await playlistChange({
+        busyKey: `play-${playlist.id}`,
+        optimistic: (current) => ({
+          ...current,
+          queue: found,
+          index: 0,
+          playing: true,
+          activePlaylistId: playlist.id,
+          playlists: current.playlists.map((pl) =>
+            pl.id === playlist.id ? { ...pl, tracks: found, updatedBy: byName } : pl,
+          ),
+        }),
+        command: { action: "play-playlist", playlistId: playlist.id, tracks: found, by: byName },
+        confirmed: (c) =>
+          c.activePlaylistId === playlist.id &&
+          (c.playlists.find((pl) => pl.id === playlist.id)?.tracks.length ?? 0) > 0,
+        success: `Tocando a playlist ${playlist.name}. As músicas ficaram guardadas nela.`,
       });
-      toast.success(`Tocando a playlist ${playlist.name}. As músicas ficaram guardadas nela.`);
+      if (ok) setTab("tocando");
     } catch {
       toast.error("Não foi possível buscar música agora.");
     } finally {
@@ -605,31 +720,79 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   const addToPlaylist = async (playlist: GymPlaylist, music: MusicTrack) => {
     if (playlist.tracks.some((t) => t.id === music.id)) {
       toast.error(`Essa música já está na playlist ${playlist.name}.`);
+      setSelectedPlaylistId(playlist.id);
+      setExpandedPlaylistId(playlist.id);
+      setTab("playlists");
       return;
     }
-    patchLocal((current) => ({
-      ...current,
-      playlists: addTrackToPlaylist(current.playlists, playlist.id, music, byName, playlist.name),
-    }));
-    await send({
-      action: "add-to-playlist",
-      playlistId: playlist.id,
-      playlistName: playlist.name,
-      track: music,
-      by: byName,
+    // Abre a playlist já, para ele ver a música entrando na lista.
+    setSelectedPlaylistId(playlist.id);
+    setExpandedPlaylistId(playlist.id);
+    setLastAddedTrackId(music.id);
+    setTab("playlists");
+    await playlistChange({
+      busyKey: `add-${music.id}`,
+      optimistic: (current) => ({
+        ...current,
+        playlists: addTrackToPlaylist(current.playlists, playlist.id, music, byName),
+      }),
+      command: {
+        action: "add-to-playlist",
+        playlistId: playlist.id,
+        playlistName: playlist.name,
+        track: music,
+        by: byName,
+      },
+      confirmed: (c) =>
+        Boolean(
+          c.playlists
+            .find((pl) => pl.id === playlist.id)
+            ?.tracks.some((t) => t.id === music.id),
+        ),
+      success: `Adicionada na playlist ${playlist.name} — já está na lista, vale para todo mundo.`,
     });
-    toast.success(`Adicionada na playlist ${playlist.name}. Vale para todo mundo.`);
   };
 
   const removeFromPlaylist = async (playlist: GymPlaylist, music: MusicTrack) => {
-    patchLocal((current) => ({
-      ...current,
-      playlists: removeTrackFromPlaylist(current.playlists, playlist.id, music.id, byName),
-    }));
-    await send({
-      action: "remove-from-playlist", playlistId: playlist.id, trackId: music.id, by: byName,
+    await playlistChange({
+      busyKey: `remove-${music.id}`,
+      optimistic: (current) => ({
+        ...current,
+        playlists: removeTrackFromPlaylist(current.playlists, playlist.id, music.id, byName),
+      }),
+      command: {
+        action: "remove-from-playlist", playlistId: playlist.id, trackId: music.id, by: byName,
+      },
+      confirmed: (c) =>
+        !c.playlists
+          .find((pl) => pl.id === playlist.id)
+          ?.tracks.some((t) => t.id === music.id),
+      success: `Excluída da playlist ${playlist.name}. Vale para todo mundo.`,
     });
-    toast.success(`Excluída da playlist ${playlist.name}. Vale para todo mundo.`);
+  };
+
+  const deleteWholePlaylist = async (playlist: GymPlaylist) => {
+    setConfirmDeleteId("");
+    const ok = await playlistChange({
+      busyKey: `delete-${playlist.id}`,
+      optimistic: (current) => ({
+        ...current,
+        playlists: deletePlaylist(current.playlists, playlist.id),
+        playlistsInitialized: true,
+        activePlaylistId:
+          current.activePlaylistId === playlist.id ? "" : current.activePlaylistId,
+      }),
+      command: { action: "delete-playlist", playlistId: playlist.id, by: byName },
+      confirmed: (c) => !c.playlists.some((pl) => pl.id === playlist.id),
+      success: `Playlist ${playlist.name} excluída para todo mundo.`,
+    });
+    if (ok) {
+      if (expandedPlaylistId === playlist.id) setExpandedPlaylistId("");
+      const remaining = playlists.filter((pl) => pl.id !== playlist.id);
+      if (selectedPlaylistId === playlist.id && remaining[0]) {
+        setSelectedPlaylistId(remaining[0].id);
+      }
+    }
   };
 
   const createNewPlaylist = async () => {
@@ -640,342 +803,479 @@ export function GymMusicRemote({ byName }: { byName: string }) {
       return;
     }
     const playlistId = `pl-${Date.now()}`;
-    patchLocal((current) => ({
-      ...current,
-      playlists: createPlaylist(current.playlists, { id: playlistId, name }, byName),
-    }));
-    setNewPlaylistName("");
-    setSelectedPlaylistId(playlistId);
-    setExpandedPlaylistId(playlistId);
-    await send({ action: "create-playlist", playlistId, name, by: byName });
-    toast.success(`Playlist ${name} criada. Busque uma música e toque em Adicionar.`);
+    const ok = await playlistChange({
+      busyKey: "create-playlist",
+      optimistic: (current) => ({
+        ...current,
+        playlists: createPlaylist(current.playlists, { id: playlistId, name }, byName),
+        playlistsInitialized: true,
+      }),
+      command: { action: "create-playlist", playlistId, name, by: byName },
+      confirmed: (c) => c.playlists.some((pl) => pl.id === playlistId),
+      success: `Playlist ${name} criada. Vá em Buscar e toque em Adicionar.`,
+    });
+    if (ok) {
+      setNewPlaylistName("");
+      setSelectedPlaylistId(playlistId);
+      setExpandedPlaylistId(playlistId);
+    }
   };
 
+  const tabs: { id: MusicTab; label: string }[] = [
+    { id: "tocando", label: "Tocando" },
+    { id: "playlists", label: "Playlists" },
+    { id: "buscar", label: "Buscar" },
+    { id: "fila", label: `Fila${upcoming.length ? ` (${upcoming.length})` : ""}` },
+  ];
+
   return (
-    <div className="space-y-3 rounded-xl border border-white/15 bg-black p-3 text-white">
-      <div className="flex items-start gap-3">
+    <div className="space-y-2 rounded-xl border border-white/15 bg-black p-2.5 text-white">
+      {/* Linha do que está tocando, sempre visível e curta. */}
+      <div className="flex items-center gap-2">
         {track?.thumb ? (
-          <img src={track.thumb} alt="" className="h-14 w-20 rounded-md object-cover" />
+          <img src={track.thumb} alt="" className="h-11 w-16 shrink-0 rounded-md object-cover" />
         ) : (
-          <span className="flex h-14 w-20 items-center justify-center rounded-md bg-white/10">
-            <Music className="text-[#facc15]" />
+          <span className="flex h-11 w-16 shrink-0 items-center justify-center rounded-md bg-white/10">
+            <Music className="text-[#facc15]" size={18} />
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-[#facc15]">
-            Música da academia
+          <p className="truncate text-sm font-extrabold leading-tight">
+            {track?.title ?? "Nada tocando ainda"}
           </p>
-          <p className="font-extrabold leading-snug">{track?.title ?? "Nada tocando ainda"}</p>
           <p className="truncate text-xs text-zinc-400">
             {track
-              ? `${state?.playing ? "Tocando" : "Pausada"}${track.channel ? ` · ${track.channel}` : ""}${state?.updatedBy ? ` · última troca: ${state.updatedBy}` : ""}`
-              : receptionOnline
-                ? "Recepção conectada. Busque uma música abaixo para tocar."
-                : "A recepção ainda não ligou a música no ALT."}
+              ? `${state?.playing ? "Tocando" : "Pausada"}${state?.updatedBy ? ` · última troca: ${state.updatedBy}` : ""}`
+              : hasReception
+                ? "Recepção conectada. Toque numa playlist ou busque uma música."
+                : "Recepção não conectada — deixe o ALT aberto lá."}
           </p>
         </div>
-      </div>
-
-      <div className="grid grid-cols-3 gap-2">
-        <button
-          onClick={() => void send({ action: "prev", by: byName })}
-          className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-3 font-bold"
+        <span
+          className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-black ${
+            hasReception ? "bg-emerald-400/20 text-emerald-300" : "bg-red-400/20 text-red-300"
+          }`}
         >
-          <SkipBack size={18} /> Anterior
-        </button>
-        <button
-          onClick={() => void send({ action: state?.playing ? "pause" : "play", by: byName })}
-          className="flex items-center justify-center gap-1 rounded-lg bg-[#facc15] p-3 font-black text-black"
-        >
-          {state?.playing ? <Pause size={20} /> : <Play size={20} />}
-          {state?.playing ? "Pausar" : "Tocar"}
-        </button>
-        <button
-          onClick={() => void send({ action: "next", by: byName })}
-          className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-3 font-bold"
-        >
-          Próxima <SkipForward size={18} />
-        </button>
-      </div>
-
-      <div className="flex items-center gap-2">
-        <span className="flex items-center gap-1 text-sm font-bold text-zinc-200">
-          <Volume2 size={18} className="text-[#facc15]" /> Volume
+          {hasReception ? "Recepção ligada" : "Sem recepção"}
         </span>
-        <button
-          aria-label="Diminuir volume"
-          onClick={() => void send({ action: "volume", volume: Math.max(0, (state?.volume ?? 70) - 10), by: byName })}
-          className="rounded-lg border border-white/20 p-2.5"
-        >
-          <Minus size={18} />
-        </button>
-        <input
-          aria-label="Volume da música"
-          type="range"
-          min={0}
-          max={100}
-          value={state?.volume ?? 70}
-          onChange={(e) => void send({ action: "volume", volume: Number(e.target.value), by: byName })}
-          className="min-w-0 flex-1 accent-[#facc15]"
-        />
-        <button
-          aria-label="Aumentar volume"
-          onClick={() => void send({ action: "volume", volume: Math.min(100, (state?.volume ?? 70) + 10), by: byName })}
-          className="rounded-lg border border-white/20 p-2.5"
-        >
-          <Plus size={18} />
-        </button>
-        <span className="w-11 text-right text-sm font-black text-[#facc15]">{state?.volume ?? 70}%</span>
       </div>
 
-      {isReception && !state?.enabled && (
-        <button
-          onClick={() => void enableHere()}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-3 font-black text-black"
-        >
-          <Play size={18} /> Ligar a música neste computador
-        </button>
-      )}
-      {!isReception && !receptionOnline && (
-        <p className="text-xs text-amber-300">
-          Para o controle pelo celular funcionar, na recepção é só abrir Check-ins e tocar uma vez em
-          "Ligar a música neste computador". Depois, qualquer professor e o administrador trocam a
-          música daqui — quem clicar muda.
-        </p>
+      {/* Abas compactas: uma seção por vez, sem rolar a tela toda. */}
+      <div className="grid grid-cols-4 gap-1 rounded-lg bg-white/5 p-1" role="tablist" aria-label="Música da academia">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => setTab(t.id)}
+            className={`rounded-md px-1 py-2 text-sm font-black ${
+              tab === t.id ? "bg-[#facc15] text-black" : "text-zinc-300"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "tocando" && (
+        <div className="space-y-2">
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              onClick={() => void send({ action: "prev", by: byName })}
+              className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-2.5 text-sm font-bold"
+            >
+              <SkipBack size={16} /> Anterior
+            </button>
+            <button
+              onClick={() => void send({ action: state?.playing ? "pause" : "play", by: byName })}
+              className="flex items-center justify-center gap-1 rounded-lg bg-[#facc15] p-2.5 text-sm font-black text-black"
+            >
+              {state?.playing ? <Pause size={18} /> : <Play size={18} />}
+              {state?.playing ? "Pausar" : "Tocar"}
+            </button>
+            <button
+              onClick={() => void send({ action: "next", by: byName })}
+              className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-2.5 text-sm font-bold"
+            >
+              Próxima <SkipForward size={16} />
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="flex items-center gap-1 text-sm font-bold text-zinc-200">
+              <Volume2 size={16} className="text-[#facc15]" /> Volume
+            </span>
+            <button
+              aria-label="Diminuir volume"
+              onClick={() => void send({ action: "volume", volume: Math.max(0, (state?.volume ?? 70) - 10), by: byName })}
+              className="rounded-lg border border-white/20 p-2"
+            >
+              <Minus size={16} />
+            </button>
+            <input
+              aria-label="Volume da música"
+              type="range"
+              min={0}
+              max={100}
+              value={state?.volume ?? 70}
+              onChange={(e) => void send({ action: "volume", volume: Number(e.target.value), by: byName })}
+              className="min-w-0 flex-1 accent-[#facc15]"
+            />
+            <button
+              aria-label="Aumentar volume"
+              onClick={() => void send({ action: "volume", volume: Math.min(100, (state?.volume ?? 70) + 10), by: byName })}
+              className="rounded-lg border border-white/20 p-2"
+            >
+              <Plus size={16} />
+            </button>
+            <span className="w-10 text-right text-sm font-black text-[#facc15]">{state?.volume ?? 70}%</span>
+          </div>
+          {isReception && !state?.enabled && (
+            <button
+              onClick={() => void enableHere()}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-2.5 text-sm font-black text-black"
+            >
+              <Play size={16} /> Ligar a música neste computador
+            </button>
+          )}
+          {!hasReception && !isReception && (
+            <p className="text-xs text-amber-300">
+              Na recepção: abrir Check-ins e tocar uma vez em "Ligar a música neste computador",
+              deixando o ALT aberto. Aí qualquer professor e o administrador controlam daqui.
+            </p>
+          )}
+          {upcoming[0] && (
+            <p className="truncate text-xs text-zinc-400">
+              Em seguida: <strong className="text-zinc-200">{upcoming[0].track.title}</strong>
+            </p>
+          )}
+          <button
+            onClick={() => window.open("https://music.youtube.com", "alt-youtube-music")}
+            className="text-xs font-bold text-zinc-400 underline"
+          >
+            Abrir o YouTube Music na aba de sempre
+          </button>
+        </div>
       )}
 
-      <div className="space-y-2 rounded-lg border border-white/15 p-2">
-        <p className="flex items-center gap-1 text-sm font-black text-[#facc15]">
-          <ListMusic size={16} /> Playlists da academia
-        </p>
-        <p className="text-xs leading-relaxed text-zinc-300">
-          É a mesma playlist para todo mundo: qualquer professor e o administrador incluem e
-          excluem músicas, pelo celular ou na recepção — quem mexer vale para todos. A música
-          toca no computador da academia.
-        </p>
-        <ul className="space-y-1">
-          {playlists.map((playlist) => {
-            const expanded = expandedPlaylistId === playlist.id;
-            const selected = selectedPlaylist?.id === playlist.id;
-            const active = state?.activePlaylistId === playlist.id;
-            return (
-              <li
-                key={playlist.id}
-                className={`rounded-lg p-2 ${selected ? "bg-white/10 ring-1 ring-[#facc15]/60" : "bg-white/5"}`}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-black">{playlist.name}</span>
-                    <span className="block text-xs text-zinc-400">
-                      {playlist.tracks.length
-                        ? `${playlist.tracks.length} música(s) guardada(s)`
-                        : "Ainda sem músicas guardadas — toque em Tocar ou adicione abaixo"}
-                      {active ? " · tocando esta playlist" : ""}
-                      {playlist.updatedBy ? ` · última mexida: ${playlist.updatedBy}` : ""}
+      {tab === "playlists" && (
+        <div className="space-y-2">
+          <p className="text-xs text-zinc-400">
+            Mesma playlist para todo mundo: professor e administrador incluem, excluem música e
+            excluem a playlist — quem mexer vale para todos.
+          </p>
+          {!hasReception && (
+            <p className="rounded-lg bg-red-400/10 p-2 text-xs font-bold text-red-300">
+              Recepção não conectada: as playlists guardadas ficam lá. Deixe o ALT aberto na
+              recepção para ver e mexer nelas — nada é alterado sem essa confirmação.
+            </p>
+          )}
+          {hasReception && playlists.length === 0 && (
+            <p className="rounded-lg bg-white/5 p-2 text-xs text-zinc-300">
+              Nenhuma playlist agora. Crie uma abaixo e adicione músicas em Buscar.
+            </p>
+          )}
+          <ul className="max-h-80 space-y-1 overflow-y-auto pr-0.5">
+            {playlists.map((playlist) => {
+              const expanded = expandedPlaylistId === playlist.id;
+              const selected = selectedPlaylist?.id === playlist.id;
+              const active = state?.activePlaylistId === playlist.id;
+              const confirming = confirmDeleteId === playlist.id;
+              return (
+                <li
+                  key={playlist.id}
+                  className={`rounded-lg p-2 ${selected ? "bg-white/10 ring-1 ring-[#facc15]/60" : "bg-white/5"}`}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-black">{playlist.name}</span>
+                      <span className="block text-xs text-zinc-400">
+                        {playlist.tracks.length
+                          ? `${playlist.tracks.length} música(s)`
+                          : "Sem músicas guardadas"}
+                        {active ? " · tocando esta" : ""}
+                      </span>
                     </span>
-                  </span>
-                  <button
-                    onClick={() => void playPlaylist(playlist)}
-                    disabled={searching}
-                    className="flex items-center gap-1 rounded-lg bg-[#facc15] px-3 py-2 text-sm font-black text-black disabled:opacity-50"
-                  >
-                    <Play size={16} /> Tocar
-                  </button>
-                  <button
-                    onClick={() => {
-                      setSelectedPlaylistId(playlist.id);
-                      setExpandedPlaylistId(expanded ? "" : playlist.id);
-                    }}
-                    className="flex items-center gap-1 rounded-lg border border-white/20 px-3 py-2 text-sm font-bold"
-                  >
-                    {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                    {expanded ? "Fechar" : "Ver músicas"}
-                  </button>
-                </div>
-                {expanded && (
-                  <div className="mt-2 space-y-1">
-                    {playlist.tracks.length === 0 && (
-                      <p className="text-xs text-zinc-400">
-                        Nenhuma música aqui ainda. Busque uma música abaixo e toque em
-                        "Adicionar nesta playlist".
+                    <button
+                      onClick={() => void playPlaylist(playlist)}
+                      disabled={searching || busy !== ""}
+                      aria-label={`Tocar playlist ${playlist.name}`}
+                      className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2.5 py-2 text-xs font-black text-black disabled:opacity-50"
+                    >
+                      {busy === `play-${playlist.id}` ? (
+                        <Loader2 className="animate-spin" size={14} />
+                      ) : (
+                        <Play size={14} />
+                      )}
+                      Tocar
+                    </button>
+                    <button
+                      onClick={() => {
+                        setSelectedPlaylistId(playlist.id);
+                        setExpandedPlaylistId(expanded ? "" : playlist.id);
+                      }}
+                      aria-label={`Ver músicas da playlist ${playlist.name}`}
+                      className="flex items-center gap-1 rounded-lg border border-white/20 px-2.5 py-2 text-xs font-bold"
+                    >
+                      {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      Músicas
+                    </button>
+                    <button
+                      onClick={() => setConfirmDeleteId(confirming ? "" : playlist.id)}
+                      aria-label={`Excluir playlist ${playlist.name}`}
+                      className="flex items-center gap-1 rounded-lg border border-red-400/50 px-2.5 py-2 text-xs font-bold text-red-300"
+                    >
+                      <Trash2 size={14} /> Excluir
+                    </button>
+                  </div>
+                  {confirming && (
+                    <div className="mt-2 rounded-lg bg-red-400/10 p-2">
+                      <p className="text-xs font-bold text-red-200">
+                        Excluir a playlist {playlist.name}
+                        {playlist.tracks.length
+                          ? ` e as ${playlist.tracks.length} música(s) guardadas nela`
+                          : ""}
+                        ? Vale para todo mundo e não volta sozinha.
                       </p>
-                    )}
-                    {playlist.tracks.map((music, i) => (
-                      <div key={music.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-black/40 p-2">
-                        <span className="text-xs font-black text-[#facc15]">{i + 1}</span>
-                        <img src={music.thumb} alt="" className="h-8 w-12 rounded object-cover" />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-bold">{music.title}</span>
-                          <span className="block truncate text-xs text-zinc-400">{music.channel}</span>
-                        </span>
+                      <div className="mt-2 grid grid-cols-2 gap-2">
                         <button
-                          aria-label={`Tocar agora: ${music.title}`}
-                          onClick={() => void send({ action: "play-track", track: music, by: byName })}
-                          className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2 py-1.5 text-xs font-black text-black"
+                          onClick={() => void deleteWholePlaylist(playlist)}
+                          disabled={busy !== ""}
+                          className="rounded-lg bg-red-500 p-2 text-xs font-black text-white disabled:opacity-50"
                         >
-                          <Play size={14} /> Tocar agora
+                          {busy === `delete-${playlist.id}` ? "Excluindo…" : "Sim, excluir playlist"}
                         </button>
                         <button
-                          aria-label={`Excluir da playlist ${playlist.name}: ${music.title}`}
-                          onClick={() => void removeFromPlaylist(playlist, music)}
-                          className="flex items-center gap-1 rounded-lg border border-red-400/50 px-2 py-1.5 text-xs font-bold text-red-300"
+                          onClick={() => setConfirmDeleteId("")}
+                          className="rounded-lg border border-white/20 p-2 text-xs font-bold"
                         >
-                          <Trash2 size={14} /> Excluir
+                          Cancelar
                         </button>
                       </div>
-                    ))}
-                    {track && !playlist.tracks.some((t) => t.id === track.id) && (
+                    </div>
+                  )}
+                  {expanded && (
+                    <div className="mt-2 space-y-1">
+                      {playlist.tracks.length === 0 && (
+                        <p className="text-xs text-zinc-400">
+                          Nenhuma música aqui ainda. Vá em Buscar, ache a música e toque em
+                          "Adicionar nesta playlist".
+                        </p>
+                      )}
+                      <div className="max-h-56 space-y-1 overflow-y-auto pr-0.5">
+                        {playlist.tracks.map((music, i) => (
+                          <div
+                            key={music.id}
+                            className={`flex items-center gap-2 rounded-lg bg-black/40 p-1.5 ${
+                              music.id === lastAddedTrackId
+                                ? "ring-1 ring-emerald-400/70"
+                                : ""
+                            }`}
+                          >
+                            <span className="text-xs font-black text-[#facc15]">{i + 1}</span>
+                            <img src={music.thumb} alt="" className="h-8 w-12 shrink-0 rounded object-cover" />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-bold">{music.title}</span>
+                              <span className="block truncate text-xs text-zinc-400">
+                                {music.id === lastAddedTrackId
+                                  ? "Acabou de entrar nesta playlist"
+                                  : music.channel}
+                              </span>
+                            </span>
+                            <button
+                              aria-label={`Tocar agora: ${music.title}`}
+                              onClick={() => void send({ action: "play-track", track: music, by: byName })}
+                              className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2 py-1.5 text-xs font-black text-black"
+                            >
+                              <Play size={14} /> Tocar
+                            </button>
+                            <button
+                              aria-label={`Excluir da playlist ${playlist.name}: ${music.title}`}
+                              onClick={() => void removeFromPlaylist(playlist, music)}
+                              disabled={busy !== ""}
+                              className="flex items-center gap-1 rounded-lg border border-red-400/50 px-2 py-1.5 text-xs font-bold text-red-300 disabled:opacity-50"
+                            >
+                              <Trash2 size={14} /> Excluir
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      {track && !playlist.tracks.some((t) => t.id === track.id) && (
+                        <button
+                          onClick={() => void addToPlaylist(playlist, track)}
+                          disabled={busy !== ""}
+                          className="flex w-full items-center justify-center gap-1 rounded-lg border border-white/20 p-2 text-xs font-bold disabled:opacity-50"
+                        >
+                          <ListPlus size={14} className="text-[#facc15]" />
+                          Adicionar a música que está tocando nesta playlist
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex gap-2">
+            <input
+              value={newPlaylistName}
+              onChange={(e) => setNewPlaylistName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") void createNewPlaylist(); }}
+              placeholder="Playlist nova (ex.: Muay Thai)"
+              aria-label="Nome da playlist nova"
+              className="min-w-0 flex-1 rounded-lg border border-white/15 bg-transparent p-2.5 text-sm outline-none"
+            />
+            <button
+              onClick={() => void createNewPlaylist()}
+              disabled={busy !== ""}
+              className="flex items-center gap-1 rounded-lg border border-white/20 px-3 text-sm font-bold disabled:opacity-50"
+            >
+              <Plus size={16} /> Criar playlist
+            </button>
+          </div>
+        </div>
+      )}
+
+      {tab === "buscar" && (
+        <div className="space-y-2">
+          {playlists.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-xs font-bold text-zinc-400">Adicionar em:</span>
+              {playlists.map((pl) => (
+                <button
+                  key={pl.id}
+                  onClick={() => setSelectedPlaylistId(pl.id)}
+                  aria-pressed={selectedPlaylist?.id === pl.id}
+                  className={`rounded-full px-2.5 py-1 text-xs font-black ${
+                    selectedPlaylist?.id === pl.id
+                      ? "bg-[#facc15] text-black"
+                      : "border border-white/20 text-zinc-200"
+                  }`}
+                >
+                  {pl.name}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-zinc-400">
+              {hasReception
+                ? "Nenhuma playlist ainda: crie uma em Playlists para poder adicionar músicas."
+                : "Recepção não conectada: deixe o ALT aberto lá para ver as playlists."}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-white/15 px-3">
+              <Search size={16} className="shrink-0 text-zinc-400" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void runSearch(query); }}
+                placeholder="Nome da música"
+                aria-label="Buscar música"
+                className="w-full bg-transparent p-2.5 text-sm outline-none"
+              />
+            </label>
+            <button
+              onClick={() => void runSearch(query)}
+              disabled={searching}
+              className="rounded-lg border border-white/20 px-3 text-sm font-bold disabled:opacity-50"
+            >
+              {searching ? <Loader2 className="animate-spin" size={16} /> : "Buscar"}
+            </button>
+          </div>
+          {results.length > 0 && (
+            <ul className="max-h-72 space-y-1 overflow-y-auto pr-0.5">
+              {results.map((result) => (
+                <li key={result.id} className="rounded-lg bg-white/5 p-2">
+                  <div className="flex items-center gap-2">
+                    <img src={result.thumb} alt="" className="h-9 w-14 shrink-0 rounded object-cover" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-bold">{result.title}</span>
+                      <span className="block truncate text-xs text-zinc-400">{result.channel}</span>
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    <button
+                      aria-label={`Tocar agora: ${result.title}`}
+                      onClick={() => {
+                        void send({ action: "play-track", track: result, by: byName });
+                        setTab("tocando");
+                      }}
+                      className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2 py-1.5 text-xs font-black text-black"
+                    >
+                      <Play size={14} /> Tocar agora
+                    </button>
+                    <button
+                      aria-label={`Colocar na fila: ${result.title}`}
+                      onClick={() => {
+                        void send({ action: "queue-track", track: result, by: byName });
+                        toast.success("Colocada na fila da academia.");
+                      }}
+                      className="flex items-center gap-1 rounded-lg border border-white/20 px-2 py-1.5 text-xs font-bold"
+                    >
+                      <Plus size={14} /> Colocar na fila
+                    </button>
+                    {selectedPlaylist && (
                       <button
-                        onClick={() => void addToPlaylist(playlist, track)}
-                        className="flex w-full items-center justify-center gap-1 rounded-lg border border-white/20 p-2 text-xs font-bold"
+                        aria-label={`Adicionar na playlist ${selectedPlaylist.name}: ${result.title}`}
+                        onClick={() => void addToPlaylist(selectedPlaylist, result)}
+                        disabled={busy !== ""}
+                        className="flex items-center gap-1 rounded-lg border border-[#facc15]/60 px-2 py-1.5 text-xs font-bold text-[#facc15] disabled:opacity-50"
                       >
-                        <ListPlus size={14} className="text-[#facc15]" />
-                        Adicionar a música que está tocando nesta playlist
+                        {busy === `add-${result.id}` ? (
+                          <Loader2 className="animate-spin" size={14} />
+                        ) : (
+                          <ListPlus size={14} />
+                        )}
+                        Adicionar nesta playlist
                       </button>
                     )}
                   </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        <div className="flex gap-2">
-          <input
-            value={newPlaylistName}
-            onChange={(e) => setNewPlaylistName(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") void createNewPlaylist(); }}
-            placeholder="Nome da playlist nova (ex.: Muay Thai)"
-            className="min-w-0 flex-1 rounded-lg border border-white/15 bg-transparent p-2.5 text-sm outline-none"
-          />
-          <button
-            onClick={() => void createNewPlaylist()}
-            className="flex items-center gap-1 rounded-lg border border-white/20 px-3 text-sm font-bold"
-          >
-            <Plus size={16} /> Criar playlist
-          </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
-      </div>
-
-      <div className="space-y-2">
-        <p className="text-sm font-black text-[#facc15]">Buscar música</p>
-        <p className="text-xs text-zinc-400">
-          Achou a música? Toque em "Adicionar nesta playlist" para guardar na playlist{" "}
-          <strong className="text-zinc-200">{selectedPlaylist?.name}</strong> (a marcada em
-          amarelo acima), ou em "Tocar agora" / "Colocar na fila".
-        </p>
-        <div className="flex gap-2">
-          <label className="flex flex-1 items-center gap-2 rounded-lg border border-white/15 px-3">
-            <Search size={16} className="text-zinc-400" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") void runSearch(query); }}
-              placeholder="Digite o nome da música e busque"
-              className="w-full bg-transparent p-3 text-sm outline-none"
-            />
-          </label>
-          <button
-            onClick={() => void runSearch(query)}
-            disabled={searching}
-            className="rounded-lg border border-white/20 px-3 font-bold disabled:opacity-50"
-          >
-            {searching ? <Loader2 className="animate-spin" size={16} /> : "Buscar"}
-          </button>
-        </div>
-      </div>
-
-      {results.length > 0 && (
-        <ul className="space-y-1">
-          {results.map((result) => (
-            <li key={result.id} className="rounded-lg bg-white/5 p-2">
-              <div className="flex items-center gap-2">
-                <img src={result.thumb} alt="" className="h-9 w-14 rounded object-cover" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-bold">{result.title}</span>
-                  <span className="block truncate text-xs text-zinc-400">{result.channel}</span>
-                </span>
-              </div>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <button
-                  aria-label={`Tocar agora: ${result.title}`}
-                  onClick={() => void send({ action: "play-track", track: result, by: byName })}
-                  className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2 py-1.5 text-xs font-black text-black"
-                >
-                  <Play size={14} /> Tocar agora
-                </button>
-                <button
-                  aria-label={`Colocar na fila: ${result.title}`}
-                  onClick={() => {
-                    void send({ action: "queue-track", track: result, by: byName });
-                    toast.success("Colocada na fila da academia.");
-                  }}
-                  className="flex items-center gap-1 rounded-lg border border-white/20 px-2 py-1.5 text-xs font-bold"
-                >
-                  <Plus size={14} /> Colocar na fila
-                </button>
-                {selectedPlaylist && (
-                  <button
-                    aria-label={`Adicionar na playlist ${selectedPlaylist.name}: ${result.title}`}
-                    onClick={() => void addToPlaylist(selectedPlaylist, result)}
-                    className="flex items-center gap-1 rounded-lg border border-[#facc15]/60 px-2 py-1.5 text-xs font-bold text-[#facc15]"
-                  >
-                    <ListPlus size={14} /> Adicionar nesta playlist
-                  </button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
       )}
 
-      <div className="space-y-1 rounded-lg border border-white/15 p-2">
-        <p className="text-sm font-black text-[#facc15]">Fila — o que vai tocar em seguida</p>
-        {track ? (
-          <p className="truncate text-xs text-zinc-300">
-            Agora: <strong>{track.title}</strong>
-            {state ? ` · ${state.index + 1} de ${state.queue.length}` : ""}
-          </p>
-        ) : (
-          <p className="text-xs text-zinc-400">Nada tocando ainda. Toque numa playlist acima.</p>
-        )}
-        {upcoming.length === 0 && track && (
+      {tab === "fila" && (
+        <div className="space-y-1">
           <p className="text-xs text-zinc-400">
-            Nenhuma música depois desta. Coloque uma na fila ou toque numa playlist.
+            {track
+              ? `Agora: ${track.title}${state ? ` · ${state.index + 1} de ${state.queue.length}` : ""}`
+              : "Nada tocando ainda. Toque numa playlist."}
           </p>
-        )}
-        <ul className="space-y-1">
-          {upcoming.slice(0, 12).map(({ track: next, queueIndex }, i) => (
-            <li key={`${next.id}-${queueIndex}`} className="flex flex-wrap items-center gap-2 rounded-lg bg-white/5 p-2">
-              <span className="text-xs font-black text-[#facc15]">{i + 1}ª</span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-bold">{next.title}</span>
-                <span className="block truncate text-xs text-zinc-400">{next.channel}</span>
-              </span>
-              <button
-                aria-label={`Excluir da fila: ${next.title}`}
-                onClick={() => {
-                  patchLocal((current) => removeFromQueue(current, queueIndex));
-                  void send({ action: "remove-from-queue", queueIndex, by: byName });
-                  toast.success("Excluída da fila.");
-                }}
-                className="flex items-center gap-1 rounded-lg border border-red-400/50 px-2 py-1.5 text-xs font-bold text-red-300"
+          {upcoming.length === 0 && track && (
+            <p className="text-xs text-zinc-400">
+              Nenhuma música depois desta. Coloque uma na fila em Buscar.
+            </p>
+          )}
+          <ul className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
+            {upcoming.map(({ track: next, queueIndex }, i) => (
+              <li
+                key={`${next.id}-${queueIndex}`}
+                className="flex items-center gap-2 rounded-lg bg-white/5 p-2"
               >
-                <Trash2 size={14} /> Excluir da fila
-              </button>
-            </li>
-          ))}
-        </ul>
-        {upcoming.length > 12 && (
-          <p className="text-xs text-zinc-400">E mais {upcoming.length - 12} música(s) depois dessas.</p>
-        )}
-      </div>
-
-      <button
-        onClick={() => window.open("https://music.youtube.com", "alt-youtube-music")}
-        className="text-xs font-bold text-zinc-400 underline"
-      >
-        Abrir o YouTube Music na aba de sempre
-      </button>
+                <span className="text-xs font-black text-[#facc15]">{i + 1}ª</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-bold">{next.title}</span>
+                  <span className="block truncate text-xs text-zinc-400">{next.channel}</span>
+                </span>
+                <button
+                  aria-label={`Excluir da fila: ${next.title}`}
+                  onClick={() => {
+                    patchLocal((current) => removeFromQueue(current, queueIndex));
+                    void send({ action: "remove-from-queue", queueIndex, by: byName });
+                    toast.success("Excluída da fila.");
+                  }}
+                  className="flex items-center gap-1 rounded-lg border border-red-400/50 px-2 py-1.5 text-xs font-bold text-red-300"
+                >
+                  <Trash2 size={14} /> Excluir da fila
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
