@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
-import { Plus, Upload, Printer, MessageCircle, Mail, Pencil, Trash2, Ban, RefreshCw } from "lucide-react";
+import { Plus, Upload, Printer, MessageCircle, Mail, Pencil, Trash2, Ban, RefreshCw, Check, CheckCircle2, Dumbbell, MapPin } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -16,14 +16,16 @@ import { FacialAccess } from "@/components/app/FacialAccess";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { settingsQuery } from "@/hooks/use-staff";
+import { settingsQuery, useStaff } from "@/hooks/use-staff";
 import { usePlans } from "@/hooks/use-data";
 import { EnrollDialog, type Draft } from "@/components/app/EnrollDialog";
-import { fmtDate, errMsg } from "@/lib/format";
+import { fmtDate, fmtDateTime, brl, addMonthsSameDayISO, errMsg } from "@/lib/format";
 import { todayISO } from "@/lib/access";
+import { PAYMENT_METHODS, recordCash } from "@/lib/cash";
 
 export const Route = createFileRoute("/_authenticated/alunos")({
   validateSearch: z.object({ id: z.string().optional(), enroll: z.boolean().optional() }),
@@ -40,6 +42,8 @@ export const Route = createFileRoute("/_authenticated/alunos")({
 
 type Student = Tables<"students">;
 type Overview = Tables<"student_overview">;
+type Receivable = Tables<"receivables">;
+type Enrollment = Tables<"enrollments">;
 
 const EMPTY: Partial<Student> = { name: "", status: "ativo" };
 // Professor e cadastrado em Funcionarios (senha unica sistema/catraca).
@@ -211,17 +215,17 @@ function AlunosPage() {
         </>
       }
     >
-      <div className="flex h-full min-h-0">
-        <div className="min-w-0 flex-1 overflow-auto">
+      <div className="flex h-full min-h-0 flex-col md:flex-row">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto">
           <table className={`${grid.table} table-fixed text-[13px] leading-tight [&_td]:truncate [&_td]:px-2.5 [&_td]:py-1 [&_th]:px-2.5 [&_th]:py-1.5`}>
-            <colgroup><col className="w-[92px]" /><col /><col className="w-[17%]" /><col className="w-[152px]" /><col className="w-[112px]" /><col className="w-[158px]" /></colgroup>
+            <colgroup><col className="w-[76px] sm:w-[92px]" /><col /><col className="hidden w-[17%] lg:table-column" /><col className="hidden w-[152px] md:table-column" /><col className="hidden w-[112px] sm:table-column" /><col className="w-[112px] sm:w-[158px]" /></colgroup>
             <thead className={grid.thead}>
               <tr>
                 <th className={grid.th}>Matrícula</th>
                 <th className={grid.th}>Nome</th>
-                <th className={grid.th}>Bairro</th>
-                <th className={grid.th}>WhatsApp</th>
-                <th className={grid.th}>Vencimento</th>
+                <th className={`${grid.th} hidden lg:table-cell`}>Bairro</th>
+                <th className={`${grid.th} hidden md:table-cell`}>WhatsApp</th>
+                <th className={`${grid.th} hidden sm:table-cell`}>Vencimento</th>
                 <th className={grid.th}>Situação</th>
               </tr>
             </thead>
@@ -238,9 +242,9 @@ function AlunosPage() {
                 >
                   <td className={`${grid.td} font-mono font-semibold text-primary-deep`}>{r.matricula}</td>
                   <td className={`${grid.td} font-semibold`}>{r.name}{r.accessSituation === "professor" && <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-bold text-primary-deep">PROFESSOR</span>}</td>
-                  <td className={`${grid.td} uppercase`} title={bairroOf(r.address)}>{bairroOf(r.address)}</td>
-                  <td className={grid.td}>{r.whatsapp ?? "—"}</td>
-                  <td className={grid.td}>{fmtDate(r.valid_until)}</td>
+                  <td className={`${grid.td} hidden uppercase lg:table-cell`} title={bairroOf(r.address)}>{bairroOf(r.address)}</td>
+                  <td className={`${grid.td} hidden md:table-cell`}>{r.whatsapp ?? "—"}</td>
+                  <td className={`${grid.td} hidden sm:table-cell`}>{fmtDate(r.valid_until)}</td>
                   <td className={`${grid.td} whitespace-nowrap`}>
                     {r.accessSituation === "professor" ? <span className="text-xs font-semibold text-emerald-600">Professor — ilimitado</span> : <SituationBadge
                       s={{ status: r.status ?? "ativo", valid_until: r.valid_until, overdue_since: r.overdue_since }}
@@ -252,9 +256,9 @@ function AlunosPage() {
             </tbody>
           </table>
         </div>
-        <aside className="flex w-[300px] shrink-0 flex-col gap-2 overflow-hidden border-l border-border bg-card/60 p-3 xl:w-[324px]">
-          <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Informações</p>
-          <div className="flex flex-col items-center gap-1">
+        <aside className="order-first flex max-h-[52dvh] w-full shrink-0 flex-col gap-2 overflow-y-auto border-b border-border bg-card/60 p-3 md:order-none md:max-h-none md:w-[300px] md:overflow-hidden md:border-b-0 md:border-l xl:w-[324px]">
+          <p className="hidden text-xs font-bold uppercase tracking-wide text-muted-foreground md:block">Informações</p>
+          <div className="hidden flex-col items-center gap-1 md:flex">
             <StudentPhoto path={selected?.photo_url} className="h-28 w-24" />
             <p className="w-full truncate text-center text-sm font-semibold leading-tight">{selected ? `${selected.matricula} — ${selected.name}` : "Nenhum aluno selecionado"}</p>
             {selected && <p className="w-full truncate text-center text-[11px] uppercase text-muted-foreground">{bairroOf(selected.address)}</p>}
@@ -272,7 +276,7 @@ function AlunosPage() {
               </SelectContent>
             </Select>
           </Field>
-          <div className="rounded-md border border-border bg-background/60 p-2">
+          <div className="hidden rounded-md border border-border bg-background/60 p-2 md:block">
             <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Informações sobre o cadastro</p>
             <div className="grid grid-cols-4 gap-1 text-center">
               <div className="rounded-md bg-card px-1 py-1.5"><p className="font-mono text-base font-bold leading-none">{cadastroCounts.cadastrados}</p><p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">Cadastrados</p></div>
@@ -294,7 +298,7 @@ function AlunosPage() {
               <Button size="sm" variant="ghost" className="col-span-2" onClick={() => confirm("Reativar a matrícula deste aluno?") && restoreEnrollment.mutate(cancelledEnrollment)}><RefreshCw className="text-emerald-600" /> Reativar matrícula</Button>
             )}
           </div>
-          <p className="text-[11px] leading-tight text-muted-foreground">Confira os dados abrindo o cadastro do aluno; a nova matrícula fica lá dentro. Matrículas é só visualização por modalidade.</p>
+          <p className="hidden text-[11px] leading-tight text-muted-foreground md:block">Confira os dados abrindo o cadastro do aluno; a nova matrícula fica lá dentro. Matrículas é só visualização por modalidade.</p>
         </aside>
       </div>
       {editing && <StudentDialog student={editing} onClose={() => setEditing(null)} onEnroll={(id) => { setEditing(null); openEnroll(id); }} onWorkout={(id) => navigate({ to: "/treinos", search: { studentId: id } })} />}
@@ -305,6 +309,8 @@ function AlunosPage() {
 
 function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Partial<Student> | Overview; onClose: () => void; onEnroll: (id: string) => void; onWorkout: (id: string) => void }) {
   const qc = useQueryClient();
+  const { can } = useStaff();
+  const canFinance = can("receber");
   const [f, setF] = useState<Partial<Student>>(student as Partial<Student>);
   const [tipo, setTipo] = useState<"aluno" | "professor">(isProfessorNotes((student as Partial<Student>).notes) ? "professor" : "aluno");
   const isProfessor = tipo === "professor";
@@ -370,7 +376,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[96dvh] w-[96vw] max-w-6xl overflow-auto p-5">
+      <DialogContent className="h-[100dvh] max-h-[100dvh] w-[100dvw] max-w-none overflow-auto rounded-none p-3 sm:h-auto sm:max-h-[96dvh] sm:w-[96vw] sm:max-w-6xl sm:rounded-lg sm:p-5">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <DialogTitle>{isNew ? (isProfessor ? "Novo professor" : "Novo aluno") : `${isProfessor ? "Professor" : "Aluno"} ${f.matricula} — ${f.name}`}</DialogTitle>
@@ -378,10 +384,15 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
           </div>
         </DialogHeader>
         <Tabs defaultValue="dados">
-          <TabsList>
+          <TabsList className="flex h-auto w-full justify-start gap-1 overflow-x-auto p-1 [&>button]:shrink-0 [&>button]:px-2.5 [&>button]:text-[13px]">
             <TabsTrigger value="dados">Dados pessoais</TabsTrigger>
+            {!isNew && canFinance && <TabsTrigger value="pagamentos">Pagamentos</TabsTrigger>}
+            {!isNew && <TabsTrigger value="matricula">Matrícula</TabsTrigger>}
+            {!isNew && <TabsTrigger value="horario">Horário</TabsTrigger>}
+            {!isNew && <TabsTrigger value="frequencia">Frequência</TabsTrigger>}
+            {!isNew && <TabsTrigger value="contato">Contato</TabsTrigger>}
+            <TabsTrigger value="adicionais">Adicionais</TabsTrigger>
             <TabsTrigger value="acesso">Acesso / Catraca</TabsTrigger>
-            <TabsTrigger value="obs">Observações</TabsTrigger>
             {!isNew && <TabsTrigger value="facial">Facial</TabsTrigger>}
           </TabsList>
           <TabsContent value="dados" className="mt-4">
@@ -449,6 +460,31 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
               </div>
             </div>
           </TabsContent>
+          {!isNew && f.id && canFinance && (
+            <TabsContent value="pagamentos" className="mt-3">
+              <StudentPaymentsTab studentId={f.id} studentName={f.name ?? "Aluno"} matricula={f.matricula} />
+            </TabsContent>
+          )}
+          {!isNew && f.id && (
+            <TabsContent value="matricula" className="mt-3">
+              <StudentEnrollmentTab studentId={f.id} onEnroll={() => onEnroll(f.id!)} />
+            </TabsContent>
+          )}
+          {!isNew && f.id && (
+            <TabsContent value="horario" className="mt-3">
+              <StudentScheduleTab studentId={f.id} />
+            </TabsContent>
+          )}
+          {!isNew && f.id && (
+            <TabsContent value="frequencia" className="mt-3">
+              <StudentAttendanceTab studentId={f.id} />
+            </TabsContent>
+          )}
+          {!isNew && (
+            <TabsContent value="contato" className="mt-3">
+              <StudentContactTab student={f} />
+            </TabsContent>
+          )}
           <TabsContent value="acesso" className="mt-4">
             <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
               <div className="grid gap-3">
@@ -488,7 +524,18 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
               <FacialAccess enabled onIdentify={() => {}} fixedMatricula={f.matricula} registerOnly />
             </TabsContent>
           )}
-          <TabsContent value="obs" className="mt-4 grid gap-3">
+          <TabsContent value="adicionais" className="mt-4 grid gap-3">
+            {!isNew && f.id && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card/60 p-3">
+                <div>
+                  <p className="text-sm font-semibold">Prescrição de treino</p>
+                  <p className="text-xs text-muted-foreground">Montar ou trocar o treino deste aluno.</p>
+                </div>
+                <Button type="button" variant="accent" onClick={() => onWorkout(f.id!)}>
+                  <Dumbbell /> Prescrever / trocar treino
+                </Button>
+              </div>
+            )}
             <Field label="Observações médicas">
               <Textarea rows={3} value={f.medical_notes ?? ""} onChange={(e) => set("medical_notes", e.target.value)} />
             </Field>
@@ -497,7 +544,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
             </Field>
           </TabsContent>
         </Tabs>
-        <DialogFooter className="gap-2">
+        <DialogFooter className="flex-wrap gap-2">
           {!isNew && (
             <p className="mr-auto max-w-xs text-xs text-muted-foreground">
               Para preservar matrícula, treinos e histórico, altere a situação do aluno para “Inativo” em vez de excluí-lo.
@@ -532,5 +579,617 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Abas do cadastro do aluno (fluxo matrícula -> dois cliques -> Pagamentos).
+// Reaproveitam as tabelas e a baixa/caixa existentes; sem schema novo.
+// ---------------------------------------------------------------------------
+
+function parseMoney(v: string): number {
+  return Number(v.replace(/\./g, "").replace(",", "."));
+}
+
+function moneyInput(v: number | string | null | undefined): string {
+  return v == null || v === "" ? "" : String(v).replace(".", ",");
+}
+
+function receivedAmount(r: Receivable): number | null {
+  if (!r.paid_at) return null;
+  return r.paid_amount != null ? Number(r.paid_amount) : Number(r.amount);
+}
+
+function escHtml(v: string): string {
+  return v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function invalidateStudentFinance(qc: ReturnType<typeof useQueryClient>, studentId: string) {
+  qc.invalidateQueries({ queryKey: ["student-receivables", studentId] });
+  ["receivables", "students-overview", "home-alerts", "cash-movs", "cash-movs-filtro"].forEach((k) =>
+    qc.invalidateQueries({ queryKey: [k] }),
+  );
+}
+
+type PaymentAction = { type: "receive"; r: Receivable } | { type: "edit"; r?: Receivable } | null;
+
+function StudentPaymentsTab({ studentId, studentName, matricula }: { studentId: string; studentName: string; matricula?: number }) {
+  const today = todayISO();
+  const [action, setAction] = useState<PaymentAction>(null);
+  const { data: rows = [], isLoading } = useQuery({
+    queryKey: ["student-receivables", studentId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("receivables")
+        .select("*")
+        .eq("student_id", studentId)
+        .order("due_date", { ascending: false })
+        .limit(240);
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  const totals = useMemo(
+    () => ({
+      aberto: rows.filter((r) => !r.paid_at).reduce((a, r) => a + Number(r.amount), 0),
+      vencido: rows.filter((r) => !r.paid_at && r.due_date < today).reduce((a, r) => a + Number(r.amount), 0),
+      recebido: rows.reduce((a, r) => a + (receivedAmount(r) ?? 0), 0),
+    }),
+    [rows, today],
+  );
+
+  // Sugestão do lançamento: valor da última mensalidade e vencimento seguinte
+  // ao último lançado (ou hoje, se não houver histórico).
+  const suggestion = useMemo(() => {
+    const last = rows[0];
+    return {
+      amount: last ? moneyInput(last.amount) : "",
+      due: last && last.due_date >= today ? addMonthsSameDayISO(last.due_date, 1) : today,
+    };
+  }, [rows, today]);
+
+  function receipt(r: Receivable) {
+    const w = window.open("", "_blank", "width=800,height=600");
+    if (!w) {
+      toast.error("O navegador bloqueou a janela de impressão.");
+      return;
+    }
+    w.document.write(
+      `<html><head><title>Recibo de recebimento</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#111}h1{font-size:18px}</style></head><body>` +
+        `<h1>ALT FITNESS — Recibo de recebimento</h1>` +
+        `<p><strong>Aluno:</strong> ${escHtml(studentName)}${matricula != null ? ` (matrícula ${matricula})` : ""}</p>` +
+        `<p><strong>Histórico:</strong> ${escHtml(r.description)}</p>` +
+        `<p><strong>Vencimento:</strong> ${fmtDate(r.due_date)} &nbsp; <strong>Valor da conta:</strong> ${brl(r.amount)}</p>` +
+        `<p><strong>Pagamento:</strong> ${r.paid_at ? fmtDate(r.paid_at) : "em aberto"} &nbsp; <strong>Valor recebido:</strong> ${receivedAmount(r) != null ? brl(receivedAmount(r)) : "—"} &nbsp; <strong>Forma:</strong> ${escHtml(r.payment_method ?? "—")}</p>` +
+        `</body></html>`,
+    );
+    w.document.close();
+    w.focus();
+    w.print();
+  }
+
+  return (
+    <div className="grid gap-2">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
+        <span>Em aberto: <strong>{brl(totals.aberto)}</strong></span>
+        {totals.vencido > 0 && <span>Vencido: <strong className="text-destructive">{brl(totals.vencido)}</strong></span>}
+        <span>Recebido: <strong className="text-success">{brl(totals.recebido)}</strong></span>
+        <span className="text-muted-foreground">{rows.length} mensalidade(s)</span>
+        <Button size="sm" variant="accent" className="ml-auto" onClick={() => setAction({ type: "edit" })}>
+          <Plus /> Lançar mensalidade
+        </Button>
+      </div>
+
+      {action && (
+        <StudentPaymentForm
+          key={action.type === "receive" ? `receive-${action.r.id}` : `edit-${action.r?.id ?? "new"}`}
+          studentId={studentId}
+          studentName={studentName}
+          action={action}
+          suggestion={suggestion}
+          onClose={() => setAction(null)}
+        />
+      )}
+
+      <div className="max-h-[52dvh] overflow-auto rounded-md border border-border">
+        <table className={`${grid.table} min-w-[880px] text-[13px] leading-tight [&_td]:px-2.5 [&_td]:py-1 [&_th]:px-2.5 [&_th]:py-1.5`}>
+          <thead className={grid.thead}>
+            <tr>
+              <th className={grid.th}>Histórico</th>
+              <th className={`${grid.th} whitespace-nowrap`}>Vencimento</th>
+              <th className={`${grid.th} text-right`}>Valor</th>
+              <th className={`${grid.th} whitespace-nowrap`}>Data Pagamento</th>
+              <th className={`${grid.th} text-right`}>Valor Pago</th>
+              <th className={grid.th}>Forma</th>
+              <th className={`${grid.th} text-center`}>Pago</th>
+              <th className={`${grid.th} text-center`}>Recibo</th>
+              <th className={`${grid.th} text-right`}>Ação</th>
+            </tr>
+          </thead>
+          <tbody>
+            {isLoading && <EmptyRow cols={9} text="Carregando…" />}
+            {!isLoading && rows.length === 0 && <EmptyRow cols={9} text="Nenhuma mensalidade lançada para este aluno. Use Lançar mensalidade." />}
+            {rows.map((r) => {
+              const overdue = !r.paid_at && r.due_date < today;
+              return (
+                <tr
+                  key={r.id}
+                  onDoubleClick={() => setAction({ type: "edit", r })}
+                  title="Dois cliques para alterar"
+                  className={`${grid.tr} ${overdue ? "font-semibold text-destructive" : ""}`}
+                >
+                  <td className={grid.td}>{r.description}</td>
+                  <td className={`${grid.td} whitespace-nowrap`}>{fmtDate(r.due_date)}</td>
+                  <td className={`${grid.td} whitespace-nowrap text-right`}>{brl(r.amount)}</td>
+                  <td className={`${grid.td} whitespace-nowrap`}>{r.paid_at ? fmtDate(r.paid_at) : "—"}</td>
+                  <td className={`${grid.td} whitespace-nowrap text-right`}>{receivedAmount(r) != null ? brl(receivedAmount(r)) : "—"}</td>
+                  <td className={grid.td}>{r.payment_method ?? "—"}</td>
+                  <td className={`${grid.td} text-center`}>{r.paid_at ? <Check className="mx-auto h-4 w-4 text-success" /> : ""}</td>
+                  <td className={`${grid.td} text-center`}>
+                    {r.paid_at ? (
+                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => receipt(r)}>
+                        <Printer className="h-3.5 w-3.5" /> Recibo
+                      </Button>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td className={`${grid.td} whitespace-nowrap text-right`}>
+                    {!r.paid_at && (
+                      <Button size="sm" variant="success" className="mr-1 h-7 px-2.5 text-xs" onClick={() => setAction({ type: "receive", r })}>
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Baixar
+                      </Button>
+                    )}
+                    <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => setAction({ type: "edit", r })}>
+                      <Pencil className="h-3.5 w-3.5" /> Alterar
+                    </Button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-[11px] leading-tight text-muted-foreground">
+        Baixar confirma o recebimento e lança no caixa aberto. Vencida fica em vermelho. Lançar já vem preenchido com este aluno.
+      </p>
+    </div>
+  );
+}
+
+function StudentPaymentForm({
+  studentId,
+  studentName,
+  action,
+  suggestion,
+  onClose,
+}: {
+  studentId: string;
+  studentName: string;
+  action: NonNullable<PaymentAction>;
+  suggestion: { amount: string; due: string };
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const existing = action.type === "receive" ? action.r : action.r;
+  const isReceive = action.type === "receive";
+  const [desc, setDesc] = useState(existing?.description ?? "Mensalidade");
+  const [amount, setAmount] = useState(existing ? moneyInput(existing.amount) : suggestion.amount);
+  const [due, setDue] = useState(existing?.due_date ?? suggestion.due);
+  const [repeatMonthly, setRepeatMonthly] = useState(false);
+  const [repeatMonths, setRepeatMonths] = useState("12");
+  const [isPaid, setIsPaid] = useState(isReceive || !!existing?.paid_at);
+  const [paidDate, setPaidDate] = useState(existing?.paid_at ? existing.paid_at.slice(0, 10) : todayISO());
+  const [paidValue, setPaidValue] = useState(
+    existing ? moneyInput(existing.paid_at ? (existing.paid_amount ?? existing.amount) : existing.amount) : suggestion.amount,
+  );
+  const [method, setMethod] = useState(existing?.payment_method ?? "Pix");
+
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!desc.trim()) throw new Error("Informe o histórico da mensalidade.");
+      if (!due) throw new Error("Informe o vencimento.");
+      const value = parseMoney(amount);
+      if (!(value > 0)) throw new Error("Informe o valor da mensalidade.");
+      const paid = isPaid ? (paidValue ? parseMoney(paidValue) : value) : null;
+      if (isPaid && (!paidDate || !(paid! > 0))) throw new Error("Informe a data e o valor recebido.");
+      const base = {
+        student_id: studentId,
+        description: desc.trim(),
+        amount: value,
+        paid_at: isPaid ? `${paidDate}T12:00:00` : null,
+        paid_amount: paid,
+        payment_method: isPaid ? method : null,
+      };
+      const cashDesc = `Recebimento: ${studentName} — ${base.description}`;
+      if (existing) {
+        const { error } = await supabase.from("receivables").update({ ...base, due_date: due }).eq("id", existing.id);
+        if (error) throw error;
+        const inCash = !existing.paid_at && isPaid ? await recordCash("entrada", paid!, method, cashDesc) : null;
+        return { n: 1, inCash };
+      }
+      const n = repeatMonthly ? Math.max(2, Math.min(36, Number(repeatMonths) || 12)) : 1;
+      const rows = Array.from({ length: n }, (_, i) => ({
+        ...base,
+        due_date: addMonthsSameDayISO(due, i),
+        // Só a primeira nasce recebida; as repetições ficam em aberto.
+        paid_at: i === 0 ? base.paid_at : null,
+        paid_amount: i === 0 ? base.paid_amount : null,
+        payment_method: i === 0 ? base.payment_method : null,
+      }));
+      const { error } = await supabase.from("receivables").insert(rows);
+      if (error) throw error;
+      const inCash = isPaid ? await recordCash("entrada", paid!, method, cashDesc) : null;
+      return { n, inCash };
+    },
+    onSuccess: ({ n, inCash }) => {
+      toast.success(
+        isReceive
+          ? inCash
+            ? "Pagamento baixado e lançado no caixa"
+            : "Pagamento baixado (caixa fechado)"
+          : n > 1
+            ? `Mensalidade lançada e repetida por ${n} meses`
+            : "Mensalidade salva",
+      );
+      invalidateStudentFinance(qc, studentId);
+      onClose();
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  return (
+    <div className="grid gap-3 rounded-md border border-primary/40 bg-primary/5 p-3">
+      <p className="text-sm font-semibold">
+        {isReceive ? `Baixar mensalidade — ${studentName}` : existing ? `Alterar mensalidade — ${studentName}` : `Lançar mensalidade — ${studentName}`}
+      </p>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Field label="Histórico" className="col-span-2">
+          <Input value={desc} onChange={(e) => setDesc(e.target.value)} disabled={isReceive} />
+        </Field>
+        <Field label="Valor">
+          <Input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0,00" disabled={isReceive} />
+        </Field>
+        <Field label="Vencimento">
+          <Input type="date" value={due} onChange={(e) => setDue(e.target.value)} disabled={isReceive} />
+        </Field>
+      </div>
+      {!existing && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-background/60 px-3 py-2">
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+            <Checkbox checked={repeatMonthly} onCheckedChange={(v) => setRepeatMonthly(v === true)} />
+            Repetir todo mês
+          </label>
+          {repeatMonthly ? (
+            <label className="flex items-center gap-2 text-sm">
+              por
+              <Input type="number" min={2} max={36} className="h-8 w-20" value={repeatMonths} onChange={(e) => setRepeatMonths(e.target.value)} />
+              meses
+            </label>
+          ) : (
+            <span className="text-sm text-muted-foreground">Mensalidade única, só neste vencimento.</span>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-background/60 px-3 py-2">
+        <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+          <Checkbox checked={isPaid} onCheckedChange={(v) => setIsPaid(v === true)} disabled={isReceive} />
+          {isReceive ? "Recebida" : "Já está recebida"}
+        </label>
+        {isPaid && (
+          <>
+            <Input type="date" className="h-8 w-36" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} aria-label="Data do pagamento" />
+            <Input className="h-8 w-28" value={paidValue} onChange={(e) => setPaidValue(e.target.value)} inputMode="decimal" placeholder="Valor recebido" aria-label="Valor recebido" />
+            <Select value={method} onValueChange={setMethod}>
+              <SelectTrigger className="h-8 w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PAYMENT_METHODS.map((m) => (
+                  <SelectItem key={m} value={m}>
+                    {m}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
+        )}
+      </div>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button size="sm" variant="outline" onClick={onClose}>
+          Cancelar
+        </Button>
+        <Button size="sm" variant="success" disabled={save.isPending} onClick={() => save.mutate()}>
+          {isReceive ? "Confirmar baixa" : "Salvar mensalidade"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function StudentEnrollmentTab({ studentId, onEnroll }: { studentId: string; onEnroll: () => void }) {
+  const qc = useQueryClient();
+  const { data: rows = [], isLoading } = useQuery({
+    queryKey: ["student-enrollments-dialog", studentId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("enrollments")
+        .select("*")
+        .eq("student_id", studentId)
+        .order("created_at", { ascending: false })
+        .limit(30);
+      if (error) throw error;
+      return data;
+    },
+  });
+  const active = rows.find((e) => e.status === "ativa");
+
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["student-enrollments-dialog", studentId] });
+    ["student-enrollments", "enrollments", "students-overview", "home-alerts"].forEach((k) =>
+      qc.invalidateQueries({ queryKey: [k] }),
+    );
+  };
+
+  const setStatus = useMutation({
+    mutationFn: async (enrollment: Enrollment) => {
+      const next = enrollment.status === "ativa" ? "cancelada" : "ativa";
+      const { error } = await supabase.from("enrollments").update({ status: next }).eq("id", enrollment.id);
+      if (error) throw error;
+      if (next === "ativa") {
+        await supabase.from("students").update({ status: "ativo" }).eq("id", studentId).eq("status", "inativo");
+      }
+      return next;
+    },
+    onSuccess: (next) => {
+      toast.success(next === "ativa" ? "Matrícula reativada. Confira o vencimento e os pagamentos." : "Matrícula cancelada");
+      invalidate();
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  return (
+    <div className="grid gap-2">
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <span>
+          Situação:{" "}
+          <strong className={active ? "text-success" : "text-destructive"}>
+            {active ? `Ativa — ${active.modality}, vence ${fmtDate(active.end_date)}` : "Sem matrícula ativa"}
+          </strong>
+        </span>
+        <Button size="sm" variant="accent" className="ml-auto" onClick={onEnroll}>
+          <RefreshCw /> Nova matrícula / Renovar
+        </Button>
+      </div>
+      <div className="max-h-[52dvh] overflow-auto rounded-md border border-border">
+        <table className={`${grid.table} min-w-[760px] text-[13px] leading-tight [&_td]:px-2.5 [&_td]:py-1 [&_th]:px-2.5 [&_th]:py-1.5`}>
+          <thead className={grid.thead}>
+            <tr>
+              <th className={grid.th}>Modalidade</th>
+              <th className={grid.th}>Plano</th>
+              <th className={`${grid.th} whitespace-nowrap`}>Início</th>
+              <th className={`${grid.th} whitespace-nowrap`}>Vencimento</th>
+              <th className={`${grid.th} text-right`}>Valor</th>
+              <th className={grid.th}>Situação</th>
+              <th className={`${grid.th} text-right`}>Ação</th>
+            </tr>
+          </thead>
+          <tbody>
+            {isLoading && <EmptyRow cols={7} text="Carregando…" />}
+            {!isLoading && rows.length === 0 && <EmptyRow cols={7} text="Nenhuma matrícula registrada. Use Nova matrícula / Renovar." />}
+            {rows.map((e) => (
+              <tr key={e.id} className={`${grid.tr} ${e.status === "ativa" ? "bg-primary/10" : ""}`}>
+                <td className={grid.td}>{e.modality}</td>
+                <td className={grid.td}>{e.plan_name}</td>
+                <td className={`${grid.td} whitespace-nowrap`}>{fmtDate(e.start_date)}</td>
+                <td className={`${grid.td} whitespace-nowrap`}>{fmtDate(e.end_date)}</td>
+                <td className={`${grid.td} whitespace-nowrap text-right`}>{brl(e.price)}</td>
+                <td className={`${grid.td} capitalize`}>{e.status}</td>
+                <td className={`${grid.td} whitespace-nowrap text-right`}>
+                  {e.status === "ativa" ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2.5 text-xs"
+                      disabled={setStatus.isPending}
+                      onClick={() => confirm("Cancelar esta matrícula? O histórico e os pagamentos ficam preservados.") && setStatus.mutate(e)}
+                    >
+                      <Ban className="h-3.5 w-3.5 text-destructive" /> Cancelar
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2.5 text-xs"
+                      disabled={setStatus.isPending}
+                      onClick={() => confirm("Reativar esta matrícula?") && setStatus.mutate(e)}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-emerald-600" /> Reativar
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-[11px] leading-tight text-muted-foreground">
+        Renovar ou incluir modalidade abre a matrícula nova já com este aluno, sem apagar o histórico.
+      </p>
+    </div>
+  );
+}
+
+type StudentClass = {
+  class_id: string;
+  classes: {
+    name: string;
+    modality: string;
+    weekdays: string;
+    start_time: string;
+    end_time: string;
+    active: boolean;
+  } | null;
+};
+
+function StudentScheduleTab({ studentId }: { studentId: string }) {
+  const { data: rows = [], isLoading } = useQuery({
+    queryKey: ["student-classes", studentId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("class_students")
+        .select("class_id, classes(name, modality, weekdays, start_time, end_time, active)")
+        .eq("student_id", studentId);
+      if (error) throw error;
+      return (data ?? []) as unknown as StudentClass[];
+    },
+  });
+  const sorted = [...rows].sort((a, b) =>
+    `${a.classes?.weekdays ?? ""}${a.classes?.start_time ?? ""}`.localeCompare(
+      `${b.classes?.weekdays ?? ""}${b.classes?.start_time ?? ""}`,
+    ),
+  );
+  return (
+    <div className="grid gap-2">
+      <div className="overflow-auto rounded-md border border-border">
+        <table className={`${grid.table} min-w-[620px] text-[13px] leading-tight [&_td]:px-2.5 [&_td]:py-1 [&_th]:px-2.5 [&_th]:py-1.5`}>
+          <thead className={grid.thead}>
+            <tr>
+              <th className={grid.th}>Turma</th>
+              <th className={grid.th}>Modalidade</th>
+              <th className={grid.th}>Dias</th>
+              <th className={`${grid.th} whitespace-nowrap`}>Horário</th>
+              <th className={grid.th}>Situação</th>
+            </tr>
+          </thead>
+          <tbody>
+            {isLoading && <EmptyRow cols={5} text="Carregando…" />}
+            {!isLoading && sorted.length === 0 && <EmptyRow cols={5} text="Nenhuma turma/horário vinculado a este aluno." />}
+            {sorted.map((r) => (
+              <tr key={r.class_id} className={grid.tr}>
+                <td className={grid.td}>{r.classes?.name ?? "—"}</td>
+                <td className={grid.td}>{r.classes?.modality ?? "—"}</td>
+                <td className={grid.td}>{r.classes?.weekdays ?? "—"}</td>
+                <td className={`${grid.td} whitespace-nowrap`}>
+                  {r.classes ? `${r.classes.start_time.slice(0, 5)}–${r.classes.end_time.slice(0, 5)}` : "—"}
+                </td>
+                <td className={grid.td}>{r.classes?.active ? "Ativa" : "Inativa"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-[11px] leading-tight text-muted-foreground">Horários reais das turmas em que o aluno está vinculado.</p>
+    </div>
+  );
+}
+
+const ATTENDANCE_SOURCE: Record<string, string> = {
+  catraca: "Catraca",
+  qrcode: "QR Code",
+  teclado: "Teclado",
+  cartao: "Cartão",
+  digital: "Digital",
+  manual: "Recepção",
+  remoto: "Liberação manual",
+  facial: "Facial",
+};
+
+function StudentAttendanceTab({ studentId }: { studentId: string }) {
+  const { data: rows = [], isLoading } = useQuery({
+    queryKey: ["student-attendance", studentId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("attendance")
+        .select("*")
+        .eq("student_id", studentId)
+        .order("occurred_at", { ascending: false })
+        .limit(60);
+      if (error) throw error;
+      return data;
+    },
+  });
+  const entries = rows.filter((r) => r.allowed && r.direction === "entrada").length;
+  const blocked = rows.filter((r) => !r.allowed).length;
+  return (
+    <div className="grid gap-2">
+      <div className="flex flex-wrap gap-x-5 gap-y-1 text-[13px]">
+        <span>Entradas liberadas: <strong className="text-success">{entries}</strong></span>
+        <span>Bloqueios: <strong className={blocked ? "text-destructive" : ""}>{blocked}</strong></span>
+        <span className="text-muted-foreground">Últimos {rows.length} acessos</span>
+      </div>
+      <div className="max-h-[52dvh] overflow-auto rounded-md border border-border">
+        <table className={`${grid.table} min-w-[620px] text-[13px] leading-tight [&_td]:px-2.5 [&_td]:py-1 [&_th]:px-2.5 [&_th]:py-1.5`}>
+          <thead className={grid.thead}>
+            <tr>
+              <th className={`${grid.th} whitespace-nowrap`}>Data e hora</th>
+              <th className={grid.th}>Movimento</th>
+              <th className={grid.th}>Origem</th>
+              <th className={grid.th}>Resultado</th>
+            </tr>
+          </thead>
+          <tbody>
+            {isLoading && <EmptyRow cols={4} text="Carregando…" />}
+            {!isLoading && rows.length === 0 && <EmptyRow cols={4} text="Nenhum acesso registrado para este aluno." />}
+            {rows.map((r) => (
+              <tr key={r.id} className={`${grid.tr} ${r.allowed ? "" : "bg-destructive/5"}`}>
+                <td className={`${grid.td} whitespace-nowrap tabular-nums`}>{fmtDateTime(r.occurred_at)}</td>
+                <td className={`${grid.td} capitalize`}>{r.direction}</td>
+                <td className={grid.td}>{ATTENDANCE_SOURCE[r.source] ?? r.source}</td>
+                <td className={grid.td}>
+                  {r.allowed ? (
+                    <span className="font-semibold text-success">Liberado</span>
+                  ) : (
+                    <span className="font-semibold text-destructive">{r.reason ?? "Bloqueado"}</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function StudentContactTab({ student }: { student: Partial<Student> }) {
+  const digits = (student.whatsapp ?? "").replace(/\D/g, "");
+  const phone = digits.length <= 11 ? `55${digits}` : digits;
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <div className="rounded-md border border-border bg-card/60 p-3">
+        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">WhatsApp</p>
+        <p className="mt-1 text-sm font-semibold">{student.whatsapp || "Não informado"}</p>
+        {digits && (
+          <Button
+            size="sm"
+            variant="success"
+            className="mt-2"
+            onClick={() => window.open(`https://wa.me/${phone}`, "_blank", "noopener,noreferrer")}
+          >
+            <MessageCircle /> Abrir WhatsApp
+          </Button>
+        )}
+      </div>
+      <div className="rounded-md border border-border bg-card/60 p-3">
+        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">E-mail</p>
+        <p className="mt-1 break-all text-sm font-semibold">{student.email || "Não informado"}</p>
+        {student.email && (
+          <Button size="sm" variant="outline" className="mt-2" onClick={() => (window.location.href = `mailto:${encodeURIComponent(student.email!)}`)}>
+            <Mail /> Enviar e-mail
+          </Button>
+        )}
+      </div>
+      <div className="rounded-md border border-border bg-card/60 p-3 sm:col-span-2">
+        <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+          <MapPin className="h-3.5 w-3.5" /> Endereço
+        </p>
+        <p className="mt-1 text-sm font-semibold">{student.address || "Não informado"}</p>
+      </div>
+      <p className="text-[11px] leading-tight text-muted-foreground sm:col-span-2">
+        Para corrigir WhatsApp, e-mail ou endereço, altere em Dados pessoais e clique em Salvar.
+      </p>
+    </div>
   );
 }
