@@ -29,7 +29,7 @@ export function clickVoiceButton(spokenLabel: string): string | null {
     if ((el as HTMLButtonElement).disabled) return false;
     const text = normalize(el.innerText || el.getAttribute("aria-label") || "");
     // Nunca clica nos próprios controles do agente de voz.
-    if (["falar", "parar de ouvir", "fechar agente de voz", "voz"].includes(text)) return false;
+    if (["falar", "parar", "parar de ouvir", "fechar agente de voz", "voz"].includes(text)) return false;
     return text.length > 0;
   });
 

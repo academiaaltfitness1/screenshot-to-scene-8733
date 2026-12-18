@@ -125,6 +125,9 @@ describe("campo a campo lendo os rótulos da tela", () => {
     expect(parseVoiceFormCommand("próximo campo")).toEqual({ kind: "proximo-campo" });
     expect(parseVoiceIntent("volta na tela inicial")).toEqual({ kind: "inicio" });
     expect(parseVoiceIntent("entra em contas a pagar")).toMatchObject({ kind: "abrir", path: "/pagar" });
+    // Mensagens/Música são botões do cabeçalho: abre clicando pelo nome.
+    expect(parseVoiceIntent("abre mensagens")).toEqual({ kind: "clicar-botao", label: "mensagens" });
+    expect(parseVoiceIntent("abre música")).toEqual({ kind: "clicar-botao", label: "musica" });
     expect(parseVoiceIntent("libera a catraca")).toEqual({ kind: "liberar-catraca" });
   });
 });

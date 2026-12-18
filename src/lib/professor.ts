@@ -86,11 +86,24 @@ export interface VoiceExercise {
   technique?: string;
 }
 
+/** Posição falada na ficha: índice (0 = primeiro) ou o último exercício. */
+export type VoicePosition = number | "last";
+
 export type VoiceCommand =
   | { type: "workout"; letter: string; name: string }
   | { type: "exercise"; exercise: VoiceExercise }
   | { type: "save" }
   | { type: "clear" }
+  // Ajustes falados na ficha, para corrigir equívoco sem tocar:
+  // "volta" desfaz a última mexida; "apague esse exercício" / "o exercício
+  // anterior apague ele" tira um; "volta lá no segundo exercício" destaca;
+  // "coloque esse segundo exercício no último" / "coloque o último no
+  // primeiro" reordena; "troca o segundo com o último" troca de lugar.
+  | { type: "undo" }
+  | { type: "remove"; index: VoicePosition; name?: string }
+  | { type: "focus"; index: VoicePosition }
+  | { type: "move"; from: VoicePosition; to: VoicePosition }
+  | { type: "swap"; a: VoicePosition; b: VoicePosition }
   | { type: "ignore" };
 
 const NUMBER_WORDS: Record<string, number> = {
@@ -244,6 +257,16 @@ function parseVoiceExercise(raw: string): RawVoiceExercise | null {
         continue;
       }
     }
+    // "crucifixo três de quinze": séries de reps sem dizer "séries".
+    if (num && tokens[i + num.used] === "de" && nameTokens.length > 0) {
+      const repsNum = readReps(i + num.used + 1);
+      if (repsNum) {
+        sets = String(num.value);
+        reps = repsNum.value;
+        i = i + num.used + 1 + repsNum.used - 1;
+        continue;
+      }
+    }
     // "supino reto dez a quinze repetições" / "crucifixo de dez a quinze":
     // faixa de reps falada sem dizer as séries entra direto no campo reps.
     if (num && tokens[i + num.used] === "a") {
@@ -280,11 +303,101 @@ function parseVoiceExercise(raw: string): RawVoiceExercise | null {
   };
 }
 
+
+// ---------------------------------------------------------------------------
+// Ajustes por voz na ficha já montada. Tudo que o professor falar para
+// corrigir equívoco e ajustar a ordem, o agente entende e faz na hora:
+//   "volta" / "desfaz"                       -> desfaz a última mexida
+//   "apague esse exercício"                  -> tira o último que entrou
+//   "o exercício anterior apague ele e escreva novamente"
+//   "apague o segundo exercício" / "apague o crucifixo"
+//   "volta lá no segundo exercício"          -> destaca o segundo na ficha
+//   "coloque esse segundo exercício no último"
+//   "coloque o último no primeiro" / "passa esse exercício para o final"
+//   "troca o segundo com o último"
+// ---------------------------------------------------------------------------
+
+const ORDINALS: Record<string, VoicePosition> = {
+  primeiro: 0, primeira: 0, segundo: 1, segunda: 1, terceiro: 2, terceira: 2,
+  quarto: 3, quarta: 3, quinto: 4, quinta: 4, sexto: 5, sexta: 5,
+  setimo: 6, setima: 6, oitavo: 7, oitava: 7, nono: 8, nona: 8,
+  decimo: 9, decima: 9, ultimo: "last", ultima: "last", anterior: "last",
+};
+const ORD = Object.keys(ORDINALS).join("|");
+const DEST = `${ORD}|final|comeco|inicio`;
+
+function destPosition(word: string): VoicePosition {
+  if (word === "final") return "last";
+  if (word === "comeco" || word === "inicio") return 0;
+  return ORDINALS[word];
+}
+
+/** Ajuste falado no começo da frase + o resto (exercício ditado em seguida). */
+export function parseVoiceWorkoutAdjustment(raw: string): { command: VoiceCommand; rest: string } | null {
+  const plain = normalize(raw);
+  if (!plain) return null;
+  // Palavras do original alinhadas às do texto normalizado, para devolver
+  // o resto da fala ("...e escreva crucifixo três de quinze").
+  const words = raw.trim().split(/\s+/);
+  const restAfter = (consumedPlain: string): string => {
+    const n = consumedPlain.split(" ").filter(Boolean).length;
+    return words.slice(n).join(" ")
+      .replace(/^[\s,;:]+/, "")
+      .replace(/^(e\s+)?(escreva|escreve|dita|fala|coloca|colocar)\s+(novamente\s+|de novo\s+|outra vez\s+)?/i, "")
+      .replace(/^(novamente|de novo|outra vez|por favor|ai|aí)[\s,;:.]*$/i, "")
+      .trim();
+  };
+  const done = (command: VoiceCommand, m: RegExpMatchArray) => ({ command, rest: restAfter(m[0]) });
+
+  let m: RegExpMatchArray | null;
+  // Trocar de lugar: "troca o segundo com o último"
+  if ((m = plain.match(new RegExp(`^(?:troca|troque|inverte|inverta)\\s+(?:o\\s+|a\\s+)?(${ORD})\\s+(?:exercicio\\s+)?com\\s+(?:o\\s+|a\\s+)?(${ORD})\\b`)))) {
+    return done({ type: "swap", a: ORDINALS[m[1]], b: ORDINALS[m[2]] }, m);
+  }
+  // Reordenar: "coloque esse segundo exercício no último", "coloque o
+  // último no primeiro", "passa esse exercício para o final"
+  if ((m = plain.match(new RegExp(`^(?:coloca|coloque|manda|mande|move|mova|passa|passe|troca|troque|muda|mude|joga|jogue)\\s+(?:esse\\s+|este\\s+|o\\s+|a\\s+)?(${ORD})?\\s*(?:exercicio\\s+)?(?:no|na|para o|para a|pra o|pra a|pro|pra|para)\\s+(?:o\\s+|a\\s+)?(${DEST})\\b`)))) {
+    return done({ type: "move", from: m[1] ? ORDINALS[m[1]] : "last", to: destPosition(m[2]) }, m);
+  }
+  if ((m = plain.match(new RegExp(`^(?:esse\\s+|este\\s+|o\\s+|a\\s+)?(${ORD})?\\s*exercicio\\s+(?:vai|passa|fica)\\s+(?:para o|para a|pro|pra|no|na|para)\\s+(?:o\\s+|a\\s+)?(${DEST})\\b`)))) {
+    return done({ type: "move", from: m[1] ? ORDINALS[m[1]] : "last", to: destPosition(m[2]) }, m);
+  }
+  // Apagar um exercício, nas duas ordens de fala.
+  if ((m = plain.match(new RegExp(`^(?:o\\s+|a\\s+)?exercicio\\s+(${ORD})\\s+(?:apaga|apague|exclui|exclua|tira|tire|remove|remova)(?:\\s+(?:ele|ela))?\\b`)))) {
+    return done({ type: "remove", index: ORDINALS[m[1]] }, m);
+  }
+  if ((m = plain.match(new RegExp(`^(?:apaga|apague|exclui|exclua|remove|remova|tira|tire)\\s+(?:esse\\s+|este\\s+|o\\s+|a\\s+)?(${ORD})\\s*(?:exercicio)?\\b`)))) {
+    return done({ type: "remove", index: ORDINALS[m[1]] }, m);
+  }
+  if ((m = plain.match(/^(?:apaga|apague|exclui|exclua|remove|remova|tira|tire)\s+(?:esse|este)\s+exercicio\b/))) {
+    return done({ type: "remove", index: "last" }, m);
+  }
+  if ((m = plain.match(/^(?:apaga|apague|exclui|exclua|remove|remova|tira|tire)\s+(?:ele|ela|esse|este)\b/))) {
+    return done({ type: "remove", index: "last" }, m);
+  }
+  // "apague o crucifixo": apagar pelo nome do exercício.
+  if ((m = plain.match(/^(?:apaga|apague|exclui|exclua|remove|remova|tira|tire)\s+(?:o|a)\s+(?!tudo\b|todos\b|ficha\b|treino\b)([a-z][a-z ]*?)(?:\s+e\s+.*)?$/))) {
+    const name = m[1].trim();
+    if (name && name !== "exercicio") return { command: { type: "remove", index: "last", name }, rest: "" };
+  }
+  // Voltar para um exercício: "volta lá no segundo exercício"
+  if ((m = plain.match(new RegExp(`^(?:volta|voltar|vai|retorna|mostra|mostre)\\s+(?:la\\s+|aqui\\s+)?(?:no|na|para o|para a|pro|pra|o|a)?\\s*(${ORD})\\s*(?:exercicio)?\\b`)))) {
+    return done({ type: "focus", index: ORDINALS[m[1]] }, m);
+  }
+  // Desfazer: "volta", "desfaz", "não, volta"
+  if ((m = plain.match(/^(?:nao\s+|ops\s+)?(?:volta|voltar|desfaz|desfazer|desfaca)(?:\s+(?:ai|isso|um|o ultimo|a ultima|por favor))?\b/))) {
+    return done({ type: "undo" }, m);
+  }
+  return null;
+}
+
 export function parseVoiceWorkout(raw: string): VoiceCommand {
   const text = normalize(raw);
   if (!text) return { type: "ignore" };
+  const adjustment = parseVoiceWorkoutAdjustment(raw);
+  if (adjustment && !adjustment.rest) return adjustment.command;
   if (/\b(apaga|apague|limpa|limpe|exclui|exclua)( tudo| todos| a ficha| o treino)?$/.test(text)) return { type: "clear" };
-  if (/^(pode )?(salvar|salva|salve)( o treino| a ficha)?$/.test(text)) return { type: "save" };
+  if (/^(pode )?(salvar|salva|salve)( o treino| a ficha| ai| agora| por favor)*$/.test(text)) return { type: "save" };
 
   const workoutMatch = text.match(/^treino\s+([a-d])\b\s*(.*)$/);
   if (workoutMatch) {
@@ -309,6 +422,14 @@ export function parseVoiceWorkout(raw: string): VoiceCommand {
  * não tiveram as suas; a técnica falada combina os exercícios da fala.
  */
 export function parseVoiceWorkoutBatch(raw: string): VoiceCommand[] {
+  // Ajuste falado primeiro ("apague o anterior e escreva crucifixo..."):
+  // faz o ajuste e o resto da fala monta o exercício em seguida.
+  const adjustment = parseVoiceWorkoutAdjustment(raw);
+  if (adjustment) {
+    return adjustment.rest
+      ? [adjustment.command, ...parseVoiceWorkoutBatch(adjustment.rest)]
+      : [adjustment.command];
+  }
   // "combinando com" sem dizer a técnica é bi-set, como o professor fala.
   const technique = spokenTechnique(raw) || (/\b(combinando|combina|junto)\b/i.test(raw) ? "bi-set" : "");
   let rest = raw.trim();

@@ -318,8 +318,15 @@ function TreinosPage() {
   planRef.current = plan;
   const activeRef = useRef(0);
   activeRef.current = activeWorkoutIndex;
+  // "Volta" desfaz a última mexida por voz na ficha.
+  const undoStackRef = useRef<{ plan: Workout[]; idx: number }[]>([]);
   function applyVoice(text: string) {
     const commands = parseVoiceWorkoutBatch(text);
+    if (commands.some((c) => ["workout", "exercise", "clear", "remove", "move", "swap"].includes(c.type))) {
+      undoStackRef.current = [...undoStackRef.current.slice(-19),
+        { plan: JSON.parse(JSON.stringify(planRef.current)), idx: activeRef.current }];
+    }
+    const resolvePos = (pos: number | "last", len: number) => (pos === "last" ? len - 1 : pos);
     let planNow = planRef.current;
     let idxNow = activeRef.current;
     const group = "voz" + Date.now().toString(36);
@@ -340,6 +347,62 @@ function TreinosPage() {
         continue;
       }
       if (cmd.type === "save") { wantSave = true; continue; }
+      if (cmd.type === "undo") {
+        const prev = undoStackRef.current.pop();
+        if (prev) { planNow = prev.plan; idxNow = prev.idx; cleared = true; toast.success("Voltei. Desfiz a última mexida na ficha."); }
+        else toast.info("Nada para desfazer por voz ainda.");
+        continue;
+      }
+      if (cmd.type === "focus" || cmd.type === "remove" || cmd.type === "move" || cmd.type === "swap") {
+        if (!planNow.length) { toast.error("A ficha ainda não tem exercício."); continue; }
+        const idx = Math.min(idxNow, planNow.length - 1);
+        const list = planNow[idx].exercises.filter((e) => e.exercise.trim());
+        if (!list.length) { toast.error("A ficha ainda não tem exercício."); continue; }
+        if (cmd.type === "focus") {
+          const at = resolvePos(cmd.index, list.length);
+          if (at < 0 || at >= list.length) { toast.error(`Não achei esse exercício. A ficha tem ${list.length}.`); continue; }
+          toast.success(`${at + 1}º exercício: ${list[at].exercise}`);
+          continue;
+        }
+        if (cmd.type === "remove") {
+          let at = resolvePos(cmd.index, list.length);
+          if (cmd.name) {
+            const wanted = cmd.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+            at = list.findIndex((e) => e.exercise.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(wanted));
+          }
+          if (at < 0 || at >= list.length) { toast.error("Não achei esse exercício na ficha."); continue; }
+          const removed = list[at];
+          planNow = planNow.map((w, i) => i === idx ? { ...w, exercises: list.filter((_, j) => j !== at) } : w);
+          cleared = true;
+          toast.success(`Apaguei ${removed.exercise}. Pode ditar de novo.`);
+          continue;
+        }
+        if (cmd.type === "move") {
+          const from = resolvePos(cmd.from, list.length);
+          const to = resolvePos(cmd.to, list.length);
+          if (from < 0 || from >= list.length || to < 0 || to >= list.length) {
+            toast.error(`Não achei essa posição. A ficha tem ${list.length} exercício(s).`); continue;
+          }
+          const next = [...list];
+          const [moved] = next.splice(from, 1);
+          next.splice(to, 0, moved);
+          planNow = planNow.map((w, i) => i === idx ? { ...w, exercises: next } : w);
+          cleared = true;
+          toast.success(`${moved.exercise} mudou de lugar na ficha.`);
+          continue;
+        }
+        const a = resolvePos(cmd.a, list.length);
+        const b = resolvePos(cmd.b, list.length);
+        if (a < 0 || a >= list.length || b < 0 || b >= list.length) {
+          toast.error(`Não achei essa posição. A ficha tem ${list.length} exercício(s).`); continue;
+        }
+        const next = [...list];
+        [next[a], next[b]] = [next[b], next[a]];
+        planNow = planNow.map((w, i) => i === idx ? { ...w, exercises: next } : w);
+        cleared = true;
+        toast.success(`Troquei ${next[b].exercise} e ${next[a].exercise} de lugar.`);
+        continue;
+      }
       if (cmd.type === "clear") {
         planNow = planNow.map((w) => ({ ...w, exercises: [] }));
         cleared = true;

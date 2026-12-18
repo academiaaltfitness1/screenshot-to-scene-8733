@@ -82,3 +82,40 @@ describe("treino por voz", () => {
     ]);
   });
 });
+
+describe("ajustes por voz na ficha", () => {
+  it("volta desfaz e salvar o treino salva", () => {
+    expect(parseVoiceWorkoutBatch("volta")).toEqual([{ type: "undo" }]);
+    expect(parseVoiceWorkoutBatch("desfaz")).toEqual([{ type: "undo" }]);
+    expect(parseVoiceWorkoutBatch("salvar o treino")).toEqual([{ type: "save" }]);
+    expect(parseVoiceWorkoutBatch("pode salvar o treino agora")).toEqual([{ type: "save" }]);
+  });
+  it("apaga esse/anterior/segundo exercício e pelo nome", () => {
+    expect(parseVoiceWorkoutBatch("apague esse exercício")).toEqual([{ type: "remove", index: "last" }]);
+    expect(parseVoiceWorkoutBatch("o exercício anterior apague ele e escreva novamente"))
+      .toEqual([{ type: "remove", index: "last" }]);
+    expect(parseVoiceWorkoutBatch("apague o segundo exercício")).toEqual([{ type: "remove", index: 1 }]);
+    expect(parseVoiceWorkoutBatch("apague o crucifixo")).toEqual([{ type: "remove", index: "last", name: "crucifixo" }]);
+    expect(parseVoiceWorkoutBatch("apaga tudo")).toEqual([{ type: "clear" }]);
+  });
+  it("apagar e ditar outro na mesma fala", () => {
+    const cmds = parseVoiceWorkoutBatch("apague esse exercício e escreva crucifixo três de quinze");
+    expect(cmds[0]).toEqual({ type: "remove", index: "last" });
+    expect(cmds[1]).toMatchObject({ type: "exercise", exercise: { exercise: "Crucifixo", sets: "3", reps: "15" } });
+  });
+  it("volta lá no segundo exercício destaca, sem virar exercício", () => {
+    expect(parseVoiceWorkoutBatch("volta lá no segundo exercício")).toEqual([{ type: "focus", index: 1 }]);
+    expect(parseVoiceWorkoutBatch("o segundo é um crucifixo de dez a quinze repetições"))
+      .toMatchObject([{ type: "exercise", exercise: { exercise: "Crucifixo" } }]);
+  });
+  it("reordena: segundo no último, último no primeiro, troca de lugar", () => {
+    expect(parseVoiceWorkoutBatch("coloque esse segundo exercício no último"))
+      .toEqual([{ type: "move", from: 1, to: "last" }]);
+    expect(parseVoiceWorkoutBatch("coloque o último no primeiro"))
+      .toEqual([{ type: "move", from: "last", to: 0 }]);
+    expect(parseVoiceWorkoutBatch("passa esse exercício para o final"))
+      .toEqual([{ type: "move", from: "last", to: "last" }]);
+    expect(parseVoiceWorkoutBatch("troca o segundo com o último"))
+      .toEqual([{ type: "swap", a: 1, b: "last" }]);
+  });
+});

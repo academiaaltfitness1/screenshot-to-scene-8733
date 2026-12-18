@@ -703,6 +703,8 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
   // antes mesmo de a frase fechar. Ao fechar, entra de verdade nos campos.
   const [voicePreview, setVoicePreview] = useState<VoiceExercise[]>([]);
   const [lastAdded, setLastAdded] = useState(-1);
+  // "Volta" desfaz a última mexida por voz na ficha.
+  const undoStackRef = useRef<{ plan: WorkoutDraft[]; idx: number }[]>([]);
   const previewRef = useRef<HTMLDivElement | null>(null);
   const planRef = useRef<WorkoutDraft[]>([]);
   planRef.current = plan;
@@ -754,6 +756,15 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
     // preencher e "apaga tudo" limpa os exercícios, na mesma frase ou não.
     setVoicePreview([]);
     const commands = parseVoiceWorkoutBatch(text);
+    const mutates = commands.some((c) => ["workout", "exercise", "clear", "remove", "move", "swap"].includes(c.type));
+    if (mutates) {
+      undoStackRef.current = [...undoStackRef.current.slice(-19),
+        { plan: JSON.parse(JSON.stringify(planRef.current)), idx: activeIdxRef.current }];
+    }
+    const resolvePos = (pos: number | "last", len: number) => (pos === "last" ? len - 1 : pos);
+    const posLabel = (pos: number | "last", len: number) =>
+      pos === "last" || pos === len - 1 ? "último" : `${pos + 1}º`;
+    let focusIdx = -1;
     let planNow = planRef.current;
     let idxNow = activeIdxRef.current;
     const group = "voz" + Date.now().toString(36);
@@ -775,6 +786,73 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
         continue;
       }
       if (cmd.type === "save") { wantSave = true; continue; }
+      if (cmd.type === "undo") {
+        const prev = undoStackRef.current.pop();
+        if (prev) {
+          planNow = prev.plan;
+          idxNow = prev.idx;
+          cleared = true; // força atualizar a tela com a ficha desfeita
+          toast.success("Voltei. Desfiz a última mexida na ficha.");
+        } else {
+          toast.info("Nada para desfazer por voz ainda.");
+        }
+        continue;
+      }
+      if (cmd.type === "focus" || cmd.type === "remove" || cmd.type === "move" || cmd.type === "swap") {
+        if (!planNow.length) { toast.error("A ficha ainda não tem exercício."); continue; }
+        const idx = Math.min(idxNow, planNow.length - 1);
+        const list = planNow[idx].exercises;
+        if (!list.length) { toast.error("A ficha ainda não tem exercício."); continue; }
+        if (cmd.type === "focus") {
+          const at = resolvePos(cmd.index, list.length);
+          if (at < 0 || at >= list.length) { toast.error(`Não achei esse exercício. A ficha tem ${list.length}.`); continue; }
+          focusIdx = at;
+          toast.success(`${at + 1}º exercício: ${list[at].exercise}`);
+          continue;
+        }
+        if (cmd.type === "remove") {
+          let at = resolvePos(cmd.index, list.length);
+          if (cmd.name) {
+            const wanted = cmd.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+            at = list.findIndex((e) => e.exercise.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(wanted));
+          }
+          if (at < 0 || at >= list.length) { toast.error("Não achei esse exercício na ficha."); continue; }
+          const removed = list[at];
+          planNow = planNow.map((w, i) => i === idx ? { ...w, exercises: list.filter((_, j) => j !== at) } : w);
+          cleared = true;
+          focusIdx = Math.min(at, list.length - 2);
+          toast.success(`Apaguei ${removed.exercise}. Pode ditar de novo.`);
+          continue;
+        }
+        if (cmd.type === "move") {
+          const from = resolvePos(cmd.from, list.length);
+          const to = resolvePos(cmd.to, list.length);
+          if (from < 0 || from >= list.length || to < 0 || to >= list.length) {
+            toast.error(`Não achei essa posição. A ficha tem ${list.length} exercício(s).`); continue;
+          }
+          const next = [...list];
+          const [moved] = next.splice(from, 1);
+          next.splice(to, 0, moved);
+          planNow = planNow.map((w, i) => i === idx ? { ...w, exercises: next } : w);
+          cleared = true;
+          focusIdx = to;
+          toast.success(`${moved.exercise} agora é o ${posLabel(cmd.to, list.length)} exercício.`);
+          continue;
+        }
+        // swap
+        const a = resolvePos(cmd.a, list.length);
+        const b = resolvePos(cmd.b, list.length);
+        if (a < 0 || a >= list.length || b < 0 || b >= list.length) {
+          toast.error(`Não achei essa posição. A ficha tem ${list.length} exercício(s).`); continue;
+        }
+        const next = [...list];
+        [next[a], next[b]] = [next[b], next[a]];
+        planNow = planNow.map((w, i) => i === idx ? { ...w, exercises: next } : w);
+        cleared = true;
+        focusIdx = b;
+        toast.success(`Troquei ${next[b].exercise} e ${next[a].exercise} de lugar.`);
+        continue;
+      }
       if (cmd.type === "clear") {
         planNow = planNow.map((w) => ({ ...w, exercises: [] }));
         cleared = true;
@@ -794,7 +872,15 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
       planRef.current = planNow;
       setPlan(planNow);
       setActiveIdx(idxNow);
-      setLastAdded(added ? lastIdx : -1);
+      setLastAdded(added ? lastIdx : focusIdx);
+    } else if (focusIdx >= 0) {
+      setLastAdded(focusIdx);
+    }
+    const highlight = added ? lastIdx : focusIdx;
+    if (highlight >= 0) {
+      window.setTimeout(() => {
+        document.getElementById(`alt-prof-ex-${highlight}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+      }, 80);
     }
     if (cleared) toast.success("Apaguei todos os exercícios da ficha. Pode ditar de novo.");
     if (wantSave) void save(planNow);
@@ -896,7 +982,9 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
             <p className="mt-2 text-sm text-zinc-400">
               Fale um por um: “supino reto dez a quinze repetições”, “o segundo é um crucifixo
               de dez a quinze”, “elevação lateral bi-set com elevação frontal”. Cada um entra
-              direto nos campos da ficha. “Salvar o treino” salva e “apaga tudo” limpa.
+              direto nos campos da ficha. Ajustes por voz: “volta” desfaz, “apague esse
+              exercício”, “volta lá no segundo exercício”, “coloque o segundo no último”,
+              “coloque o último no primeiro”. “Salvar o treino” salva e “apaga tudo” limpa.
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <select defaultValue="" onChange={(e) => { const t = TEMPLATES[e.target.value]; if (t) { if (!plan.length || confirm("Aplicar o modelo substitui a ficha em edição. Continuar?")) setPlan(JSON.parse(JSON.stringify(t))); } e.target.value = ""; }}
@@ -943,7 +1031,18 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
               </div>
               <div className="mt-3 space-y-2">
                 {active.exercises.map((e, k) => (
-                  <div key={k} className={"rounded-lg bg-black p-2 " + (k === lastAdded ? "ring-2 ring-[#facc15]" : "")}>
+                  <div key={k} id={`alt-prof-ex-${k}`} className={"rounded-lg bg-black p-2 " + (k === lastAdded ? "ring-2 ring-[#facc15]" : "")}>
+                    {(() => {
+                      const tech = e.notes.match(/^\[\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\]\]/);
+                      if (!tech) return null;
+                      const partners = active.exercises.filter((x) => x.notes.includes(`:${tech[2]}]]`));
+                      if (partners.length < 2) return null;
+                      return (
+                        <p className="mb-1.5 rounded bg-[#facc15]/15 px-2 py-1 text-xs font-black text-[#facc15]">
+                          {tech[1].toUpperCase()} — combinação: {partners.map((x) => x.exercise).join(" + ")} (executar juntos)
+                        </p>
+                      );
+                    })()}
                     <div className="flex gap-2">
                       <input list="alt-exercicios" value={e.exercise} onChange={(ev) => updEx(k, { exercise: ev.target.value })}
                         placeholder="Exercício" className="min-w-0 flex-1 rounded border border-white/15 bg-[#151515] p-2 font-semibold" />
@@ -958,7 +1057,11 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
                         </label>
                       ))}
                     </div>
-                    <input value={e.notes} onChange={(ev) => updEx(k, { notes: ev.target.value })}
+                    <input value={e.notes.replace(/^\[\[ALT_TECHNIQUE:[^\]]+\]\]\s*\|?\s*/, "")}
+                      onChange={(ev) => {
+                        const marker = e.notes.match(/^\[\[ALT_TECHNIQUE:[^\]]+\]\]/)?.[0];
+                        updEx(k, { notes: marker ? `${marker}${ev.target.value ? " | " + ev.target.value : ""}` : ev.target.value });
+                      }}
                       placeholder="Observação para o aluno (ex.: cuidar do joelho)"
                       className="mt-2 w-full rounded border border-white/10 bg-[#151515] p-2 text-sm" />
                   </div>

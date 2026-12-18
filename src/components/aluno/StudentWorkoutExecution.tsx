@@ -280,7 +280,13 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
     <h2 className="mb-3 text-lg font-extrabold">Executar treino e acompanhar histórico</h2>
     {sessionId && activeWorkout ? <div className="mb-4 rounded-lg border border-[#facc15]/40 bg-black p-3">
       <p className="font-bold text-[#facc15]">Em andamento · Treino {activeWorkout.letter} — {activeWorkout.name}</p>
-      <div className="mt-3 space-y-1">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map((ex,i)=><button key={ex.id} type="button" onClick={()=>setCurrentIdx(i)} className={"block text-left text-sm "+(doneIds.includes(ex.id)?"text-emerald-400 line-through":i===currentIdx?"font-bold text-[#facc15]":"text-zinc-300")}>{doneIds.includes(ex.id)?"✓":i===currentIdx?"▶":"○"} {i+1}. {ex.exercise}</button>)}</div>
+      <div className="mt-3 space-y-1">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map((ex,i)=>{
+        const tech = readTechnique(ex.notes);
+        const partners = tech.group ? activeWorkout.workout_exercises.filter(item => readTechnique(item.notes).group === tech.group) : [];
+        const combined = partners.length > 1 && ["bi-set","tri-set","super-set"].includes(tech.type);
+        const pos = combined ? partners.findIndex(item => item.id === ex.id) + 1 : 0;
+        return <button key={ex.id} type="button" onClick={()=>setCurrentIdx(i)} className={"block text-left text-sm "+(doneIds.includes(ex.id)?"text-emerald-400 line-through":i===currentIdx?"font-bold text-[#facc15]":"text-zinc-300")}>{doneIds.includes(ex.id)?"✓":i===currentIdx?"▶":"○"} {i+1}. {ex.exercise}{combined ? <span className="ml-1 rounded bg-[#facc15] px-1.5 py-0.5 text-[10px] font-black text-black">{TECHNIQUE_LABELS[tech.type]} {pos}/{partners.length} · juntos</span> : null}</button>;
+      })}</div>
       <div className="mt-3 space-y-3">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).filter((_,i)=>i===currentIdx).map(ex=><details open key={ex.id} className="rounded-lg border border-white/10 p-3">
         <summary className="cursor-pointer break-words text-base font-bold leading-snug">{ex.exercise} <span className="text-xs font-semibold text-[#facc15]">· tocar para abrir/fechar</span></summary>
         {(() => {
@@ -295,7 +301,19 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
           return <div className="mt-2 rounded-lg border border-[#facc15]/50 bg-[#facc15]/10 p-2">
             <p className="text-xs font-black text-[#facc15]">{TECHNIQUE_LABELS[technique.type] ?? technique.type.toUpperCase()}{isCombined ? " · BLOCO " + position + "/" + linked.length : ""}</p>
             {isCombined
-              ? <p className="mt-1 text-xs font-semibold text-white">Execute em sequência, sem fazer a pausa normal entre os exercícios: {linkedNames.join(" → ")}</p>
+              ? <>
+                  <p className="mt-1 text-xs font-semibold text-white">
+                    Combinação de {linked.length} exercícios juntos: faça um atrás do outro,
+                    sem descanso entre eles. Descanse só depois do último, e repita a combinação.
+                  </p>
+                  <ol className="mt-1.5 space-y-1">
+                    {linked.map((item, k) => (
+                      <li key={item.id} className={"rounded px-2 py-1 text-xs font-bold " + (item.id === ex.id ? "bg-[#facc15] text-black" : "bg-black/60 text-white")}>
+                        {k + 1}. {item.exercise} · {item.sets} × {item.reps}{item.id === ex.id ? " ← você está aqui" : ""}
+                      </li>
+                    ))}
+                  </ol>
+                </>
               : technique.type === "drop-set"
                 ? <p className="mt-1 text-xs text-zinc-200">Ao terminar a série, reduza a carga e continue conforme a orientação do professor.</p>
                 : technique.type === "cluster-set"

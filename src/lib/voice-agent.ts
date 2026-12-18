@@ -456,7 +456,11 @@ export function parseRelativePeriod(plain: string): { fromDays: number; toDays: 
   return null;
 }
 
-const OPEN_TARGETS: { re: RegExp; path: string; label: string }[] = [
+const OPEN_TARGETS: { re: RegExp; path?: string; button?: string; label: string }[] = [
+  // Mensagens e Música são botões no cabeçalho, não telas: "abre mensagens"
+  // clica no botão pelo nome, na hora.
+  { re: /\bmensagens?\b/, button: "mensagens", label: "Mensagens" },
+  { re: /\bmusica\b|\byoutube music\b/, button: "musica", label: "Música" },
   { re: /\bcontas a pagar\b|\ba pagar\b/, path: "/pagar", label: "Contas a Pagar" },
   { re: /\bcontas a receber\b|\ba receber\b/, path: "/receber", label: "Contas a Receber" },
   { re: /\bcaixa\b/, path: "/caixa", label: "Caixa" },
@@ -529,7 +533,8 @@ export function parseVoiceIntent(raw: string): VoiceIntent {
 
   if (/\b(abre|abrir|vai para|vai pra|ir para|mostra|entra em|entra na|entra no|muda para|muda pra)\b/.test(plain)) {
     const target = OPEN_TARGETS.find((t) => t.re.test(plain));
-    if (target) return { kind: "abrir", path: target.path, label: target.label };
+    if (target?.button) return { kind: "clicar-botao", label: target.button };
+    if (target?.path) return { kind: "abrir", path: target.path, label: target.label };
   }
 
   return { kind: "desconhecido", text };

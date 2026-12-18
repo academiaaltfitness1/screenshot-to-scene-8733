@@ -192,14 +192,23 @@ function StudentPortal() {
                 </div>
                 {stripWorkoutMarkers(w.notes) && <p className="mt-2 text-sm text-zinc-400">{stripWorkoutMarkers(w.notes)}</p>}
                 {workoutValidity(w.notes) && <p className="mt-1 text-xs font-bold text-amber-300">Ficha válida até {new Date(workoutValidity(w.notes)! + "T12:00:00").toLocaleDateString("pt-BR")}</p>}
-                <ul className="mt-3 space-y-2">{[...(w.workout_exercises ?? [])].sort((a, b) => a.sort_order - b.sort_order).map((ex) => (
-                  <li key={ex.id} className="border-b border-white/5 pb-2 text-sm">
+                <ul className="mt-3 space-y-2">{[...(w.workout_exercises ?? [])].sort((a, b) => a.sort_order - b.sort_order).map((ex) => {
+                  const tech = ex.notes?.match(/^\[\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\]\]/);
+                  const partners = tech ? (w.workout_exercises ?? []).filter((x: any) => x.notes?.includes(`:${tech[2]}]]`)) : [];
+                  const combined = !!tech && partners.length > 1 && ["bi-set", "tri-set", "super-set"].includes(tech[1]);
+                  return (
+                  <li key={ex.id} className={"border-b border-white/5 pb-2 text-sm " + (combined ? "rounded-lg border border-[#facc15]/40 bg-[#facc15]/5 px-2 pt-2" : "")}>
+                    {combined && (
+                      <p className="mb-1 text-xs font-black text-[#facc15]">
+                        {tech![1].toUpperCase()} — combinação de {partners.length} exercícios juntos: {partners.map((x: any) => x.exercise).join(" + ")}. Faça um atrás do outro, sem descanso entre eles.
+                      </p>
+                    )}
                     <div className="flex justify-between gap-3">
                       <span className="min-w-0 flex-1 font-semibold">{ex.exercise}</span>
                       <span className="shrink-0 text-zinc-400">{ex.sets} × {ex.reps}</span>
                     </div>
                     <details className="mt-1"><summary className="cursor-pointer text-xs font-bold text-[#facc15]">Ver demonstração</summary><ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} compact /></details>
-                  </li>))}</ul>
+                  </li>); })}</ul>
               </article>))}</div>
             : <p className="text-sm text-zinc-400">Nenhuma ficha ativa cadastrada ainda.</p>}
           </section>

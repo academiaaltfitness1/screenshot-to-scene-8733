@@ -60,7 +60,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [heard, setHeard] = useState("");
-  const [status, setStatus] = useState("Ouvindo… fale um comando. Ex.: “faça um cadastro”.");
+  const [status, setStatus] = useState("Ouvindo… fale um comando.");
   const [title, setTitle] = useState("");
   const [rows, setRows] = useState<ResultRow[]>([]);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
@@ -82,15 +82,15 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       const detail = (event as CustomEvent<{ status?: string; message?: string }>).detail;
       if (detail?.status === "saved") {
         setMode("geral");
-        setStatus("Cadastro salvo. Pode falar outro comando.");
+        setStatus("Cadastro salvo.");
       } else if (detail?.status === "cancelled") {
         setMode("geral");
-        setStatus("Cadastro cancelado, nada foi salvo. Pode falar outro comando.");
+        setStatus("Cadastro cancelado.");
       } else if (detail?.status === "home") {
         setMode("geral");
-        setStatus("Voltei para a tela inicial. Pode falar outro comando.");
+        setStatus("Tela inicial.");
       } else if (detail?.status === "error") {
-        setStatus(`Não salvou: ${detail.message ?? "confira a tela"}. Continue falando ou diga “pode cancelar”.`);
+        setStatus(`Não salvou: ${detail.message ?? "confira a tela"}.`);
       }
     };
     const onStatus = (event: Event) => {
@@ -110,7 +110,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
   useEffect(() => {
     if (open) {
       setHeard("");
-      setStatus("Ouvindo… fale um comando. Ex.: “faça um cadastro”.");
+      setStatus("Ouvindo… fale um comando.");
     }
   }, [open]);
 
@@ -184,7 +184,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     }
     if (confirmRef.current && formCommand?.kind === "cancelar") {
       setConfirm(null);
-      setStatus("Cancelado. Pode falar outro comando.");
+      setStatus("Cancelado.");
       return;
     }
 
@@ -197,7 +197,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       if (!explicitOther) {
         dispatchForm(text);
         if (!formCommand) {
-          setStatus("Escrevendo no cadastro… fale o nome do campo (“CPF”, “telefone”), ou diga “apague”, “salva”, “cancela”.");
+          setStatus("Escrevendo no cadastro… fale o campo.");
         }
         return;
       }
@@ -211,15 +211,13 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       if (!explicitOther) {
         if (formCommand?.kind === "cancelar" || formCommand?.kind === "fechar") {
           setMode("geral");
-          setStatus("Parei de montar treino por voz. A ficha continua na tela para conferir.");
+          setStatus("Treino por voz parado. Confira a ficha.");
           return;
         }
         window.dispatchEvent(new CustomEvent("alt-voice-workout", {
           detail: { type: formCommand?.kind === "salvar" ? "salvar" : "dictate", text },
         }));
-        setStatus(formCommand?.kind === "salvar"
-          ? "Salvando a ficha… o aluno já visualiza no aplicativo."
-          : "Montando na ficha… continue falando os exercícios, ou diga “pode salvar”.");
+        setStatus(formCommand?.kind === "salvar" ? "Salvando a ficha…" : "Montando na ficha…");
         return;
       }
       setMode("geral");
@@ -229,12 +227,12 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     // clicam no botão visível com esse nome, na hora.
     if (formCommand?.kind === "apagar-atual") {
       clearPanel();
-      setStatus("Apaguei o resultado. Pode falar outro comando.");
+      setStatus("Apaguei o resultado.");
       return;
     }
     if (formCommand?.kind === "salvar" || formCommand?.kind === "cancelar") {
       const clicked = clickVoiceButton(formCommand.kind === "salvar" ? "salvar" : "cancelar");
-      setStatus(clicked ? `Cliquei em “${clicked}”.` : "Não achei esse botão nesta tela. Abra o cadastro ou fale outro comando.");
+      setStatus(clicked ? `Cliquei em “${clicked}”.` : "Não achei esse botão nesta tela.");
       return;
     }
 
@@ -250,7 +248,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           // Abre a tela de cadastro NA HORA; a fala seguinte escreve nela.
           clearPanel();
           setMode("cadastro");
-          setStatus("Cadastro aberto. Fale o campo e o valor: “nome do aluno…”, “CPF…”, “data de nascimento…”, “telefone…” — o foco muda na hora e escreve. “Apague” limpa, “salva” salva, “cancela” fecha.");
+          setStatus("Cadastro aberto. Fale o campo e o valor.");
           if (pathname !== "/alunos") {
             try {
               sessionStorage.setItem("alt-voice-student-draft", JSON.stringify(parseVoiceStudentRegistration(intent.text)));
@@ -265,24 +263,24 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
         case "treino": {
           clearPanel();
           setMode("treino");
-          setStatus("Prescrição aberta. Escolha o aluno e dite os exercícios — vão entrando na ficha. Termine com “pode salvar”.");
+          setStatus("Prescrição aberta. Dite os exercícios.");
           navigate({ to: "/treinos" });
           break;
         }
         case "abrir":
           clearPanel();
           navigate({ to: intent.path as any });
-          setStatus(`Abri ${intent.label}. Pode falar outro comando.`);
+          setStatus(`Abri ${intent.label}.`);
           break;
         case "inicio":
           clearPanel();
           navigate({ to: "/painel" });
-          setStatus("Tela inicial. Pode falar outro comando.");
+          setStatus("Tela inicial.");
           break;
         case "voltar":
           clearPanel();
           window.history.back();
-          setStatus("Voltei. Pode falar outro comando.");
+          setStatus("Voltei.");
           break;
         case "clicar-botao": {
           const clicked = clickVoiceButton(intent.label);
@@ -313,7 +311,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               onAction: r.student_id ? () => navigate({ to: "/alunos", search: { id: r.student_id } }) : undefined,
             })),
           );
-          setStatus("Abri Contas a Receber com o resultado aqui embaixo.");
+          setStatus("Contas a Receber aberta.");
           break;
         }
         case "contas-pagar": {
@@ -335,7 +333,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               detail: `Vence ${fmtDate(r.due_date)} · ${brl(Number(r.amount))}${r.supplier ? ` · ${r.supplier}` : ""}`,
             })),
           );
-          setStatus("Abri Contas a Pagar com o resultado aqui embaixo.");
+          setStatus("Contas a Pagar aberta.");
           break;
         }
         case "buscar-aluno": {
@@ -361,7 +359,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               onAction: s.id ? () => navigate({ to: "/alunos", search: { id: s.id! } }) : undefined,
             })),
           );
-          setStatus("Abri Alunos com o resultado aqui embaixo.");
+          setStatus("Alunos aberto.");
           break;
         }
         case "liberar-catraca":
@@ -376,7 +374,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
                 ? "Pedido enviado; a recepção ainda não confirmou."
                 : "Catraca liberada.");
               clearPanel();
-              setStatus("Catraca liberada. Pode falar outro comando.");
+              setStatus("Catraca liberada.");
             },
           });
           break;
@@ -390,7 +388,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               window.dispatchEvent(new CustomEvent("alt-voice-announce", { detail: { text: intent.text } }));
               toast.success("Anúncio enviado para a academia.");
               clearPanel();
-              setStatus("Anúncio enviado. Pode falar outro comando.");
+              setStatus("Anúncio enviado.");
             },
           });
           break;
@@ -415,7 +413,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               actionLabel: "Abrir aluno",
               onAction: () => navigate({ to: "/alunos", search: { id: s.id } }),
             })));
-          setStatus("Abri Alunos com os aniversariantes aqui embaixo.");
+          setStatus("Aniversariantes na caixinha.");
           break;
         }
         case "caixa-hoje": {
@@ -432,7 +430,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               title: `${m.type === "entrada" ? "+" : "-"} ${brl(Number(m.amount))} · ${m.method}`,
               detail: m.description,
             })));
-          setStatus("Abri o Caixa com o resumo aqui embaixo.");
+          setStatus("Caixa aberto.");
           break;
         }
         case "frequencia-hoje": {
@@ -449,7 +447,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               title: `${r.students?.matricula ?? "—"} — ${r.students?.name ?? "Aluno"}`,
               detail: new Date(r.occurred_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
             })));
-          setStatus("Abri a Frequência com quem treinou hoje aqui embaixo.");
+          setStatus("Frequência aberta.");
           break;
         }
         case "sumidos": {
@@ -470,15 +468,12 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
               actionLabel: "Abrir aluno",
               onAction: () => navigate({ to: "/alunos", search: { id: s.id } }),
             })));
-          setStatus("Abri a Frequência com os sumidos aqui embaixo.");
+          setStatus("Sumidos na caixinha.");
           break;
         }
         default:
-          show("Não entendi esse comando", [
-            { title: `Ouvi: “${text}”`, detail: "Tente um dos exemplos." },
-            ...EXAMPLES.slice(0, 5).map((e) => ({ title: e })),
-          ]);
-          setStatus("Não entendi. Fale de novo, por exemplo: “faça um cadastro”.");
+          show("Não entendi", [{ title: `Ouvi: “${text}”`, detail: "Fale “ajuda” para ver exemplos." }]);
+          setStatus("Não entendi. Fale “ajuda” para exemplos.");
       }
     } catch (e) {
       toast.error(errMsg(e));
@@ -490,24 +485,24 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
 
   return (
     <div
-      className="fixed bottom-3 left-1/2 z-[70] w-[min(96vw,44rem)] -translate-x-1/2"
+      className="fixed bottom-2 left-1/2 z-[70] w-[min(96vw,44rem)] -translate-x-1/2"
       role="dialog"
       aria-label="Agente de voz"
     >
       {(title || rows.length > 0 || confirm) && (
-        <div className="mb-2 max-h-[38dvh] overflow-auto rounded-2xl border border-[#facc15]/50 bg-zinc-950/95 p-3 text-white shadow-2xl">
+        <div className="mb-1.5 max-h-[30dvh] overflow-auto rounded-xl border border-[#facc15] bg-white/95 p-2.5 text-zinc-900 shadow-xl">
           <div className="flex items-start justify-between gap-2">
-            <h3 className="text-sm font-black">{busy ? "Buscando…" : title}</h3>
-            <button type="button" onClick={clearPanel} className="rounded-md border border-white/20 p-1" aria-label="Fechar resultado">
+            <h3 className="min-w-0 truncate text-sm font-black">{busy ? "Buscando…" : title}</h3>
+            <button type="button" onClick={clearPanel} className="shrink-0 rounded-md border border-zinc-300 p-1" aria-label="Fechar resultado">
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="mt-2 space-y-1.5">
+          <div className="mt-1.5 space-y-1">
             {rows.map((row, i) => (
-              <div key={i} className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2">
+              <div key={i} className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold">{row.title}</p>
-                  {row.detail && <p className="truncate text-xs text-zinc-400">{row.detail}</p>}
+                  {row.detail && <p className="truncate text-xs text-zinc-500">{row.detail}</p>}
                 </div>
                 {row.actionLabel && row.onAction && (
                   <button type="button" onClick={row.onAction} className="shrink-0 rounded-md bg-[#facc15] px-2.5 py-1.5 text-xs font-black text-black">
@@ -518,8 +513,8 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
             ))}
           </div>
           {confirm && (
-            <div className="mt-2 rounded-xl border border-[#facc15]/50 bg-[#facc15]/10 p-3">
-              <p className="text-sm text-zinc-200">{confirm.description}</p>
+            <div className="mt-1.5 rounded-xl border border-[#facc15] bg-[#facc15]/15 p-2.5">
+              <p className="text-sm text-zinc-700">{confirm.description}</p>
               <div className="mt-2 flex gap-2">
                 <button
                   type="button"
@@ -529,7 +524,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
                 >
                   {confirm.label}
                 </button>
-                <button type="button" onClick={() => setConfirm(null)} className="rounded-lg border border-white/25 px-4 font-bold">
+                <button type="button" onClick={() => setConfirm(null)} className="rounded-lg border border-zinc-300 px-4 font-bold">
                   Cancelar
                 </button>
               </div>
@@ -537,28 +532,29 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           )}
         </div>
       )}
-      <div className="flex items-center gap-2 rounded-2xl border border-[#facc15]/60 bg-zinc-950/95 p-2 text-white shadow-2xl">
-        <Mic className="ml-1 h-5 w-5 shrink-0 text-[#facc15]" />
+      <div className="flex items-center gap-2 rounded-xl border border-[#facc15] bg-white/95 p-1.5 text-zinc-900 shadow-xl">
+        <Mic className="ml-1 h-5 w-5 shrink-0 text-zinc-700" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-bold">{heard ? `“${heard}”` : "Agente de voz"}</p>
-          <p className="text-xs leading-tight text-zinc-300">{status}</p>
+          <p className="truncate text-sm font-bold leading-tight" title={heard}>{heard ? `“${heard}”` : "Agente de voz"}</p>
+          <p className="truncate text-xs leading-tight text-zinc-500" title={status}>{status}</p>
         </div>
         <VoiceAgentButton
           label="Falar"
+          listeningLabel="Parar"
           autoStart
           onError={(message) => setStatus(message)}
           onInterim={handleInterim}
           onFinal={(text) => void handle(text)}
-          className="min-h-11 shrink-0 px-4 text-base"
+          className="min-h-10 shrink-0 px-3 text-sm"
           heardClassName="hidden"
         />
         <button
           type="button"
           onClick={() => { setMode("geral"); clearPanel(); onClose(); }}
-          className="shrink-0 rounded-lg border border-white/20 p-2.5"
+          className="shrink-0 rounded-lg border border-zinc-300 p-2"
           aria-label="Fechar agente de voz"
         >
-          <X className="h-5 w-5" />
+          <X className="h-4 w-4" />
         </button>
       </div>
     </div>

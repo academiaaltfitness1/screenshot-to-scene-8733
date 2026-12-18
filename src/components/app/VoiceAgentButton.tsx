@@ -10,6 +10,7 @@ import { toast } from "sonner";
 // falando campo a campo sem tocar no aparelho.
 export function VoiceAgentButton({
   label,
+  listeningLabel = "Parar de ouvir",
   hint,
   onFinal,
   onInterim,
@@ -20,6 +21,7 @@ export function VoiceAgentButton({
   heardClassName = "text-xs text-muted-foreground",
 }: {
   label: string;
+  listeningLabel?: string;
   hint?: string;
   onFinal: (text: string) => void;
   onInterim?: (text: string) => void;
@@ -138,7 +140,7 @@ export function VoiceAgentButton({
         }
       >
         {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-        {listening ? "Parar de ouvir" : label}
+        {listening ? listeningLabel : label}
       </button>
       {heard && <span className={heardClassName}>Ouvi: “{heard}”</span>}
     </span>
