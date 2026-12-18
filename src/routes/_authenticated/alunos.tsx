@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
-import { Plus, Upload, Printer, MessageCircle, Mail, Pencil, Trash2, Ban, RefreshCw, Check, CheckCircle2, Dumbbell, MapPin } from "lucide-react";
+import { Plus, Upload, Printer, MessageCircle, Mail, Pencil, Trash2, Ban, RefreshCw, Check, CheckCircle2, ChevronDown, FileText, Dumbbell, MapPin } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -19,6 +19,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { settingsQuery, useStaff } from "@/hooks/use-staff";
 import { usePlans } from "@/hooks/use-data";
@@ -462,7 +468,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
           </TabsContent>
           {!isNew && f.id && canFinance && (
             <TabsContent value="pagamentos" className="mt-3">
-              <StudentPaymentsTab studentId={f.id} studentName={f.name ?? "Aluno"} matricula={f.matricula} />
+              <StudentPaymentsTab studentId={f.id} studentName={f.name ?? "Aluno"} matricula={f.matricula} canFinance={canFinance} />
             </TabsContent>
           )}
           {!isNew && f.id && (
@@ -613,9 +619,21 @@ function invalidateStudentFinance(qc: ReturnType<typeof useQueryClient>, student
 
 type PaymentAction = { type: "receive"; r: Receivable } | { type: "edit"; r?: Receivable } | null;
 
-function StudentPaymentsTab({ studentId, studentName, matricula }: { studentId: string; studentName: string; matricula?: number }) {
+function StudentPaymentsTab({
+  studentId,
+  studentName,
+  matricula,
+  canFinance,
+}: {
+  studentId: string;
+  studentName: string;
+  matricula?: number | undefined;
+  canFinance: boolean;
+}) {
+  const qc = useQueryClient();
   const today = todayISO();
   const [action, setAction] = useState<PaymentAction>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["student-receivables", studentId],
     queryFn: async () => {
@@ -623,7 +641,7 @@ function StudentPaymentsTab({ studentId, studentName, matricula }: { studentId: 
         .from("receivables")
         .select("*")
         .eq("student_id", studentId)
-        .order("due_date", { ascending: false })
+        .order("due_date", { ascending: true })
         .limit(240);
       if (error) throw error;
       return data;
@@ -639,15 +657,53 @@ function StudentPaymentsTab({ studentId, studentName, matricula }: { studentId: 
     [rows, today],
   );
 
-  // Sugestão do lançamento: valor da última mensalidade e vencimento seguinte
-  // ao último lançado (ou hoje, se não houver histórico).
+  // Próxima mensalidade em aberto: já vem selecionada, pronta para baixar,
+  // igual ao fluxo mensal de referência. Sem botão repetido em cada linha:
+  // as ações ficam nas Operações embaixo, sobre a linha selecionada.
+  const nextOpen = useMemo(() => rows.find((r) => !r.paid_at) ?? null, [rows]);
+  const selected = rows.find((r) => r.id === selectedId) ?? nextOpen ?? rows[rows.length - 1] ?? null;
+
+  useEffect(() => {
+    if (selected) {
+      document.getElementById(`pay-row-${selected.id}`)?.scrollIntoView({ block: "nearest" });
+    }
+    // Só rola quando a seleção muda de linha, não a cada render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id]);
+
+  // Sugestão do lançamento manual, um por um: valor da última mensalidade e
+  // vencimento do mês seguinte à última paga (pulando mês que já tem conta
+  // lançada), ou hoje se não houver histórico. Nunca lança vários meses
+  // sozinho: repetir é opção explícita no formulário.
   const suggestion = useMemo(() => {
-    const last = rows[0];
-    return {
-      amount: last ? moneyInput(last.amount) : "",
-      due: last && last.due_date >= today ? addMonthsSameDayISO(last.due_date, 1) : today,
-    };
+    const lastPaid = [...rows].reverse().find((r) => r.paid_at);
+    const last = rows[rows.length - 1];
+    let due = lastPaid ? addMonthsSameDayISO(lastPaid.due_date, 1) : today;
+    const taken = new Set(rows.map((r) => r.due_date));
+    while (taken.has(due)) due = addMonthsSameDayISO(due, 1);
+    return { amount: last ? moneyInput(last.amount) : "", due };
   }, [rows, today]);
+
+  // Excluir igual ao padrão do Contas a Receber/Pagar: confirmação mostrando
+  // aluno, conta, data e valor; só para quem tem permissão financeira.
+  const remove = async () => {
+    if (!selected || !canFinance) return;
+    if (
+      !confirm(
+        `Excluir a conta "${studentName} — ${selected.description}" de ${fmtDate(selected.due_date)} (${brl(selected.amount)})?`,
+      )
+    )
+      return;
+    const { error } = await supabase.from("receivables").delete().eq("id", selected.id);
+    if (error) {
+      toast.error(errMsg(error));
+      return;
+    }
+    toast.success("Conta excluída");
+    setSelectedId(null);
+    setAction(null);
+    invalidateStudentFinance(qc, studentId);
+  };
 
   function receipt(r: Receivable) {
     const w = window.open("", "_blank", "width=800,height=600");
@@ -676,9 +732,11 @@ function StudentPaymentsTab({ studentId, studentName, matricula }: { studentId: 
         {totals.vencido > 0 && <span>Vencido: <strong className="text-destructive">{brl(totals.vencido)}</strong></span>}
         <span>Recebido: <strong className="text-success">{brl(totals.recebido)}</strong></span>
         <span className="text-muted-foreground">{rows.length} mensalidade(s)</span>
-        <Button size="sm" variant="accent" className="ml-auto" onClick={() => setAction({ type: "edit" })}>
-          <Plus /> Lançar mensalidade
-        </Button>
+        {nextOpen && (
+          <span className="text-muted-foreground">
+            Próxima em aberto: <strong className="text-foreground">{fmtDate(nextOpen.due_date)}</strong>
+          </span>
+        )}
       </div>
 
       {action && (
@@ -693,7 +751,7 @@ function StudentPaymentsTab({ studentId, studentName, matricula }: { studentId: 
       )}
 
       <div className="max-h-[52dvh] overflow-auto rounded-md border border-border">
-        <table className={`${grid.table} min-w-[880px] text-[13px] leading-tight [&_td]:px-2.5 [&_td]:py-1 [&_th]:px-2.5 [&_th]:py-1.5`}>
+        <table className={`${grid.table} min-w-[820px] text-[13px] leading-tight [&_td]:px-2.5 [&_td]:py-1 [&_th]:px-2.5 [&_th]:py-1.5`}>
           <thead className={grid.thead}>
             <tr>
               <th className={grid.th}>Histórico</th>
@@ -704,20 +762,24 @@ function StudentPaymentsTab({ studentId, studentName, matricula }: { studentId: 
               <th className={grid.th}>Forma</th>
               <th className={`${grid.th} text-center`}>Pago</th>
               <th className={`${grid.th} text-center`}>Recibo</th>
-              <th className={`${grid.th} text-right`}>Ação</th>
             </tr>
           </thead>
           <tbody>
-            {isLoading && <EmptyRow cols={9} text="Carregando…" />}
-            {!isLoading && rows.length === 0 && <EmptyRow cols={9} text="Nenhuma mensalidade lançada para este aluno. Use Lançar mensalidade." />}
+            {isLoading && <EmptyRow cols={8} text="Carregando…" />}
+            {!isLoading && rows.length === 0 && (
+              <EmptyRow cols={8} text="Nenhuma mensalidade lançada para este aluno. Use Lançar nas Operações." />
+            )}
             {rows.map((r) => {
               const overdue = !r.paid_at && r.due_date < today;
+              const isSel = selected?.id === r.id;
               return (
                 <tr
                   key={r.id}
+                  id={`pay-row-${r.id}`}
+                  onClick={() => setSelectedId(r.id)}
                   onDoubleClick={() => setAction({ type: "edit", r })}
-                  title="Dois cliques para alterar"
-                  className={`${grid.tr} ${overdue ? "font-semibold text-destructive" : ""}`}
+                  title="Clique para selecionar; dois cliques para alterar"
+                  className={`${grid.tr} cursor-pointer ${isSel ? "bg-primary/15" : ""} ${overdue ? "font-semibold text-destructive" : ""}`}
                 >
                   <td className={grid.td}>{r.description}</td>
                   <td className={`${grid.td} whitespace-nowrap`}>{fmtDate(r.due_date)}</td>
@@ -726,33 +788,55 @@ function StudentPaymentsTab({ studentId, studentName, matricula }: { studentId: 
                   <td className={`${grid.td} whitespace-nowrap text-right`}>{receivedAmount(r) != null ? brl(receivedAmount(r)) : "—"}</td>
                   <td className={grid.td}>{r.payment_method ?? "—"}</td>
                   <td className={`${grid.td} text-center`}>{r.paid_at ? <Check className="mx-auto h-4 w-4 text-success" /> : ""}</td>
-                  <td className={`${grid.td} text-center`}>
-                    {r.paid_at ? (
-                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => receipt(r)}>
-                        <Printer className="h-3.5 w-3.5" /> Recibo
-                      </Button>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className={`${grid.td} whitespace-nowrap text-right`}>
-                    {!r.paid_at && (
-                      <Button size="sm" variant="success" className="mr-1 h-7 px-2.5 text-xs" onClick={() => setAction({ type: "receive", r })}>
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Baixar
-                      </Button>
-                    )}
-                    <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => setAction({ type: "edit", r })}>
-                      <Pencil className="h-3.5 w-3.5" /> Alterar
-                    </Button>
-                  </td>
+                  <td className={`${grid.td} whitespace-nowrap text-center`}>{r.paid_at ? r.id.slice(0, 8).toUpperCase() : "—"}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
+
+      {/* Operações, igual ao Contas a Receber/Pagar: ações sobre a linha
+          selecionada, sem botão repetido em cada linha. */}
+      <div className="flex flex-wrap items-center gap-1.5 border-t border-border bg-toolbar-gradient px-2 py-1.5">
+        <span className="mr-1 text-[13px] font-medium text-muted-foreground">Operações</span>
+        <Button size="sm" variant="accent" onClick={() => setAction({ type: "edit" })}>
+          <Plus /> Lançar
+        </Button>
+        <Button size="sm" variant="outline" disabled={!selected} onClick={() => selected && setAction({ type: "edit", r: selected })}>
+          <Pencil /> Alterar
+        </Button>
+        <Button size="sm" variant="outline" disabled={!selected || !canFinance} onClick={() => void remove()}>
+          <Trash2 className="text-destructive" /> Excluir
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" variant="outline">
+              Mais opções <ChevronDown />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem
+              disabled={!selected || !!selected?.paid_at}
+              onClick={() => selected && setAction({ type: "receive", r: selected })}
+            >
+              <CheckCircle2 /> Baixar pagamento
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!selected} onClick={() => selected && receipt(selected)}>
+              <FileText /> Recibo de recebimento
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {selected && (
+          <span className="w-full truncate text-[13px] text-muted-foreground sm:w-auto">
+            {studentName} — {selected.description} · {fmtDate(selected.due_date)} · {brl(selected.amount)}
+          </span>
+        )}
+      </div>
       <p className="text-[11px] leading-tight text-muted-foreground">
-        Baixar confirma o recebimento e lança no caixa aberto. Vencida fica em vermelho. Lançar já vem preenchido com este aluno.
+        A próxima mensalidade em aberto já vem selecionada: em Mais opções, Baixar pagamento confirma o recebimento,
+        lança no caixa aberto e deixa a do mês seguinte pronta. Lançar é manual, uma por vez; repetir todo mês só se
+        marcar no lançamento. Vencida fica em vermelho.
       </p>
     </div>
   );
@@ -785,6 +869,9 @@ function StudentPaymentForm({
     existing ? moneyInput(existing.paid_at ? (existing.paid_amount ?? existing.amount) : existing.amount) : suggestion.amount,
   );
   const [method, setMethod] = useState(existing?.payment_method ?? "Pix");
+  // Fluxo mensal: ao baixar, a mensalidade do mês seguinte já fica lançada
+  // em aberto, pronta para a próxima baixa (se ainda não houver uma futura).
+  const [leaveNext, setLeaveNext] = useState(true);
 
   const save = useMutation({
     mutationFn: async () => {
@@ -807,7 +894,31 @@ function StudentPaymentForm({
         const { error } = await supabase.from("receivables").update({ ...base, due_date: due }).eq("id", existing.id);
         if (error) throw error;
         const inCash = !existing.paid_at && isPaid ? await recordCash("entrada", paid!, method, cashDesc) : null;
-        return { n: 1, inCash };
+        let nextDue: string | null = null;
+        if (!existing.paid_at && isPaid && leaveNext) {
+          const { data: future, error: futureErr } = await supabase
+            .from("receivables")
+            .select("id")
+            .eq("student_id", studentId)
+            .is("paid_at", null)
+            .gt("due_date", due)
+            .limit(1);
+          if (futureErr) throw futureErr;
+          if (!future?.length) {
+            nextDue = addMonthsSameDayISO(due, 1);
+            const { error: nextErr } = await supabase.from("receivables").insert({
+              student_id: studentId,
+              description: base.description,
+              amount: value,
+              due_date: nextDue,
+              paid_at: null,
+              paid_amount: null,
+              payment_method: null,
+            });
+            if (nextErr) throw nextErr;
+          }
+        }
+        return { n: 1, inCash, nextDue };
       }
       const n = repeatMonthly ? Math.max(2, Math.min(36, Number(repeatMonths) || 12)) : 1;
       const rows = Array.from({ length: n }, (_, i) => ({
@@ -821,17 +932,18 @@ function StudentPaymentForm({
       const { error } = await supabase.from("receivables").insert(rows);
       if (error) throw error;
       const inCash = isPaid ? await recordCash("entrada", paid!, method, cashDesc) : null;
-      return { n, inCash };
+      return { n, inCash, nextDue: null as string | null };
     },
-    onSuccess: ({ n, inCash }) => {
+    onSuccess: ({ n, inCash, nextDue }) => {
       toast.success(
-        isReceive
+        (isReceive
           ? inCash
             ? "Pagamento baixado e lançado no caixa"
             : "Pagamento baixado (caixa fechado)"
           : n > 1
             ? `Mensalidade lançada e repetida por ${n} meses`
-            : "Mensalidade salva",
+            : "Mensalidade salva") +
+          (nextDue ? `. Próxima mensalidade pronta para baixar: ${fmtDate(nextDue)}` : ""),
       );
       invalidateStudentFinance(qc, studentId);
       onClose();
@@ -859,7 +971,7 @@ function StudentPaymentForm({
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-background/60 px-3 py-2">
           <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
             <Checkbox checked={repeatMonthly} onCheckedChange={(v) => setRepeatMonthly(v === true)} />
-            Repetir todo mês
+            Repetir todo mês (lança vários meses de uma vez)
           </label>
           {repeatMonthly ? (
             <label className="flex items-center gap-2 text-sm">
@@ -868,7 +980,9 @@ function StudentPaymentForm({
               meses
             </label>
           ) : (
-            <span className="text-sm text-muted-foreground">Mensalidade única, só neste vencimento.</span>
+            <span className="text-sm text-muted-foreground">
+              Sem marcar, lança uma só neste vencimento; a próxima você lança manualmente ou ela fica pronta ao baixar.
+            </span>
           )}
         </div>
       )}
@@ -896,6 +1010,12 @@ function StudentPaymentForm({
           </>
         )}
       </div>
+      {existing && !existing.paid_at && (
+        <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+          <Checkbox checked={leaveNext} onCheckedChange={(v) => setLeaveNext(v === true)} disabled={!isPaid} />
+          Deixar a próxima mensalidade pronta para baixar (mês seguinte, em aberto)
+        </label>
+      )}
       <div className="flex flex-wrap justify-end gap-2">
         <Button size="sm" variant="outline" onClick={onClose}>
           Cancelar
