@@ -1,7 +1,7 @@
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { LogOut, Megaphone, Mic, Unlock, X } from "lucide-react";
+import { LogOut, Megaphone, Mic, Music, Unlock, X } from "lucide-react";
 import { toast } from "sonner";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { lockDesktopSession } from "@/lib/desktop-session";
 import { BirthdayEntryPrompt, GymMessages, GymVoiceMiniControl } from "@/components/app/GymMessages";
 import { OfflineMode } from "@/components/app/OfflineMode";
-import { GymMusicHost } from "@/components/app/GymMusic";
+import { GymMusicHost, GymMusicRemote } from "@/components/app/GymMusic";
 import { VoiceAssistant } from "@/components/app/VoiceAssistant";
 import { broadcastRefresh, markRemoteRefresh, onSyncEvent, startAdminSync } from "@/lib/admin-sync";
 import { openStudentScreen, prefetchStudentScreen } from "@/lib/tela-aluno";
@@ -79,6 +79,7 @@ export function AppShell() {
   const [releasingTurnstile, setReleasingTurnstile] = useState(false);
   const [showMessages, setShowMessages] = useState(false);
   const [showVoice, setShowVoice] = useState(false);
+  const [showMusic, setShowMusic] = useState(false);
 
   useEffect(() => { prefetchStudentScreen(); warmAgentProbe(); }, []);
 
@@ -168,6 +169,14 @@ export function AppShell() {
             )}
             <button
               type="button"
+              onClick={() => setShowMusic(true)}
+              title="Música tocando na academia: ver, trocar e volume"
+              className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border-2 border-white/40 bg-black/40 px-3 py-1 text-sm font-black text-white shadow transition hover:bg-black/60"
+            >
+              <Music className="h-4 w-4" /> MÚSICA
+            </button>
+            <button
+              type="button"
               onClick={() => setShowMessages(true)}
               className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border-2 border-white/40 bg-black/40 px-3 py-1 text-sm font-black text-white shadow transition hover:bg-black/60"
             >
@@ -186,6 +195,23 @@ export function AppShell() {
           <GymMessages defaultOpen onClose={() => setShowMessages(false)} />
         </div>
       </div>
+
+      {showMusic && (
+        <div className="fixed inset-0 z-50 overflow-auto bg-black/60 p-4">
+          <div className="mx-auto max-w-xl rounded-2xl border border-white/10 bg-[#111] p-4 text-white">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-lg font-extrabold">Música tocando na academia</h2>
+              <button type="button" onClick={() => setShowMusic(false)} aria-label="Fechar música"
+                className="rounded-lg border border-white/20 p-2"><X className="h-4 w-4" /></button>
+            </div>
+            <p className="mb-3 text-sm text-zinc-400">
+              Aqui você vê a música que está tocando lá, troca, coloca outra e aumenta o volume —
+              igual no celular e na recepção. Quem clicar muda, na hora.
+            </p>
+            <GymMusicRemote byName={staff?.name ?? "Recepção"} />
+          </div>
+        </div>
+      )}
 
       <VoiceAssistant open={showVoice} onClose={() => setShowVoice(false)} />
       <OfflineMode />

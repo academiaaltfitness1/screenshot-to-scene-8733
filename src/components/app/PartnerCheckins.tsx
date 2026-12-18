@@ -14,17 +14,28 @@ import {
 
 // Check-ins Wellhub (Gympass), TotalPass e Gurupass dentro do ALT.
 //
-// Como funciona hoje, sem fingir validação: tocar em "Validar check-in"
-// abre direto a tela de validação do parceiro, sempre na mesma aba fixa já
-// logada na conta da academia. Validou lá, volta e toca em "Já validei":
-// fica registrado no ALT quem validou e a hora, visível para toda a equipe
-// em qualquer aparelho (professor, recepção e celular do administrador).
-// Validar sem abrir o site do parceiro só é possível com a integração
-// oficial de cada um — o caminho está no "Como validar sem sair do ALT".
+// Um botão só por parceiro, sem fingir validação: tocar em "Validar
+// check-in" abre direto a confirmação do parceiro, sempre na mesma aba fixa
+// já logada na conta da academia; ao voltar, o MESMO botão vira "Já
+// confirmei — registrar" e um toque registra no ALT quem validou e a hora,
+// visível para toda a equipe em qualquer aparelho. Validar sem ver a tela
+// do parceiro só é possível com a integração oficial aprovada de cada um —
+// o caminho está no "Como validar sem sair do ALT".
 
 export function PartnerCheckins({ validatorName }: { validatorName: string }) {
   const qc = useQueryClient();
   const [registering, setRegistering] = useState<string | null>(null);
+  // Parceiro cuja confirmação foi aberta e ainda falta registrar aqui.
+  // Guardado no aparelho para o mesmo botão continuar certo ao voltar da
+  // tela do parceiro, mesmo se a página recarregar no caminho.
+  const [pending, setPending] = useState<string | null>(() => {
+    try {
+      const raw = localStorage.getItem("alt-checkin-pendente");
+      if (!raw) return null;
+      const saved = JSON.parse(raw) as { id?: string; at?: number };
+      return saved.id && Date.now() - (saved.at ?? 0) < 30 * 60_000 ? saved.id : null;
+    } catch { return null; }
+  });
   const [showIntegration, setShowIntegration] = useState(false);
 
   const { data: log = [] } = useQuery({
@@ -55,8 +66,12 @@ export function PartnerCheckins({ validatorName }: { validatorName: string }) {
   const openValidation = (partner: Partner) => {
     // Mesma aba fixa reutilizada, já logada na conta da academia.
     window.open(partner.validationUrl, `alt-${partner.id}`);
+    setPending(partner.id);
+    try {
+      localStorage.setItem("alt-checkin-pendente", JSON.stringify({ id: partner.id, at: Date.now() }));
+    } catch { /* aparelho sem armazenamento */ }
     toast.info(
-      `Valide o check-in na tela do ${partner.label} e volte aqui para tocar em "Já validei".`,
+      `Confirme na tela do ${partner.label} e volte aqui: o mesmo botão registra a validação.`,
       { duration: 5000 },
     );
   };
@@ -72,6 +87,8 @@ export function PartnerCheckins({ validatorName }: { validatorName: string }) {
         created_by: auth.user?.id ?? null,
       });
       if (error) throw error;
+      setPending(null);
+      try { localStorage.removeItem("alt-checkin-pendente"); } catch { /* ignore */ }
       void sendSyncEventAsync("checkin-validated", { partnerId: partner.id });
       await qc.invalidateQueries({ queryKey: ["partner-checkin-log"] });
       toast.success(`Check-in ${partner.label} registrado no ALT.`);
@@ -88,10 +105,10 @@ export function PartnerCheckins({ validatorName }: { validatorName: string }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-zinc-400">
-        O aluno faz o check-in no aplicativo dele e você confirma aqui: toque em{" "}
-        <strong className="text-zinc-200">Validar check-in</strong>, confirme na tela do parceiro
-        (conta da academia, mesma aba já logada) e volte para tocar em{" "}
-        <strong className="text-zinc-200">Já validei</strong>. Depois é só liberar a catraca.
+        Um botão só: toque em <strong className="text-zinc-200">Validar check-in</strong> e confirme
+        o aluno. Validar sem sair do ALT só liga quando a integração oficial do parceiro for
+        aprovada; até lá, o botão abre direto a confirmação dele na conta da academia e, ao voltar,
+        o mesmo botão registra aqui. Depois é só liberar a catraca.
       </p>
 
       <div className="grid gap-2 sm:grid-cols-3">
@@ -103,19 +120,23 @@ export function PartnerCheckins({ validatorName }: { validatorName: string }) {
             </p>
             <p className="mt-1 text-xs text-zinc-400">{partner.deadline}</p>
             <button
-              onClick={() => openValidation(partner)}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-3 font-black text-black"
-            >
-              Validar check-in <ExternalLink size={16} />
-            </button>
-            <button
-              onClick={() => void registerValidated(partner)}
+              onClick={() => pending === partner.id ? void registerValidated(partner) : openValidation(partner)}
               disabled={registering !== null}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-400/60 p-3 font-bold text-emerald-300 disabled:opacity-50"
+              className={
+                "mt-3 flex w-full items-center justify-center gap-2 rounded-lg p-3 font-black disabled:opacity-50 " +
+                (pending === partner.id ? "bg-emerald-400 text-black" : "bg-[#facc15] text-black")
+              }
             >
-              {registering === partner.id ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />}
-              Já validei
+              {registering === partner.id
+                ? <Loader2 className="animate-spin" size={16} />
+                : pending === partner.id ? <Check size={16} /> : <ExternalLink size={16} />}
+              {pending === partner.id ? "Já confirmei — registrar" : "Validar check-in"}
             </button>
+            {pending === partner.id && (
+              <p className="mt-2 text-center text-xs font-bold text-emerald-300">
+                Confirmou lá no {partner.label}? Toque no mesmo botão para registrar aqui.
+              </p>
+            )}
           </div>
         ))}
       </div>

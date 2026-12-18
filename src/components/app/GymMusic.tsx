@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  ListMusic, Loader2, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, Volume2,
+  ListMusic, Loader2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, Volume2,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -471,7 +471,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
           <p className="text-[11px] font-bold uppercase tracking-wide text-[#facc15]">
             Música da academia
           </p>
-          <p className="truncate font-extrabold">{track?.title ?? "Nada tocando ainda"}</p>
+          <p className="font-extrabold leading-snug">{track?.title ?? "Nada tocando ainda"}</p>
           <p className="truncate text-xs text-zinc-400">
             {track
               ? `${state?.playing ? "Tocando" : "Pausada"}${track.channel ? ` · ${track.channel}` : ""}${state?.updatedBy ? ` · última troca: ${state.updatedBy}` : ""}`
@@ -482,40 +482,56 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         </div>
       </div>
 
-      <div className="flex items-center justify-center gap-2">
+      <div className="grid grid-cols-3 gap-2">
         <button
-          aria-label="Música anterior"
           onClick={() => void send({ action: "prev", by: byName })}
-          className="rounded-lg border border-white/20 p-3"
+          className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-3 font-bold"
         >
-          <SkipBack size={18} />
+          <SkipBack size={18} /> Anterior
         </button>
         <button
-          aria-label={state?.playing ? "Pausar" : "Tocar"}
           onClick={() => void send({ action: state?.playing ? "pause" : "play", by: byName })}
-          className="rounded-lg bg-[#facc15] p-3 text-black"
+          className="flex items-center justify-center gap-1 rounded-lg bg-[#facc15] p-3 font-black text-black"
         >
           {state?.playing ? <Pause size={20} /> : <Play size={20} />}
+          {state?.playing ? "Pausar" : "Tocar"}
         </button>
         <button
-          aria-label="Próxima música"
           onClick={() => void send({ action: "next", by: byName })}
-          className="rounded-lg border border-white/20 p-3"
+          className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-3 font-bold"
         >
-          <SkipForward size={18} />
+          Próxima <SkipForward size={18} />
         </button>
-        <span className="ml-2 flex items-center gap-1 text-zinc-300">
-          <Volume2 size={16} />
-          <input
-            aria-label="Volume da música"
-            type="range"
-            min={0}
-            max={100}
-            value={state?.volume ?? 70}
-            onChange={(e) => void send({ action: "volume", volume: Number(e.target.value), by: byName })}
-            className="w-24 accent-[#facc15]"
-          />
+      </div>
+
+      <div className="flex items-center gap-2">
+        <span className="flex items-center gap-1 text-sm font-bold text-zinc-200">
+          <Volume2 size={18} className="text-[#facc15]" /> Volume
         </span>
+        <button
+          aria-label="Diminuir volume"
+          onClick={() => void send({ action: "volume", volume: Math.max(0, (state?.volume ?? 70) - 10), by: byName })}
+          className="rounded-lg border border-white/20 p-2.5"
+        >
+          <Minus size={18} />
+        </button>
+        <input
+          aria-label="Volume da música"
+          type="range"
+          min={0}
+          max={100}
+          value={state?.volume ?? 70}
+          onChange={(e) => void send({ action: "volume", volume: Number(e.target.value), by: byName })}
+          className="min-w-0 flex-1 accent-[#facc15]"
+        />
+        <button
+          aria-label="Aumentar volume"
+          onClick={() => void send({ action: "volume", volume: Math.min(100, (state?.volume ?? 70) + 10), by: byName })}
+          className="rounded-lg border border-white/20 p-2.5"
+        >
+          <Plus size={18} />
+        </button>
+        <span className="w-11 text-right text-sm font-black text-[#facc15]">{state?.volume ?? 70}%</span>
       </div>
 
       {isReception && !state?.enabled && (
@@ -541,7 +557,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") void runSearch(query); }}
-            placeholder="Buscar música para tocar na academia"
+            placeholder="Trocar a música: digite o nome e busque"
             className="w-full bg-transparent p-3 text-sm outline-none"
           />
         </label>

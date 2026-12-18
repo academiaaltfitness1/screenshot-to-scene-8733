@@ -124,7 +124,7 @@ function ProfessorLogin({ onSignedIn }: { onSignedIn: () => void }) {
     <main className="min-h-screen bg-[#080808] px-4 py-10 text-white">
       <div className="mx-auto max-w-md">
         <div className="text-center">
-          <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-28 object-contain" />
+          <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-24 w-24 object-contain" />
           <h1 className="mt-2 text-3xl font-black">ALT <span className="text-[#facc15]">PROFESSOR</span></h1>
           <p className="mt-1 text-sm text-zinc-400">Escolha seu nome e digite sua senha de 6 dígitos.</p>
         </div>
@@ -390,6 +390,44 @@ async function sendAltMessage(target: Parameters<typeof altMessageBody>[0], titl
   if (error) throw error;
 }
 
+function MessageStudentButton({ me, student, hint }: { me: any; student: Student; hint?: string }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const firstName = student.name.split(" ")[0];
+  async function send() {
+    if (!text.trim()) return;
+    setSending(true);
+    try {
+      await sendAltMessage({ kind: "aluno", studentId: student.id },
+        `Mensagem do professor ${me.name.split(" ")[0]}`, text.trim(), me.id);
+      toast.success(`Mensagem enviada para o aplicativo de ${firstName}.`);
+      setText("");
+      setOpen(false);
+    } catch (e) { toast.error(errMsg(e)); } finally { setSending(false); }
+  }
+  if (!open) return (
+    <button onClick={() => { setOpen(true); setText(`Oi, ${firstName}! Sentimos sua falta na academia. ${hint ? hint + ". " : ""}Volta a treinar com a gente — qualquer dúvida, me chama aqui pelo aplicativo.`); }}
+      className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-3 font-black text-black">
+      <MessageCircle size={18} /> Mandar mensagem para {firstName} no app
+    </button>
+  );
+  return (
+    <div className="rounded-lg border border-[#facc15]/40 bg-black p-3">
+      <p className="mb-2 text-sm font-bold">Mensagem para {student.name} <span className="font-normal text-zinc-400">(vai para o app do aluno, sem WhatsApp)</span></p>
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} autoFocus
+        className="w-full rounded-lg border border-white/15 bg-[#151515] p-3 outline-none" />
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <button onClick={() => setOpen(false)} className="rounded-lg border border-white/20 p-3 font-bold">Cancelar</button>
+        <button onClick={() => void send()} disabled={sending || !text.trim()}
+          className="rounded-lg bg-[#facc15] p-3 font-black text-black disabled:opacity-50">
+          {sending ? "Enviando…" : "Enviar para o app do aluno"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, onOpenStudent, onGoAulas }: any) {
   const [releasing, setReleasing] = useState(false);
   async function release() {
@@ -401,20 +439,20 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
   }
   return (
     <>
+      <Card title="Música tocando na academia" icon={Music}>
+        <p className="mb-3 text-sm text-zinc-400">
+          Aqui você vê a música que está tocando lá, troca, coloca outra e aumenta o volume.
+          Toca no computador da recepção; quem clicar muda, na hora.
+        </p>
+        <GymMusicRemote byName={me.name} />
+      </Card>
+
       <Card title="Check-ins dos parceiros" icon={BadgeCheck}>
         <PartnerCheckins validatorName={me.name} />
         <button onClick={() => void release()} disabled={releasing}
           className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-4 text-lg font-black text-black disabled:opacity-50">
           {releasing ? <Loader2 className="animate-spin" /> : <Unlock />} LIBERAR CATRACA
         </button>
-      </Card>
-
-      <Card title="Música da academia" icon={Music}>
-        <p className="mb-3 text-sm text-zinc-400">
-          Toca no computador da recepção. Qualquer professor e o administrador trocam daqui — quem
-          clicar muda, e ao abrir você já vê a música que está tocando.
-        </p>
-        <GymMusicRemote byName={me.name} />
       </Card>
 
       <Card title="Aulas de hoje" icon={CalendarClock}>
@@ -452,7 +490,12 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
       <Card title={`Avisos (${avisos.length})`} icon={Bell}>
         {avisos.length ? (
           <div className="space-y-2">{avisos.map((a: any, i: number) => (
-            <StudentRow key={i} s={a.student} hint={a.text} onClick={() => onOpenStudent(a.student)} />
+            <div key={i} className="space-y-2">
+              <StudentRow s={a.student} hint={a.text} onClick={() => onOpenStudent(a.student)} />
+              {a.text.startsWith("Sem treinar") && (
+                <MessageStudentButton me={me} student={a.student} hint={a.text} />
+              )}
+            </div>
           ))}</div>
         ) : <p className="text-sm text-zinc-400">Nenhum aviso: treinos, avaliações e frequência em dia.</p>}
       </Card>
@@ -1016,7 +1059,7 @@ function AulasTab({ me, myClasses, allClasses, students, attendance }: any) {
 function MaisTab({ me, students, selected, onSelect, myClasses, attendance, avisos, recados, onOpenStudent }: any) {
   const [section, setSection] = useState<"menu" | "avaliacao" | "frequencia" | "mensagens" | "escala" | "pagamento">("menu");
   if (section === "avaliacao") return <AvaliacaoSection me={me} students={students} selected={selected} onSelect={onSelect} onBack={() => setSection("menu")} />;
-  if (section === "frequencia") return <FrequenciaSection students={students} attendance={attendance} avisos={avisos} onBack={() => setSection("menu")} onOpenStudent={onOpenStudent} />;
+  if (section === "frequencia") return <FrequenciaSection me={me} students={students} attendance={attendance} avisos={avisos} onBack={() => setSection("menu")} onOpenStudent={onOpenStudent} />;
   if (section === "mensagens") return <MensagensSection me={me} students={students} recados={recados} onBack={() => setSection("menu")} />;
   if (section === "escala") return <EscalaSection me={me} myClasses={myClasses} onBack={() => setSection("menu")} />;
   if (section === "pagamento") return <PagamentoSection me={me} attendance={attendance} onBack={() => setSection("menu")} />;
@@ -1176,7 +1219,7 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
   );
 }
 
-function FrequenciaSection({ students, attendance, avisos, onBack, onOpenStudent }: any) {
+function FrequenciaSection({ me, students, attendance, avisos, onBack, onOpenStudent }: any) {
   const today = todayISO();
   const todayIds = [...new Set(attendance.filter((a: any) => a.occurred_at.slice(0, 10) === today && a.allowed).map((a: any) => a.student_id).filter(Boolean))];
   const lastSeen = new Map<string, string>();
@@ -1195,10 +1238,13 @@ function FrequenciaSection({ students, attendance, avisos, onBack, onOpenStudent
         </div>
       </Card>
       <Card title={`Sumidos há 7+ dias (${sumidos.length})`} icon={Bell}>
-        <p className="mb-3 text-sm text-zinc-400">Toque no aluno e mande mensagem pelo aplicativo dele — sem expor contato pessoal.</p>
-        <div className="space-y-2">
+        <p className="mb-3 text-sm text-zinc-400">O botão amarelo embaixo de cada aluno manda a mensagem direto para o aplicativo dele — sem expor WhatsApp nem contato pessoal.</p>
+        <div className="space-y-3">
           {sumidos.slice(0, 40).map((s: Student) => (
-            <StudentRow key={s.id} s={s} hint={`sem treinar há ${daysAgo(lastSeen.get(s.id))} dias`} onClick={() => onOpenStudent(s)} />
+            <div key={s.id} className="space-y-2">
+              <StudentRow s={s} hint={`sem treinar há ${daysAgo(lastSeen.get(s.id))} dias`} onClick={() => onOpenStudent(s)} />
+              <MessageStudentButton me={me} student={s} hint={`Faz ${daysAgo(lastSeen.get(s.id))} dias que você não treina`} />
+            </div>
           ))}
           {sumidos.length === 0 && <p className="text-sm text-zinc-400">Nenhum aluno sumido. 🎉</p>}
         </div>
