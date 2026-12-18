@@ -70,6 +70,11 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
   modeRef.current = mode;
   const confirmRef = useRef<PendingConfirm | null>(null);
   confirmRef.current = confirm;
+  // Comando já executado na fala parcial: a frase final igual não repete.
+  // Este hook fica ANTES do retorno de fechado: hook depois de retorno
+  // condicional muda a contagem de hooks ao abrir e o React quebra a tela
+  // (era por isso que clicar em VOZ não carregava o agente).
+  const interimDoneRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
 
   // Cadastro salvo/cancelado na tela: o agente volta ao modo geral.
   useEffect(() => {
@@ -100,6 +105,15 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     };
   }, []);
 
+  // Ao abrir, a barrinha aparece na hora já ouvindo (o botão Falar tem
+  // autoStart); se o microfone estiver bloqueado, o aviso fica aqui.
+  useEffect(() => {
+    if (open) {
+      setHeard("");
+      setStatus("Ouvindo… fale um comando. Ex.: “faça um cadastro”.");
+    }
+  }, [open]);
+
   if (!open) return null;
 
   const show = (t: string, r: ResultRow[]) => {
@@ -110,9 +124,6 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
   const clearPanel = () => { setTitle(""); setRows([]); setConfirm(null); };
   const dispatchForm = (text: string, interim = false) =>
     window.dispatchEvent(new CustomEvent("alt-voice-student-form", { detail: { type: "dictate", text, interim } }));
-
-  // Comando já executado na fala parcial: a frase final igual não repete.
-  const interimDoneRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
 
   function handleInterim(text: string) {
     setHeard(text);
@@ -535,6 +546,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
         <VoiceAgentButton
           label="Falar"
           autoStart
+          onError={(message) => setStatus(message)}
           onInterim={handleInterim}
           onFinal={(text) => void handle(text)}
           className="min-h-11 shrink-0 px-4 text-base"

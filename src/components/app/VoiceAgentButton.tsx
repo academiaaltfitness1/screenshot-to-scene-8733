@@ -14,6 +14,7 @@ export function VoiceAgentButton({
   onFinal,
   onInterim,
   onStart,
+  onError,
   autoStart = false,
   className = "",
   heardClassName = "text-xs text-muted-foreground",
@@ -23,6 +24,7 @@ export function VoiceAgentButton({
   onFinal: (text: string) => void;
   onInterim?: (text: string) => void;
   onStart?: () => void;
+  onError?: (message: string) => void;
   autoStart?: boolean;
   className?: string;
   heardClassName?: string;
@@ -37,6 +39,8 @@ export function VoiceAgentButton({
   onInterimRef.current = onInterim;
   const onStartRef = useRef(onStart);
   onStartRef.current = onStart;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
 
   useEffect(() => () => {
     wantListeningRef.current = false;
@@ -46,7 +50,9 @@ export function VoiceAgentButton({
   function start() {
     const Recognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!Recognition) {
-      toast.error("Este navegador não reconhece voz. Use o Chrome no celular e permita o microfone.");
+      const message = "Este navegador não reconhece voz. Use o Chrome e permita o microfone para este site.";
+      onErrorRef.current?.(message);
+      toast.error(message);
       return;
     }
     const rec = new Recognition();
@@ -66,9 +72,17 @@ export function VoiceAgentButton({
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         wantListeningRef.current = false;
         setListening(false);
+        const message = "Microfone bloqueado: toque no cadeado ao lado do endereço, permita o microfone para este site e toque em Falar de novo.";
+        onErrorRef.current?.(message);
         toast.error("Permita o microfone para usar o agente de voz.");
+      } else if (event.error === "audio-capture") {
+        wantListeningRef.current = false;
+        setListening(false);
+        const message = "Não achei microfone neste aparelho. Confira o microfone e toque em Falar de novo.";
+        onErrorRef.current?.(message);
+        toast.error(message);
       }
-      // "no-speech"/"aborted" numa pausa: o onend religa sozinho.
+      // "no-speech"/"aborted"/"network" numa pausa: o onend religa sozinho.
     };
     rec.onend = () => {
       if (wantListeningRef.current) {
@@ -87,7 +101,9 @@ export function VoiceAgentButton({
       rec.start();
     } catch {
       wantListeningRef.current = false;
-      toast.error("Não foi possível abrir o microfone agora.");
+      const message = "Não foi possível abrir o microfone agora. Toque em Falar de novo.";
+      onErrorRef.current?.(message);
+      toast.error(message);
       return;
     }
     setListening(true);
