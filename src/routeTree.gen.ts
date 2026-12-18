@@ -38,6 +38,7 @@ import { Route as AuthenticatedVendaRouteImport } from './routes/_authenticated/
 import { Route as ApiPublicAgentCommandsRouteImport } from './routes/api/public/agent/commands'
 import { Route as ApiPublicAgentEventsRouteImport } from './routes/api/public/agent/events'
 import { Route as ApiPublicAgentSyncRouteImport } from './routes/api/public/agent/sync'
+import { Route as ApiPublicParceirosCheckinRouteImport } from './routes/api/public/parceiros/checkin'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -186,6 +187,12 @@ const ApiPublicAgentSyncRoute = ApiPublicAgentSyncRouteImport.update({
   path: '/api/public/agent/sync',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicParceirosCheckinRoute =
+  ApiPublicParceirosCheckinRouteImport.update({
+    id: '/api/public/parceiros/checkin',
+    path: '/api/public/parceiros/checkin',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -216,6 +223,7 @@ export interface FileRoutesByFullPath {
   '/api/public/agent/commands': typeof ApiPublicAgentCommandsRoute
   '/api/public/agent/events': typeof ApiPublicAgentEventsRoute
   '/api/public/agent/sync': typeof ApiPublicAgentSyncRoute
+  '/api/public/parceiros/checkin': typeof ApiPublicParceirosCheckinRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -246,6 +254,7 @@ export interface FileRoutesByTo {
   '/api/public/agent/commands': typeof ApiPublicAgentCommandsRoute
   '/api/public/agent/events': typeof ApiPublicAgentEventsRoute
   '/api/public/agent/sync': typeof ApiPublicAgentSyncRoute
+  '/api/public/parceiros/checkin': typeof ApiPublicParceirosCheckinRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -278,6 +287,7 @@ export interface FileRoutesById {
   '/api/public/agent/commands': typeof ApiPublicAgentCommandsRoute
   '/api/public/agent/events': typeof ApiPublicAgentEventsRoute
   '/api/public/agent/sync': typeof ApiPublicAgentSyncRoute
+  '/api/public/parceiros/checkin': typeof ApiPublicParceirosCheckinRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -310,6 +320,7 @@ export interface FileRouteTypes {
     | '/api/public/agent/commands'
     | '/api/public/agent/events'
     | '/api/public/agent/sync'
+    | '/api/public/parceiros/checkin'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -340,6 +351,7 @@ export interface FileRouteTypes {
     | '/api/public/agent/commands'
     | '/api/public/agent/events'
     | '/api/public/agent/sync'
+    | '/api/public/parceiros/checkin'
   id:
     | '__root__'
     | '/'
@@ -371,6 +383,7 @@ export interface FileRouteTypes {
     | '/api/public/agent/commands'
     | '/api/public/agent/events'
     | '/api/public/agent/sync'
+    | '/api/public/parceiros/checkin'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -383,6 +396,7 @@ export interface RootRouteChildren {
   ApiPublicAgentCommandsRoute: typeof ApiPublicAgentCommandsRoute
   ApiPublicAgentEventsRoute: typeof ApiPublicAgentEventsRoute
   ApiPublicAgentSyncRoute: typeof ApiPublicAgentSyncRoute
+  ApiPublicParceirosCheckinRoute: typeof ApiPublicParceirosCheckinRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -590,6 +604,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicAgentSyncRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/parceiros/checkin': {
+      id: '/api/public/parceiros/checkin'
+      path: '/api/public/parceiros/checkin'
+      fullPath: '/api/public/parceiros/checkin'
+      preLoaderRoute: typeof ApiPublicParceirosCheckinRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -652,6 +673,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicAgentCommandsRoute: ApiPublicAgentCommandsRoute,
   ApiPublicAgentEventsRoute: ApiPublicAgentEventsRoute,
   ApiPublicAgentSyncRoute: ApiPublicAgentSyncRoute,
+  ApiPublicParceirosCheckinRoute: ApiPublicParceirosCheckinRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

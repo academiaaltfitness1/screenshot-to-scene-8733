@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { lockDesktopSession } from "@/lib/desktop-session";
 import { BirthdayEntryPrompt, GymMessages, GymVoiceMiniControl } from "@/components/app/GymMessages";
 import { OfflineMode } from "@/components/app/OfflineMode";
+import { GymMusicHost } from "@/components/app/GymMusic";
 import { VoiceAssistant } from "@/components/app/VoiceAssistant";
 import { broadcastRefresh, markRemoteRefresh, onSyncEvent, startAdminSync } from "@/lib/admin-sync";
 import { openStudentScreen, prefetchStudentScreen } from "@/lib/tela-aluno";
@@ -188,6 +189,8 @@ export function AppShell() {
 
       <VoiceAssistant open={showVoice} onClose={() => setShowVoice(false)} />
       <OfflineMode />
+      {/* Música da academia: toca neste computador (recepção) e obedece ao celular de qualquer professor/administrador. */}
+      <GymMusicHost />
       <BirthdayEntryPrompt />
       {/* Controle pequeno enquanto a voz fala com o painel minimizado. */}
       <GymVoiceMiniControl hidden={showMessages} />

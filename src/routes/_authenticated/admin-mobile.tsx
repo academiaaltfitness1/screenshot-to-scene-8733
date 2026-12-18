@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { LogOut, Users, UserCheck, AlertTriangle, ClipboardList, ChevronRight, Megaphone, Unlock } from "lucide-react";
 import { GymMessages } from "@/components/app/GymMessages";
+import { PartnerCheckins } from "@/components/app/PartnerCheckins";
+import { GymMusicRemote } from "@/components/app/GymMusic";
 import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -103,6 +105,14 @@ function AdminMobile() {
           <GymMessages defaultOpen onClose={() => setShowMessages(false)} />
         </div>
       </div>
+      <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
+        <h2 className="mb-3 text-lg font-extrabold text-[#facc15]">Check-ins dos parceiros</h2>
+        <PartnerCheckins validatorName={staff?.name ?? "Administrador"} />
+      </section>
+      <section>
+        <h2 className="mb-2 text-lg font-extrabold text-[#facc15]">Música da academia</h2>
+        <GymMusicRemote byName={staff?.name ?? "Administrador"} />
+      </section>
       <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {can("alunos") && <article className="rounded-xl border border-white/10 bg-[#151515] p-3"><Users className="mb-2 text-[#facc15]"/><strong className="text-2xl">{stats?.students ?? "—"}</strong><p className="text-xs text-zinc-400">Alunos ativos</p></article>}
         {can("alunos") && <article className="rounded-xl border border-white/10 bg-[#151515] p-3"><UserCheck className="mb-2 text-emerald-400"/><strong className="text-2xl">{stats?.ready ?? "—"}</strong><p className="text-xs text-zinc-400">Prontos para ativar</p></article>}

@@ -1,0 +1,191 @@
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { BadgeCheck, Check, ChevronDown, ExternalLink, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { onSyncEvent, sendSyncEventAsync, startAdminSync } from "@/lib/admin-sync";
+import {
+  PARTNERS,
+  checkinLogBody,
+  checkinLogTitle,
+  parseCheckinLog,
+  type Partner,
+} from "@/lib/parceiros";
+
+// Check-ins Wellhub (Gympass), TotalPass e Gurupass dentro do ALT.
+//
+// Como funciona hoje, sem fingir validação: tocar em "Validar check-in"
+// abre direto a tela de validação do parceiro, sempre na mesma aba fixa já
+// logada na conta da academia. Validou lá, volta e toca em "Já validei":
+// fica registrado no ALT quem validou e a hora, visível para toda a equipe
+// em qualquer aparelho (professor, recepção e celular do administrador).
+// Validar sem abrir o site do parceiro só é possível com a integração
+// oficial de cada um — o caminho está no "Como validar sem sair do ALT".
+
+export function PartnerCheckins({ validatorName }: { validatorName: string }) {
+  const qc = useQueryClient();
+  const [registering, setRegistering] = useState<string | null>(null);
+  const [showIntegration, setShowIntegration] = useState(false);
+
+  const { data: log = [] } = useQuery({
+    queryKey: ["partner-checkin-log"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("announcements")
+        .select("id,title,body,created_at")
+        .like("title", "Check-in %")
+        .order("created_at", { ascending: false })
+        .limit(30);
+      if (error) throw error;
+      return (data ?? [])
+        .map((row) => ({ ...row, parsed: parseCheckinLog(row.title, row.body) }))
+        .filter((row) => row.parsed);
+    },
+    refetchInterval: 60_000,
+  });
+
+  useEffect(() => {
+    startAdminSync();
+    const off = onSyncEvent("checkin-validated", () => {
+      void qc.invalidateQueries({ queryKey: ["partner-checkin-log"] });
+    });
+    return off;
+  }, [qc]);
+
+  const openValidation = (partner: Partner) => {
+    // Mesma aba fixa reutilizada, já logada na conta da academia.
+    window.open(partner.validationUrl, `alt-${partner.id}`);
+    toast.info(
+      `Valide o check-in na tela do ${partner.label} e volte aqui para tocar em "Já validei".`,
+      { duration: 5000 },
+    );
+  };
+
+  const registerValidated = async (partner: Partner) => {
+    if (registering) return;
+    setRegistering(partner.id);
+    try {
+      const { data: auth } = await supabase.auth.getUser();
+      const { error } = await supabase.from("announcements").insert({
+        title: checkinLogTitle(partner.id),
+        body: checkinLogBody(partner.id, validatorName),
+        created_by: auth.user?.id ?? null,
+      });
+      if (error) throw error;
+      void sendSyncEventAsync("checkin-validated", { partnerId: partner.id });
+      await qc.invalidateQueries({ queryKey: ["partner-checkin-log"] });
+      toast.success(`Check-in ${partner.label} registrado no ALT.`);
+    } catch {
+      toast.error("Não foi possível registrar. Confira a internet e tente de novo.");
+    } finally {
+      setRegistering(null);
+    }
+  };
+
+  const today = new Date().toDateString();
+  const todayLog = log.filter((row) => new Date(row.created_at).toDateString() === today);
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-zinc-400">
+        O aluno faz o check-in no aplicativo dele e você confirma aqui: toque em{" "}
+        <strong className="text-zinc-200">Validar check-in</strong>, confirme na tela do parceiro
+        (conta da academia, mesma aba já logada) e volte para tocar em{" "}
+        <strong className="text-zinc-200">Já validei</strong>. Depois é só liberar a catraca.
+      </p>
+
+      <div className="grid gap-2 sm:grid-cols-3">
+        {PARTNERS.map((partner) => (
+          <div key={partner.id} className="rounded-xl border border-white/15 bg-black p-3 text-white">
+            <p className="flex items-center gap-2 font-extrabold">
+              <BadgeCheck className="text-[#facc15]" size={18} />
+              {partner.label}
+            </p>
+            <p className="mt-1 text-xs text-zinc-400">{partner.deadline}</p>
+            <button
+              onClick={() => openValidation(partner)}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-3 font-black text-black"
+            >
+              Validar check-in <ExternalLink size={16} />
+            </button>
+            <button
+              onClick={() => void registerValidated(partner)}
+              disabled={registering !== null}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-400/60 p-3 font-bold text-emerald-300 disabled:opacity-50"
+            >
+              {registering === partner.id ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />}
+              Já validei
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <div className="rounded-xl border border-white/10 bg-black/60 p-3 text-white">
+        <p className="text-sm font-bold">
+          Validados hoje no ALT: {todayLog.length}
+        </p>
+        {todayLog.length > 0 ? (
+          <ul className="mt-2 space-y-1 text-sm text-zinc-300">
+            {todayLog.slice(0, 8).map((row) => (
+              <li key={row.id} className="flex flex-wrap gap-x-2">
+                <span className="font-bold text-[#facc15]">
+                  {new Date(row.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+                </span>
+                <span>{row.parsed?.text}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 text-sm text-zinc-500">Nenhum registro ainda hoje.</p>
+        )}
+      </div>
+
+      <button
+        onClick={() => setShowIntegration((v) => !v)}
+        className="flex items-center gap-1 text-sm font-bold text-zinc-300 underline"
+      >
+        Como validar sem sair do ALT
+        <ChevronDown size={16} className={showIntegration ? "rotate-180 transition" : "transition"} />
+      </button>
+      {showIntegration && (
+        <div className="space-y-3 rounded-xl border border-white/10 bg-black/60 p-3 text-sm text-zinc-300">
+          <p>
+            Validar tocando só aqui dentro, sem abrir o site do parceiro, só funciona com a{" "}
+            <strong className="text-zinc-100">integração oficial</strong> de cada parceiro — é ela que
+            confirma de verdade e garante o repasse. Sem ela, qualquer botão aqui seria faz de conta.
+          </p>
+          {PARTNERS.map((partner) => (
+            <div key={partner.id}>
+              <p className="font-extrabold text-white">
+                {partner.label}{" "}
+                <span className="text-xs font-bold text-[#facc15]">
+                  {partner.integration.status === "api-oficial"
+                    ? "— tem integração oficial"
+                    : "— sem API pública encontrada"}
+                </span>
+              </p>
+              <ol className="mt-1 list-decimal space-y-0.5 pl-5">
+                {partner.integration.steps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+            </div>
+          ))}
+          <p className="text-zinc-400">
+            Aprovada a integração de um parceiro, o ALT passa a receber o check-in e validar aqui
+            dentro, com um toque — na recepção, no celular do administrador e no app do professor,
+            sempre na conta da academia. Até lá, o caminho acima é o mais curto e continua valendo
+            de verdade.
+          </p>
+          <p className="rounded-lg bg-white/5 p-2 text-xs text-zinc-300">
+            Endereço do ALT já preparado para receber os check-ins da integração:
+            <span className="mt-1 block break-all font-mono text-[11px] text-[#facc15]">
+              https://screenshot-to-scene-8733.lovable.app/api/public/parceiros/checkin
+            </span>
+            Ele só liga depois que o parceiro aprovar a integração e entregar as credenciais.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

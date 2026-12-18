@@ -15,7 +15,13 @@ import { supabase } from "@/integrations/supabase/client";
 //   administrador;
 // - "speaker-heartbeat": o alto-falante da academia avisa que está online;
 // - "refresh": algum aparelho alterou dados; os outros atualizam as telas
-//   sem precisar recarregar (os dados em si continuam no banco).
+//   sem precisar recarregar (os dados em si continuam no banco);
+// - "music-command" / "music-state" / "music-state-request": a música da
+//   academia toca no computador da recepção e qualquer aparelho da equipe
+//   (professor ou administrador) controla pelo celular — quem clicar muda,
+//   e ao abrir já vê a música que está tocando;
+// - "checkin-validated": alguém validou um check-in de parceiro
+//   (Wellhub/TotalPass/Gurupass); os outros aparelhos atualizam o registro.
 //
 // Quem pode o quê é decidido em quem usa este módulo: só administrador
 // envia voz/configuração de outro aparelho, só o alto-falante designado
@@ -28,7 +34,11 @@ export type SyncEvent =
   | "config"
   | "config-request"
   | "speaker-heartbeat"
-  | "refresh";
+  | "refresh"
+  | "music-command"
+  | "music-state"
+  | "music-state-request"
+  | "checkin-validated";
 
 const EVENTS: SyncEvent[] = [
   "voice",
@@ -38,6 +48,10 @@ const EVENTS: SyncEvent[] = [
   "config-request",
   "speaker-heartbeat",
   "refresh",
+  "music-command",
+  "music-state",
+  "music-state-request",
+  "checkin-validated",
 ];
 
 const CHANNEL_NAME = "alt-admin-sync-v1";

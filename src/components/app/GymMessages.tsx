@@ -79,6 +79,8 @@ function attachVolume(audio: HTMLAudioElement, volumePercent: number, trim = 1) 
 }
 function duckMusic(mode: "abaixar" | "voltar") {
   void fetch(`http://127.0.0.1:3001/musica/${mode}`, { method: "POST" }).catch(() => undefined);
+  // A música que toca dentro do ALT também abaixa um pouquinho e volta.
+  try { window.dispatchEvent(new CustomEvent("alt-duck-music", { detail: mode })); } catch { /* ignore */ }
 }
 /** Voz 1 escolhida por Ademar, gravada nas mensagens prontas. */
 const VOZ1_GRAVADA: Record<string, string> = {

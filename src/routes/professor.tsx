@@ -19,13 +19,15 @@ import {
 } from "@/lib/professor";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
+import { PartnerCheckins } from "@/components/app/PartnerCheckins";
+import { GymMusicRemote } from "@/components/app/GymMusic";
 
 const shark = sharkAsset.url;
 
 export const Route = createFileRoute("/professor")({
   ssr: false,
   head: () => ({
-    links: [{ rel: "manifest", href: "/manifest-professor.webmanifest" }],
+    links: [{ rel: "manifest", href: "/manifest-professor-v2.webmanifest" }],
     meta: [
       { title: "ALT PROFESSOR — Academia ALT FITNESS" },
       { name: "description", content: "Aplicativo do professor ALT FITNESS: alunos, treino, aulas e presença." },
@@ -45,13 +47,6 @@ interface Student {
 }
 interface Ex { exercise: string; sets: string; reps: string; load: string; rest: string; notes: string }
 interface WorkoutDraft { letter: string; name: string; notes: string; validUntil: string; exercises: Ex[] }
-
-const PARTNER_APPS = [
-  { id: "wellhub", label: "Wellhub (Gympass)", hint: "Validar check-in na conta da academia", url: "https://partners.gympass.com/validation/academia-alt-fitness" },
-  { id: "totalpass", label: "TotalPass", hint: "Validar check-in na conta da academia", url: "https://booking.totalpass.com/br" },
-  { id: "gurupass", label: "Gurupass", hint: "Validar check-in na conta da academia", url: "https://parceiros.gurupass.com.br" },
-  { id: "youtube-music", label: "YouTube Music", hint: "Avançar / trocar a música da academia", url: "https://music.youtube.com" },
-] as const;
 
 const WEEKDAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 const fmtDate = (iso: string | null | undefined) =>
@@ -406,26 +401,20 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
   }
   return (
     <>
-      <Card title="Check-ins e música" icon={BadgeCheck}>
-        <p className="mb-3 text-sm text-zinc-400">
-          Valide na conta da academia, igual à recepção: abre na mesma aba já logada. Depois de validar, libere a catraca aqui pelo celular.
-        </p>
-        <div className="grid grid-cols-2 gap-2">
-          {PARTNER_APPS.map((app) => (
-            <button key={app.id} onClick={() => window.open(app.url, `alt-${app.id}`)}
-              className="rounded-xl border border-white/15 bg-black p-4 text-left">
-              <span className="flex items-center gap-2 font-extrabold">
-                {app.id === "youtube-music" ? <Music className="text-[#facc15]" size={18} /> : <BadgeCheck className="text-[#facc15]" size={18} />}
-                {app.label}
-              </span>
-              <span className="mt-1 block text-xs text-zinc-400">{app.hint}</span>
-            </button>
-          ))}
-        </div>
+      <Card title="Check-ins dos parceiros" icon={BadgeCheck}>
+        <PartnerCheckins validatorName={me.name} />
         <button onClick={() => void release()} disabled={releasing}
           className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-4 text-lg font-black text-black disabled:opacity-50">
           {releasing ? <Loader2 className="animate-spin" /> : <Unlock />} LIBERAR CATRACA
         </button>
+      </Card>
+
+      <Card title="Música da academia" icon={Music}>
+        <p className="mb-3 text-sm text-zinc-400">
+          Toca no computador da recepção. Qualquer professor e o administrador trocam daqui — quem
+          clicar muda, e ao abrir você já vê a música que está tocando.
+        </p>
+        <GymMusicRemote byName={me.name} />
       </Card>
 
       <Card title="Aulas de hoje" icon={CalendarClock}>
