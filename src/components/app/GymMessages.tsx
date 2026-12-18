@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Cake, Megaphone, Minus, Play, Plus, Trash2, Volume2 } from "lucide-react";
+import { Cake, Headphones, Megaphone, Minus, Play, Plus, Trash2, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { synthesizeSpeech } from "@/lib/tts.functions";
@@ -99,7 +99,11 @@ export function stopGymVoice() {
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   toast.success("Voz parada.");
 }
-export function speakRecordedVoice1(key: string, volumePercent = 400) {
+export function speakRecordedVoice1(
+  key: string,
+  volumePercent = 400,
+  opts?: { preview?: boolean },
+) {
   const url = VOZ1_GRAVADA[key];
   if (!url) return false;
   currentAudio?.pause();
@@ -107,13 +111,19 @@ export function speakRecordedVoice1(key: string, volumePercent = 400) {
   const audio = new Audio(url);
   currentAudio = audio;
   attachVolume(audio, volumePercent, key === "aniversario" ? TRIM_ANIVERSARIO : 1);
-  toast.success("Anunciando no alto-falante...");
-  duckMusic("abaixar");
+  // Prévia: toca só neste aparelho (celular), sem ir para o alto-falante
+  // da academia e sem abaixar a música de lá.
+  toast.success(
+    opts?.preview
+      ? "Ouvindo prévia neste aparelho — ainda não foi para a academia."
+      : "Anunciando no alto-falante...",
+  );
+  if (!opts?.preview) duckMusic("abaixar");
   setVoiceSpeaking(true);
   const finish = () => {
     if (generation !== voiceGeneration) return;
     setVoiceSpeaking(false);
-    duckMusic("voltar");
+    if (!opts?.preview) duckMusic("voltar");
   };
   audio.onended = finish;
   audio.onerror = finish;
@@ -186,14 +196,22 @@ function loadConfig(): Config {
 
 /** Voz 1 escolhida por Ademar: feminina, calma e acolhedora.
  * O áudio é gerado no servidor do ALT e toca no alto-falante do computador. */
-export async function speakGymMessage(text: string, volumePercent = 400) {
+export async function speakGymMessage(
+  text: string,
+  volumePercent = 400,
+  opts?: { preview?: boolean },
+) {
   const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
   if (!spoken) return;
   
   currentAudio?.pause();
   const generation = ++voiceGeneration;
-  toast.success("Anunciando no alto-falante...");
-  duckMusic("abaixar");
+  toast.success(
+    opts?.preview
+      ? "Gerando a prévia para ouvir neste aparelho — ainda não foi para a academia."
+      : "Anunciando no alto-falante...",
+  );
+  if (!opts?.preview) duckMusic("abaixar");
   setVoiceSpeaking(true);
   try {
     const { audios } = await synthesizeSpeech({ data: { text: spoken } });
@@ -201,7 +219,11 @@ export async function speakGymMessage(text: string, volumePercent = 400) {
     let index = 0;
     const playNext = () => {
       if (generation !== voiceGeneration) return;
-      if (index >= audios.length) { setVoiceSpeaking(false); duckMusic("voltar"); return; }
+      if (index >= audios.length) {
+        setVoiceSpeaking(false);
+        if (!opts?.preview) duckMusic("voltar");
+        return;
+      }
       const audio = new Audio(`data:audio/mpeg;base64,${audios[index++]}`);
       // Avulsa, texto editado e mensagem nova criada: mesma compensação,
       // para sair no mesmo volume alto das prontas.
@@ -215,7 +237,7 @@ export async function speakGymMessage(text: string, volumePercent = 400) {
   } catch {
     if (generation === voiceGeneration) {
       setVoiceSpeaking(false);
-      duckMusic("voltar");
+      if (!opts?.preview) duckMusic("voltar");
     }
     toast.error("Não consegui gerar a voz agora. Tente de novo em alguns segundos.");
   }
@@ -429,6 +451,21 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
 
   const speakPresetRouted = (preset: Preset) =>
     speakRouted({ kind: "preset", presetId: preset.id, text: preset.text });
+  // Prévia no celular: ouvir como ficou com a voz NESTE aparelho antes de
+  // soltar para todos ouvirem na academia. Não manda nada para a recepção;
+  // depois de ouvir, o botão Falar agora envia para o alto-falante.
+  const previewVolume = Math.min(config.volume, 300);
+  const previewPreset = (preset: Preset) => {
+    const padrao = DEFAULTS.presets.find((d) => d.id === preset.id);
+    if (
+      padrao &&
+      padrao.text === preset.text &&
+      speakRecordedVoice1(preset.id, previewVolume, { preview: true })
+    ) return;
+    void speakGymMessage(preset.text, previewVolume, { preview: true });
+  };
+  const previewText = (text: string) =>
+    void speakGymMessage(text, previewVolume, { preview: true });
   const stopRouted = () => {
     if (!speakerHereRef.current && isAdminRef.current) void sendSyncEventAsync("voice-stop", {});
     stopGymVoice();
@@ -648,7 +685,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       {open && (
         <div className="grid gap-4">
           <p className="text-xs font-semibold text-muted-foreground">
-            Pode clicar numa mensagem e minimizar esta tela: a voz continua falando e você segue trabalhando. Para parar ou baixar o volume, use o controle pequeno que fica no canto da tela.
+            Toque em "Ouvir antes no celular" para escutar como ficou com a voz só neste aparelho, sem soltar na academia. Gostou? Aí toque em "Falar agora" para enviar ao alto-falante. Pode minimizar esta tela: a voz continua falando.
           </p>
           <div className="flex flex-wrap items-center gap-3 rounded border border-primary/40 p-2 text-sm">
             <span className="font-bold">
@@ -682,8 +719,11 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>
             <input type="range" min={0} max={600} step={10} value={config.volume} className="w-56 accent-yellow-400"
               onChange={(e) => { const volume = Number(e.target.value); setGymVoiceVolume(volume); setConfig((c) => ({ ...c, volume })); }} />
+            <Button size="sm" variant="outline" onClick={() => speakRecordedVoice1("teste", previewVolume, { preview: true })}>
+              <Headphones /> Ouvir teste no celular
+            </Button>
             <Button size="sm" variant="accent" onClick={() => speakRouted({ kind: "recorded", recordedKey: "teste" })}>
-              <Play /> Testar volume
+              <Play /> Testar volume na academia
             </Button>
             <Button size="sm" variant="destructive" onClick={stopRouted}>
               ⏹ Parar voz
@@ -696,7 +736,8 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
               <div key={preset.id} className="grid gap-1 rounded border border-border p-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <Input className="h-8 max-w-56 font-bold" value={preset.title} onChange={(e) => updatePreset(preset.id, { title: e.target.value })} />
-                  <Button size="sm" variant="accent" onClick={() => speakPresetRouted(preset)}><Play /> Falar agora</Button>
+                  <Button size="sm" variant="outline" disabled={!preset.text.trim()} onClick={() => previewPreset(preset)}><Headphones /> Ouvir antes no celular</Button>
+                  <Button size="sm" variant="accent" onClick={() => speakPresetRouted(preset)}><Play /> Falar agora na academia</Button>
                   <label className="flex items-center gap-1 text-xs font-semibold">
                     <input type="checkbox" checked={preset.daily} onChange={(e) => updatePreset(preset.id, { daily: e.target.checked })} />
                     Todo dia às
@@ -735,9 +776,14 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
           <div className="grid gap-1 rounded border border-border p-2">
             <p className="text-sm font-bold">Mensagem avulsa agora</p>
             <textarea className="min-h-14 rounded border border-border bg-background p-2 text-sm" value={customText} onChange={(e) => setCustomText(e.target.value)} placeholder="Escreva o aviso que a voz vai falar para todos..." />
-            <Button size="sm" variant="accent" className="w-fit" disabled={!customText.trim()} onClick={() => speakRouted({ kind: "text", text: customText })}>
-              <Play /> Falar mensagem avulsa
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={!customText.trim()} onClick={() => previewText(customText)}>
+                <Headphones /> Ouvir antes no celular
+              </Button>
+              <Button size="sm" variant="accent" disabled={!customText.trim()} onClick={() => speakRouted({ kind: "text", text: customText })}>
+                <Play /> Falar mensagem avulsa na academia
+              </Button>
+            </div>
           </div>
 
           <div className="grid gap-1 rounded border border-primary/40 p-2">
@@ -756,9 +802,14 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             <Input className="h-8 max-w-64" value={birthdayName} onChange={(e) => setBirthdayName(e.target.value)} placeholder="Nome do aniversariante" />
             <textarea className="min-h-16 rounded border border-border bg-background p-2 text-sm" value={config.birthdayText} onChange={(e) => setConfig((c) => ({ ...c, birthdayText: e.target.value }))} />
             <p className="text-xs text-muted-foreground">Use {"{nome}"} onde a voz deve falar o nome. Prévia: {birthdayMessage}</p>
-            <Button size="sm" variant="accent" className="w-fit" onClick={() => { if (config.birthdayText === DEFAULTS.birthdayText) { speakRouted({ kind: "recorded", recordedKey: "aniversario" }); return; } speakRouted({ kind: "text", text: birthdayMessage }); }}>
-              <Play /> Falar feliz aniversário
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => { if (config.birthdayText === DEFAULTS.birthdayText) { speakRecordedVoice1("aniversario", previewVolume, { preview: true }); return; } previewText(birthdayMessage); }}>
+                <Headphones /> Ouvir antes no celular
+              </Button>
+              <Button size="sm" variant="accent" onClick={() => { if (config.birthdayText === DEFAULTS.birthdayText) { speakRouted({ kind: "recorded", recordedKey: "aniversario" }); return; } speakRouted({ kind: "text", text: birthdayMessage }); }}>
+                <Play /> Falar feliz aniversário na academia
+              </Button>
+            </div>
           </div>
         </div>
       )}

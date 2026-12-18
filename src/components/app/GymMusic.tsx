@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import {
   ChevronDown, ChevronUp, ListPlus, Loader2, Minus, Music, Pause, Play, Plus,
-  Search, SkipBack, SkipForward, Trash2, Volume2,
+  Search, SkipBack, SkipForward, Smartphone, Trash2, Volume2, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -37,8 +37,9 @@ export type { MusicTrack };
 // administrador incluem e excluem músicas pelo celular ou na recepção —
 // quem mexer vale para todo mundo. Montar playlist não depende da recepção
 // conectada: a alteração fica guardada no banco do ALT na hora (registro
-// interno da equipe) e a recepção aplica quando abrir. Só tocar a música
-// precisa da recepção ligada.
+// interno da equipe) e a recepção aplica quando abrir. Tocar NA ACADEMIA
+// precisa da recepção ligada; tocar NO CELULAR de quem está controlando
+// funciona daqui mesmo, sem recepção e sem sair no alto-falante de lá.
 //
 // Uma vez só, na recepção, alguém toca em "Ligar a música neste computador"
 // (o Chrome só deixa tocar som depois de um clique naquele computador).
@@ -657,6 +658,19 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState("");
   const [lastAddedTrackId, setLastAddedTrackId] = useState("");
   const [newPlaylistName, setNewPlaylistName] = useState("");
+  // Player deste aparelho: tocar a playlist/música no próprio celular,
+  // sem mandar para a academia. Fila própria, separada da recepção.
+  const [localQueue, setLocalQueue] = useState<MusicTrack[]>([]);
+  const [localIndex, setLocalIndex] = useState(0);
+  const [localPlaying, setLocalPlaying] = useState(false);
+  const [localName, setLocalName] = useState("");
+  const [localVolume, setLocalVolume] = useState(70);
+  const localPlayerRef = useRef<any>(null);
+  const localReadyRef = useRef(false);
+  const localHostRef = useRef<HTMLDivElement | null>(null);
+  const localRef = useRef<{
+    queue: MusicTrack[]; index: number; playing: boolean; name: string; volume: number;
+  }>({ queue: [], index: 0, playing: false, name: "", volume: 70 });
   // Alterações de playlist guardadas no banco do ALT (diário) e as desta
   // tela ainda não refletidas na lista base.
   const [dbOps, setDbOps] = useState<PlaylistOp[] | null>(null);
@@ -767,9 +781,106 @@ export function GymMusicRemote({ byName }: { byName: string }) {
 
   const warnPlayOffline = () => {
     toast.error(
-      "Para tocar, a recepção precisa estar ligada: deixe o ALT aberto lá e a música ligada naquele computador. Montar playlist pode daqui mesmo.",
+      "Para tocar na academia, a recepção precisa estar ligada: deixe o ALT aberto lá e a música ligada naquele computador. Para ouvir aqui, toque em No celular.",
       { duration: 6000 },
     );
+  };
+
+  const syncLocal = (queue: MusicTrack[], index: number, playing: boolean, name: string) => {
+    localRef.current = { ...localRef.current, queue, index, playing, name };
+    setLocalQueue(queue);
+    setLocalIndex(index);
+    setLocalPlaying(playing);
+    setLocalName(name);
+  };
+
+  /** Toca neste aparelho (celular), sem enviar nada para a academia. */
+  const playLocalAt = (queue: MusicTrack[], index: number, name: string) => {
+    const music = queue[index];
+    if (!music) return;
+    syncLocal(queue, index, true, name);
+    const player = localPlayerRef.current;
+    if (player && localReadyRef.current) {
+      try {
+        player.setVolume(localRef.current.volume);
+        player.loadVideoById(music.id);
+      } catch { /* segue para criar abaixo */ }
+      return;
+    }
+    void loadYtApi().then((YT) => {
+      if (!localHostRef.current) return;
+      const existing = localPlayerRef.current;
+      if (existing && localReadyRef.current) {
+        const current = localRef.current.queue[localRef.current.index];
+        if (current) { try { existing.loadVideoById(current.id); } catch { /* ignore */ } }
+        return;
+      }
+      if (existing) return; // já criando; o onReady carrega a música atual
+      localPlayerRef.current = new YT.Player(localHostRef.current, {
+        width: "320",
+        height: "180",
+        videoId: localRef.current.queue[localRef.current.index]?.id ?? music.id,
+        playerVars: { autoplay: 1, controls: 1, rel: 0, playsinline: 1 },
+        events: {
+          onReady: (event: any) => {
+            localReadyRef.current = true;
+            try { event.target.setVolume(localRef.current.volume); } catch { /* ignore */ }
+            const current = localRef.current.queue[localRef.current.index];
+            if (current && localRef.current.playing) {
+              try { event.target.loadVideoById(current.id); } catch { /* ignore */ }
+            }
+          },
+          onStateChange: (event: any) => {
+            const current = localRef.current;
+            if (event.data === 0) {
+              // Terminou: próxima da fila deste celular, sozinho.
+              if (current.index + 1 < current.queue.length) {
+                playLocalAt(current.queue, current.index + 1, current.name);
+              } else {
+                syncLocal(current.queue, current.index, false, current.name);
+              }
+            } else if (event.data === 1) {
+              syncLocal(current.queue, current.index, true, current.name);
+            } else if (event.data === 2) {
+              syncLocal(current.queue, current.index, false, current.name);
+            }
+          },
+        },
+      });
+    });
+  };
+
+  const playLocalTracks = (tracks: MusicTrack[], name: string, startIndex = 0) => {
+    if (!tracks.length) return;
+    playLocalAt(tracks, startIndex, name);
+    setTab("tocando");
+    toast.success(`Tocando ${name} neste celular — não sai na academia.`);
+  };
+
+  const toggleLocal = () => {
+    const player = localPlayerRef.current;
+    const current = localRef.current;
+    if (!current.queue.length) return;
+    if (current.playing) {
+      syncLocal(current.queue, current.index, false, current.name);
+      try { player?.pauseVideo(); } catch { /* ignore */ }
+    } else if (player && localReadyRef.current) {
+      syncLocal(current.queue, current.index, true, current.name);
+      try { player.playVideo(); } catch { /* ignore */ }
+    } else {
+      playLocalAt(current.queue, current.index, current.name);
+    }
+  };
+
+  const stopLocal = () => {
+    try { localPlayerRef.current?.pauseVideo(); } catch { /* ignore */ }
+    syncLocal([], 0, false, "");
+  };
+
+  const changeLocalVolume = (volume: number) => {
+    localRef.current = { ...localRef.current, volume };
+    setLocalVolume(volume);
+    try { localPlayerRef.current?.setVolume(volume); } catch { /* ignore */ }
   };
 
   /**
@@ -844,14 +955,21 @@ export function GymMusicRemote({ byName }: { byName: string }) {
     }
   };
 
-  const playPlaylist = async (playlist: GymPlaylist) => {
-    // Tocar só com a recepção ligada; montar a playlist, não.
-    if (!hasReception && !isReception) {
+  const playPlaylist = async (
+    playlist: GymPlaylist,
+    destination: "academia" | "celular" = "academia",
+  ) => {
+    // Tocar na academia só com a recepção ligada; no celular, daqui mesmo.
+    if (destination === "academia" && !hasReception && !isReception) {
       warnPlayOffline();
       return;
     }
     setSelectedPlaylistId(playlist.id);
     if (playlist.tracks.length) {
+      if (destination === "celular") {
+        playLocalTracks(playlist.tracks, playlist.name);
+        return;
+      }
       setBusy(`play-${playlist.id}`);
       patchLocal((current) => ({
         ...current,
@@ -903,6 +1021,11 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         return;
       }
       void refreshPlaylistLog();
+      if (destination === "celular") {
+        playLocalTracks(found, playlist.name);
+        toast.success(`Músicas guardadas na playlist ${playlist.name} para todo mundo.`);
+        return;
+      }
       patchLocal((current) => ({
         ...current,
         queue: found,
@@ -1071,6 +1194,78 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         </span>
       </div>
 
+      {/* Player deste celular: só aparece quando toca aqui, separado da
+          academia. O contêiner fica sempre na tela para o player não cair
+          ao trocar de aba. */}
+      <div className={localQueue.length ? "space-y-2 rounded-lg bg-white/5 p-2" : "h-0 overflow-hidden"}>
+        <div
+          ref={localHostRef}
+          className="mx-auto aspect-video w-full max-w-[320px] overflow-hidden rounded-md [&_iframe]:h-full [&_iframe]:w-full"
+        />
+        {localQueue.length > 0 && (
+          <>
+            <p className="truncate text-xs text-zinc-300">
+              <Smartphone size={13} className="mr-1 inline text-[#facc15]" />
+              <strong className="text-white">Tocando neste celular</strong>
+              {localName ? ` · ${localName}` : ""} · {localIndex + 1} de {localQueue.length}
+              <span className="block truncate font-bold text-white">
+                {localQueue[localIndex]?.title}
+              </span>
+              Não sai na academia.
+            </p>
+            <div className="grid grid-cols-4 gap-1.5">
+              <button
+                aria-label="Música anterior neste celular"
+                onClick={() => playLocalAt(localQueue, Math.max(0, localIndex - 1), localName)}
+                className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-2 text-xs font-bold"
+              >
+                <SkipBack size={15} /> Anterior
+              </button>
+              <button
+                aria-label={localPlaying ? "Pausar neste celular" : "Tocar neste celular"}
+                onClick={toggleLocal}
+                className="flex items-center justify-center gap-1 rounded-lg bg-[#facc15] p-2 text-xs font-black text-black"
+              >
+                {localPlaying ? <Pause size={15} /> : <Play size={15} />}
+                {localPlaying ? "Pausar" : "Tocar"}
+              </button>
+              <button
+                aria-label="Próxima música neste celular"
+                onClick={() =>
+                  localIndex + 1 < localQueue.length &&
+                  playLocalAt(localQueue, localIndex + 1, localName)
+                }
+                className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-2 text-xs font-bold"
+              >
+                Próxima <SkipForward size={15} />
+              </button>
+              <button
+                aria-label="Parar e fechar o player deste celular"
+                onClick={stopLocal}
+                className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-2 text-xs font-bold"
+              >
+                <X size={15} /> Fechar
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="flex items-center gap-1 text-xs font-bold text-zinc-200">
+                <Volume2 size={14} className="text-[#facc15]" /> Volume do celular
+              </span>
+              <input
+                aria-label="Volume da música neste celular"
+                type="range"
+                min={0}
+                max={100}
+                value={localVolume}
+                onChange={(e) => changeLocalVolume(Number(e.target.value))}
+                className="min-w-0 flex-1 accent-[#facc15]"
+              />
+              <span className="w-10 text-right text-xs font-black text-[#facc15]">{localVolume}%</span>
+            </div>
+          </>
+        )}
+      </div>
+
       {/* Abas compactas: uma seção por vez, sem rolar a tela toda. */}
       <div className="grid grid-cols-4 gap-1 rounded-lg bg-white/5 p-1" role="tablist" aria-label="Música da academia">
         {tabs.map((t) => (
@@ -1090,6 +1285,9 @@ export function GymMusicRemote({ byName }: { byName: string }) {
 
       {tab === "tocando" && (
         <div className="space-y-2">
+          <p className="text-xs font-black uppercase tracking-wide text-zinc-400">
+            Controles da academia (recepção)
+          </p>
           <div className="grid grid-cols-3 gap-2">
             <button
               onClick={() => void send({ action: "prev", by: byName })}
@@ -1150,9 +1348,10 @@ export function GymMusicRemote({ byName }: { byName: string }) {
           )}
           {!hasReception && !isReception && (
             <p className="text-xs text-amber-300">
-              Para tocar: na recepção, abrir Check-ins e tocar uma vez em "Ligar a música neste
-              computador", deixando o ALT aberto. Montar playlist pode daqui mesmo, em Playlists
-              e Buscar — fica guardado e a recepção aplica quando abrir.
+              Para tocar na academia: na recepção, abrir Check-ins e tocar uma vez em "Ligar a
+              música neste computador", deixando o ALT aberto. Para ouvir aqui, vá em Playlists
+              e toque em "No celular". Montar playlist pode daqui mesmo — fica guardado e a
+              recepção aplica quando abrir.
             </p>
           )}
           {upcoming[0] && (
@@ -1173,13 +1372,14 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         <div className="space-y-2">
           <p className="text-xs text-zinc-400">
             Mesma playlist para todo mundo: professor e administrador incluem, excluem música e
-            excluem a playlist — quem mexer vale para todos.
+            excluem a playlist — quem mexer vale para todos. Toque em "Na academia" para sair
+            no alto-falante de lá, ou "No celular" para ouvir só neste aparelho.
           </p>
           {!hasReception && (
             <p className="rounded-lg bg-amber-400/10 p-2 text-xs font-bold text-amber-300">
-              Sem recepção agora: pode criar playlist, adicionar e excluir música daqui. Fica
-              guardado no ALT e a recepção aplica quando abrir. Só tocar a música precisa da
-              recepção ligada.
+              Sem recepção agora: pode criar playlist, adicionar e excluir música daqui, e
+              tocar no celular. Fica guardado no ALT e a recepção aplica quando abrir. Só tocar
+              na academia precisa da recepção ligada.
             </p>
           )}
           {playlists.length === 0 && (
@@ -1198,8 +1398,8 @@ export function GymMusicRemote({ byName }: { byName: string }) {
                   key={playlist.id}
                   className={`rounded-lg p-2 ${selected ? "bg-white/10 ring-1 ring-[#facc15]/60" : "bg-white/5"}`}
                 >
-                  <div className="flex items-center gap-1.5">
-                    <span className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="min-w-[120px] flex-1">
                       <span className="block truncate text-sm font-black">{playlist.name}</span>
                       <span className="block text-xs text-zinc-400">
                         {playlist.tracks.length
@@ -1209,9 +1409,9 @@ export function GymMusicRemote({ byName }: { byName: string }) {
                       </span>
                     </span>
                     <button
-                      onClick={() => void playPlaylist(playlist)}
+                      onClick={() => void playPlaylist(playlist, "academia")}
                       disabled={searching || busy !== ""}
-                      aria-label={`Tocar playlist ${playlist.name}`}
+                      aria-label={`Tocar playlist ${playlist.name} na academia`}
                       className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2.5 py-2 text-xs font-black text-black disabled:opacity-50"
                     >
                       {busy === `play-${playlist.id}` ? (
@@ -1219,7 +1419,16 @@ export function GymMusicRemote({ byName }: { byName: string }) {
                       ) : (
                         <Play size={14} />
                       )}
-                      Tocar
+                      Na academia
+                    </button>
+                    <button
+                      onClick={() => void playPlaylist(playlist, "celular")}
+                      disabled={searching || busy !== ""}
+                      aria-label={`Tocar playlist ${playlist.name} neste celular`}
+                      className="flex items-center gap-1 rounded-lg border border-[#facc15]/60 px-2.5 py-2 text-xs font-black text-[#facc15] disabled:opacity-50"
+                    >
+                      <Smartphone size={14} />
+                      No celular
                     </button>
                     <button
                       onClick={() => {
@@ -1295,11 +1504,18 @@ export function GymMusicRemote({ byName }: { byName: string }) {
                               </span>
                             </span>
                             <button
-                              aria-label={`Tocar agora: ${music.title}`}
+                              aria-label={`Tocar na academia: ${music.title}`}
                               onClick={() => void send({ action: "play-track", track: music, by: byName })}
                               className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2 py-1.5 text-xs font-black text-black"
                             >
-                              <Play size={14} /> Tocar
+                              <Play size={14} /> Academia
+                            </button>
+                            <button
+                              aria-label={`Tocar neste celular: ${music.title}`}
+                              onClick={() => playLocalTracks(playlist.tracks, playlist.name, i)}
+                              className="flex items-center gap-1 rounded-lg border border-[#facc15]/60 px-2 py-1.5 text-xs font-black text-[#facc15]"
+                            >
+                              <Smartphone size={14} /> Celular
                             </button>
                             <button
                               aria-label={`Excluir da playlist ${playlist.name}: ${music.title}`}
@@ -1407,14 +1623,21 @@ export function GymMusicRemote({ byName }: { byName: string }) {
                   </div>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     <button
-                      aria-label={`Tocar agora: ${result.title}`}
+                      aria-label={`Tocar na academia: ${result.title}`}
                       onClick={() => {
                         void send({ action: "play-track", track: result, by: byName });
                         setTab("tocando");
                       }}
                       className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2 py-1.5 text-xs font-black text-black"
                     >
-                      <Play size={14} /> Tocar agora
+                      <Play size={14} /> Tocar na academia
+                    </button>
+                    <button
+                      aria-label={`Tocar neste celular: ${result.title}`}
+                      onClick={() => playLocalTracks([result], result.title)}
+                      className="flex items-center gap-1 rounded-lg border border-[#facc15]/60 px-2 py-1.5 text-xs font-black text-[#facc15]"
+                    >
+                      <Smartphone size={14} /> Tocar no celular
                     </button>
                     <button
                       aria-label={`Colocar na fila: ${result.title}`}
