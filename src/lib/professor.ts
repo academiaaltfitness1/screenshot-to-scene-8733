@@ -89,6 +89,8 @@ export interface VoiceExercise {
 export type VoiceCommand =
   | { type: "workout"; letter: string; name: string }
   | { type: "exercise"; exercise: VoiceExercise }
+  | { type: "save" }
+  | { type: "clear" }
   | { type: "ignore" };
 
 const NUMBER_WORDS: Record<string, number> = {
@@ -134,7 +136,19 @@ const FILLER = new Set([
   "proximo", "proxima", "exercicio", "agora", "coloca", "colocar", "adiciona",
   "adicionar", "bota", "botar", "faz", "fazer", "vai", "depois", "em", "seguida",
   "o", "a", "os", "as", "um", "uma", "de", "do", "da",
+  // "o segundo é um crucifixo", "próximo é um pulley frente": o ordinal e o
+  // "é" são ligação, não nome de exercício.
+  "primeiro", "primeira", "segundo", "segunda", "terceiro", "terceira",
+  "quarto", "quarta", "quinto", "quinta", "sexto", "sexta", "ultimo", "ultima",
 ]);
+
+// Grafia que o reconhecimento de voz costuma entregar sem acento ou trocada.
+const NAME_FIXES: Record<string, string> = {
+  pulei: "pulley", puley: "pulley", pullei: "pulley",
+  elevacao: "elevação", triceps: "tríceps", biceps: "bíceps",
+  gluteo: "glúteo", gluteos: "glúteos", abdomen: "abdômen",
+  extensao: "extensão", flexao: "flexão", rotacao: "rotação",
+};
 
 const TECHNIQUE_RE = /\b(bi|tri|super|drop|cluster)[\s-]?(set)\b/;
 
@@ -230,12 +244,30 @@ function parseVoiceExercise(raw: string): RawVoiceExercise | null {
         continue;
       }
     }
+    // "supino reto dez a quinze repetições" / "crucifixo de dez a quinze":
+    // faixa de reps falada sem dizer as séries entra direto no campo reps.
+    if (num && tokens[i + num.used] === "a") {
+      const range = readReps(i);
+      if (range && range.value.includes("–")) {
+        reps = range.value;
+        i = i + range.used - 1;
+        continue;
+      }
+    }
+    // "quinze repetições" solto também é reps.
+    if (num && ["repeticoes", "reps"].includes(tokens[i + num.used] ?? "")) {
+      reps = String(num.value);
+      i = i + num.used;
+      continue;
+    }
     if (token === "repeticoes" || token === "reps" || token === "sao") continue;
+    // "crucifixo de dez a quinze": o "de" antes do número não é do nome.
+    if (token === "de" && nameTokens.length > 0 && readNumber(tokens, i + 1)) continue;
     if (FILLER.has(token) && nameTokens.length === 0) continue;
     nameTokens.push(token);
   }
 
-  const exercise = capitalize(nameTokens.join(" ").trim());
+  const exercise = capitalize(nameTokens.map((t) => NAME_FIXES[t] ?? t).join(" ").trim());
   if (!exercise && !sets && !reps) return null;
   return {
     exercise,
@@ -251,6 +283,8 @@ function parseVoiceExercise(raw: string): RawVoiceExercise | null {
 export function parseVoiceWorkout(raw: string): VoiceCommand {
   const text = normalize(raw);
   if (!text) return { type: "ignore" };
+  if (/\b(apaga|apague|limpa|limpe|exclui|exclua)( tudo| todos| a ficha| o treino)?$/.test(text)) return { type: "clear" };
+  if (/^(pode )?(salvar|salva|salve)( o treino| a ficha)?$/.test(text)) return { type: "save" };
 
   const workoutMatch = text.match(/^treino\s+([a-d])\b\s*(.*)$/);
   if (workoutMatch) {
@@ -279,6 +313,24 @@ export function parseVoiceWorkoutBatch(raw: string): VoiceCommand[] {
   const technique = spokenTechnique(raw) || (/\b(combinando|combina|junto)\b/i.test(raw) ? "bi-set" : "");
   let rest = raw.trim();
   const commands: VoiceCommand[] = [];
+  // Comandos falados na mesma frase dos exercícios: "..., salvar o treino"
+  // salva depois de preencher; "apaga tudo" limpa a ficha. Saem do texto
+  // para não virarem exercício e voltam como comando no fim da lista.
+  let tailCommand: VoiceCommand | null = null;
+  const plain = normalize(rest);
+  if (/\b(apaga|apague|limpa|limpe|exclui|exclua) (tudo|todos|a ficha|o treino)\b/.test(plain)) {
+    tailCommand = { type: "clear" };
+    rest = rest.replace(/\b(apaga|apague|limpa|limpe|exclui|exclua)\s+(tudo|todos|a ficha|o treino)\b/gi, " ");
+  } else if (/\b(pode\s+)?(salvar|salva|salve)(\s+o\s+treino|\s+a\s+ficha)?\b/i.test(rest)) {
+    tailCommand = { type: "save" };
+    rest = rest.replace(/\b(pode\s+)?(salvar|salva|salve)(\s+o\s+treino|\s+a\s+ficha)?\b/gi, " ");
+  }
+  // "elevação lateral bi-set com elevação frontal": a técnica + "com" separa
+  // os dois exercícios combinados. O "é" acentuado é ligação ("o segundo é
+  // um crucifixo"), não o "e" que separa exercícios.
+  rest = rest
+    .replace(/\b(bi|tri|super|drop|cluster)[\s-]?set\s+com\b/gi, ", combinando com")
+    .replace(/\s+(é|eh)\s+/gi, " ");
 
   const header = rest.match(/^treino\s+([a-d])\b\s*([^,;]*?)(?:[,;]\s*(.*))?$/i);
   if (header && (header[3] != null || !/\b(séries|series|por)\b/i.test(rest))) {
@@ -286,7 +338,7 @@ export function parseVoiceWorkoutBatch(raw: string): VoiceCommand[] {
     const name = (header[2] ?? "").trim();
     commands.push({ type: "workout", letter, name: name ? capitalize(name) : `Treino ${letter}` });
     rest = header[3] ?? "";
-    if (!rest) return commands;
+    if (!rest.trim()) return tailCommand ? [...commands, tailCommand] : commands;
   }
 
   const segments = rest
@@ -322,6 +374,7 @@ export function parseVoiceWorkoutBatch(raw: string): VoiceCommand[] {
       exercise: technique && exercises.length > 1 ? { ...exercise, technique } : exercise,
     });
   }
+  if (tailCommand) commands.push(tailCommand);
   return commands.length ? commands : [{ type: "ignore" }];
 }
 

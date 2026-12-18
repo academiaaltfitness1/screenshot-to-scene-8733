@@ -49,6 +49,30 @@ describe("treino por voz", () => {
       { type: "exercise", exercise: { exercise: "Supino declinado", sets: "4", reps: "10–12", load: "", rest: "60s", technique: "bi-set" } },
     ]);
   });
+  it("frases do professor: reps sem séries, ordinal e próximo", () => {
+    expect(parseVoiceWorkoutBatch("supino reto dez a quinze repetições")).toEqual([
+      { type: "exercise", exercise: { exercise: "Supino reto", sets: "3", reps: "10–15", load: "", rest: "60s" } },
+    ]);
+    expect(parseVoiceWorkoutBatch("o segundo é um crucifixo de dez a quinze repetições")).toEqual([
+      { type: "exercise", exercise: { exercise: "Crucifixo", sets: "3", reps: "10–15", load: "", rest: "60s" } },
+    ]);
+    expect(parseVoiceWorkoutBatch("próximo é um pulley frente de dez a quinze repetições")).toEqual([
+      { type: "exercise", exercise: { exercise: "Pulley frente", sets: "3", reps: "10–15", load: "", rest: "60s" } },
+    ]);
+  });
+  it("bi-set com outro exercício combina os dois", () => {
+    expect(parseVoiceWorkoutBatch("elevação lateral bi-set com elevação frontal")).toEqual([
+      { type: "exercise", exercise: { exercise: "Elevação lateral", sets: "3", reps: "12", load: "", rest: "60s", technique: "bi-set" } },
+      { type: "exercise", exercise: { exercise: "Elevação frontal", sets: "3", reps: "12", load: "", rest: "60s", technique: "bi-set" } },
+    ]);
+  });
+  it("salvar o treino e apaga tudo são comandos, não exercício", () => {
+    expect(parseVoiceWorkoutBatch("salvar o treino")).toEqual([{ type: "save" }]);
+    expect(parseVoiceWorkoutBatch("apaga tudo")).toEqual([{ type: "clear" }]);
+    const cmds = parseVoiceWorkoutBatch("supino reto dez a quinze repetições, salvar o treino");
+    expect(cmds[0]).toMatchObject({ type: "exercise", exercise: { exercise: "Supino reto", reps: "10–15" } });
+    expect(cmds[1]).toEqual({ type: "save" });
+  });
   it("combinando com vira bi-set e séries valem para os dois", () => {
     const cmds = parseVoiceWorkoutBatch("treino A peito, supino reto combinando com crucifixo 4 por 10 a 12");
     expect(cmds[0]).toEqual({ type: "workout", letter: "A", name: "Peito" });

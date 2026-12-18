@@ -15,7 +15,7 @@ import { todayISO } from "@/lib/access";
 import { errMsg } from "@/lib/format";
 import {
   altMessageBody, parseAltMessage, parseVoiceWorkoutBatch, stripWorkoutMarkers,
-  withWorkoutValidity, workoutValidity,
+  withWorkoutValidity, workoutValidity, type VoiceExercise,
 } from "@/lib/professor";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
@@ -699,6 +699,11 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
   const [plan, setPlan] = useState<WorkoutDraft[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
   const [saving, setSaving] = useState(false);
+  // Exercício sendo ditado: aparece na ficha ao vivo, enquanto ele fala,
+  // antes mesmo de a frase fechar. Ao fechar, entra de verdade nos campos.
+  const [voicePreview, setVoicePreview] = useState<VoiceExercise[]>([]);
+  const [lastAdded, setLastAdded] = useState(-1);
+  const previewRef = useRef<HTMLDivElement | null>(null);
   const planRef = useRef<WorkoutDraft[]>([]);
   planRef.current = plan;
   const activeIdxRef = useRef(0);
@@ -743,13 +748,19 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
   });
 
   function applyVoice(text: string) {
-    // Uma fala monta vários exercícios; bi-set/tri-set falado combina os
-    // exercícios da mesma fala (mesmo marcador que o app do aluno lê).
+    // Uma fala monta vários exercícios direto nos campos da ficha;
+    // bi-set/tri-set falado combina os exercícios da mesma fala (mesmo
+    // marcador que o app do aluno lê). "Salvar o treino" salva depois de
+    // preencher e "apaga tudo" limpa os exercícios, na mesma frase ou não.
+    setVoicePreview([]);
     const commands = parseVoiceWorkoutBatch(text);
     let planNow = planRef.current;
     let idxNow = activeIdxRef.current;
     const group = "voz" + Date.now().toString(36);
     let added = 0;
+    let lastIdx = -1;
+    let wantSave = false;
+    let cleared = false;
     for (const cmd of commands) {
       if (cmd.type === "workout") {
         const existing = planNow.findIndex((w) => w.letter === cmd.letter);
@@ -763,20 +774,43 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
         toast.success(`Treino ${cmd.letter} — ${cmd.name}`);
         continue;
       }
+      if (cmd.type === "save") { wantSave = true; continue; }
+      if (cmd.type === "clear") {
+        planNow = planNow.map((w) => ({ ...w, exercises: [] }));
+        cleared = true;
+        continue;
+      }
       if (cmd.type !== "exercise") continue;
       if (!planNow.length) planNow = [{ letter: "A", name: "Treino A", notes: "", validUntil: "", exercises: [] }];
       const idx = Math.min(idxNow, planNow.length - 1);
       const notes = cmd.exercise.technique ? `[[ALT_TECHNIQUE:${cmd.exercise.technique}:${group}]]` : "";
       const { technique: _t, ...exercise } = cmd.exercise;
+      lastIdx = planNow[idx].exercises.length;
       planNow = planNow.map((w, i) => i === idx ? { ...w, exercises: [...w.exercises, { ...exercise, notes }] } : w);
       added++;
       toast.success(`${exercise.exercise} ${exercise.sets}×${exercise.reps}${exercise.load ? " " + exercise.load : ""}${cmd.exercise.technique ? " · " + cmd.exercise.technique.toUpperCase() : ""}`);
     }
-    if (added || commands.some((c) => c.type === "workout")) {
+    if (added || cleared || commands.some((c) => c.type === "workout")) {
+      planRef.current = planNow;
       setPlan(planNow);
       setActiveIdx(idxNow);
+      setLastAdded(added ? lastIdx : -1);
     }
+    if (cleared) toast.success("Apaguei todos os exercícios da ficha. Pode ditar de novo.");
+    if (wantSave) void save(planNow);
   }
+
+  // Enquanto ele fala, o exercício já aparece preenchido na ficha
+  // (prévia destacada); quando a frase fecha, entra nos campos de verdade.
+  function previewVoice(text: string) {
+    const exercises = parseVoiceWorkoutBatch(text)
+      .filter((c) => c.type === "exercise")
+      .map((c) => (c as { exercise: VoiceExercise }).exercise);
+    setVoicePreview(exercises);
+  }
+  useEffect(() => {
+    if (voicePreview.length) previewRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [voicePreview.length]);
 
   async function copyFrom(otherId: string) {
     if (!otherId) return;
@@ -795,16 +829,16 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
     toast.success("Ficha copiada. Ajuste e salve.");
   }
 
-  async function save() {
+  async function save(planToSave: WorkoutDraft[] = planRef.current) {
     if (!selected) return;
-    if (!plan.length || plan.every((w) => !w.exercises.some((e) => e.exercise.trim()))) {
+    if (!planToSave.length || planToSave.every((w) => !w.exercises.some((e) => e.exercise.trim()))) {
       toast.error("Monte pelo menos um exercício antes de salvar."); return;
     }
     setSaving(true);
     const createdIds: string[] = [];
     try {
       const previousIds = (current ?? []).map((w: any) => w.id);
-      for (const w of plan) {
+      for (const w of planToSave) {
         const { data: nw, error } = await supabase.from("workouts").insert({
           student_id: selected.id, letter: w.letter, name: w.name || `Treino ${w.letter}`,
           notes: withWorkoutValidity(w.notes, w.validUntil || null) || null, created_by: me.id,
@@ -853,17 +887,16 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
           <>
             <VoiceAgentButton
               label="Montar treino por voz"
-              hint="Ouvindo… fale os exercícios e veja entrando na ficha. Termine com “pode salvar” e o aluno já visualiza."
-              onFinal={(text) => {
-                if (/^(pode )?(salvar|salva)\b/i.test(text.trim())) void save();
-                else applyVoice(text);
-              }}
+              hint="Ouvindo… fale exercício por exercício e veja entrando na ficha. Termine com “salvar o treino” e o aluno já visualiza."
+              onInterim={previewVoice}
+              onFinal={applyVoice}
               className="mt-3 w-full p-4 text-lg"
               heardClassName="text-sm text-zinc-300"
             />
             <p className="mt-2 text-sm text-zinc-400">
-              Fale vários exercícios de uma vez: “supino reto, supino inclinado e supino declinado,
-              quatro séries de dez a doze, vai ser um bi-set”. Ou escreva exercício por exercício abaixo.
+              Fale um por um: “supino reto dez a quinze repetições”, “o segundo é um crucifixo
+              de dez a quinze”, “elevação lateral bi-set com elevação frontal”. Cada um entra
+              direto nos campos da ficha. “Salvar o treino” salva e “apaga tudo” limpa.
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <select defaultValue="" onChange={(e) => { const t = TEMPLATES[e.target.value]; if (t) { if (!plan.length || confirm("Aplicar o modelo substitui a ficha em edição. Continuar?")) setPlan(JSON.parse(JSON.stringify(t))); } e.target.value = ""; }}
@@ -910,7 +943,7 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
               </div>
               <div className="mt-3 space-y-2">
                 {active.exercises.map((e, k) => (
-                  <div key={k} className="rounded-lg bg-black p-2">
+                  <div key={k} className={"rounded-lg bg-black p-2 " + (k === lastAdded ? "ring-2 ring-[#facc15]" : "")}>
                     <div className="flex gap-2">
                       <input list="alt-exercicios" value={e.exercise} onChange={(ev) => updEx(k, { exercise: ev.target.value })}
                         placeholder="Exercício" className="min-w-0 flex-1 rounded border border-white/15 bg-[#151515] p-2 font-semibold" />
@@ -930,6 +963,14 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
                       className="mt-2 w-full rounded border border-white/10 bg-[#151515] p-2 text-sm" />
                   </div>
                 ))}
+                {voicePreview.map((e, k) => (
+                  <div key={"voz" + k} ref={k === 0 ? previewRef : undefined}
+                    className="rounded-lg border-2 border-dashed border-[#facc15] bg-[#facc15]/10 p-2">
+                    <p className="text-xs font-black text-[#facc15]">OUVINDO — ENTRANDO NA FICHA</p>
+                    <p className="font-semibold">{e.exercise}{e.technique ? ` · ${e.technique.toUpperCase()}` : ""}</p>
+                    <p className="text-sm text-zinc-300">{e.sets} séries × {e.reps} repetições{e.load ? ` · ${e.load}` : ""} · descanso {e.rest}</p>
+                  </div>
+                ))}
                 <datalist id="alt-exercicios">{EXERCISE_SUGGESTIONS.map((s) => <option key={s} value={s} />)}</datalist>
                 <button onClick={() => updWorkout({ exercises: [...active.exercises, { exercise: "", sets: "3", reps: "12", load: "", rest: "60s", notes: "" }] })}
                   className="w-full rounded-lg border border-dashed border-white/25 p-3 font-bold">+ Exercício</button>
@@ -937,6 +978,16 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
               <textarea value={active.notes} onChange={(e) => updWorkout({ notes: e.target.value })} rows={2}
                 placeholder="Observações do treino" className="mt-3 w-full rounded-lg border border-white/15 bg-black p-3" />
             </>
+          ) : voicePreview.length ? (
+            <div ref={previewRef} className="space-y-2">
+              {voicePreview.map((e, k) => (
+                <div key={"voz" + k} className="rounded-lg border-2 border-dashed border-[#facc15] bg-[#facc15]/10 p-2">
+                  <p className="text-xs font-black text-[#facc15]">OUVINDO — ENTRANDO NA FICHA</p>
+                  <p className="font-semibold">{e.exercise}{e.technique ? ` · ${e.technique.toUpperCase()}` : ""}</p>
+                  <p className="text-sm text-zinc-300">{e.sets} séries × {e.reps} repetições{e.load ? ` · ${e.load}` : ""} · descanso {e.rest}</p>
+                </div>
+              ))}
+            </div>
           ) : <p className="text-sm text-zinc-400">Sem ficha ainda. Use a voz, um modelo pronto ou “+ Treino”.</p>}
           <button onClick={() => void save()} disabled={saving}
             className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-4 text-lg font-black text-black disabled:opacity-50">

@@ -324,6 +324,8 @@ function TreinosPage() {
     let idxNow = activeRef.current;
     const group = "voz" + Date.now().toString(36);
     let added = 0;
+    let wantSave = false;
+    let cleared = false;
     for (const cmd of commands) {
       if (cmd.type === "workout") {
         const existing = planNow.findIndex((w) => w.letter === cmd.letter);
@@ -335,6 +337,12 @@ function TreinosPage() {
           idxNow = planNow.length - 1;
         }
         toast.success(`Treino ${cmd.letter} — ${cmd.name}`);
+        continue;
+      }
+      if (cmd.type === "save") { wantSave = true; continue; }
+      if (cmd.type === "clear") {
+        planNow = planNow.map((w) => ({ ...w, exercises: [] }));
+        cleared = true;
         continue;
       }
       if (cmd.type !== "exercise") continue;
@@ -351,11 +359,14 @@ function TreinosPage() {
       added++;
       toast.success(`${exercise.exercise} ${exercise.sets}×${exercise.reps}${cmd.exercise.technique ? " · " + cmd.exercise.technique.toUpperCase() : ""}`);
     }
-    if (added || commands.some((c) => c.type === "workout")) {
+    if (added || cleared || commands.some((c) => c.type === "workout")) {
+      planRef.current = planNow;
       setPlan(planNow);
       setActiveWorkoutIndex(idxNow);
       setShowDetails(false);
     }
+    if (cleared) toast.success("Apaguei todos os exercícios da ficha. Pode ditar de novo.");
+    if (wantSave) void save(planNow);
   }
 
 
@@ -373,9 +384,9 @@ function TreinosPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function save() {
+  async function save(planToSave: Workout[] = planRef.current) {
     if (!student) return;
-    const invalidVideo = plan.flatMap((w) => w.exercises).find((e) => (e.video_url ?? "").trim() && !isAllowedYoutubeUrl((e.video_url ?? "").trim()));
+    const invalidVideo = planToSave.flatMap((w) => w.exercises).find((e) => (e.video_url ?? "").trim() && !isAllowedYoutubeUrl((e.video_url ?? "").trim()));
     if (invalidVideo) { toast.error("Use um link válido do YouTube (youtube.com ou youtu.be)."); return; }
     setSaving(true);
     const createdIds: string[] = [];
@@ -385,7 +396,7 @@ function TreinosPage() {
 
       // Cada salvamento cria uma nova versão. As fichas e exercícios anteriores
       // permanecem no banco para preservar o histórico de treino do aluno.
-      for (const w of plan) {
+      for (const w of planToSave) {
         const { data: nw, error } = await supabase
           .from("workouts")
           .insert({
@@ -467,7 +478,7 @@ function TreinosPage() {
             <Button size="sm" variant="outline" onClick={() => window.print()}>
               <Printer /> Imprimir
             </Button>
-            <Button size="sm" variant="accent" onClick={save} disabled={saving}>
+            <Button size="sm" variant="accent" onClick={() => void save()} disabled={saving}>
               <Save /> Salvar ficha
             </Button>
           </>
@@ -501,10 +512,7 @@ function TreinosPage() {
             <VoiceAgentButton
               label="Montar treino por voz"
               hint="Ouvindo… fale: “treino A peito”, “supino reto, supino inclinado e crucifixo, quatro séries de dez a doze, bi-set”. Termine com “pode salvar”."
-              onFinal={(text) => {
-                if (/^(pode )?(salvar|salva)\b/i.test(text.trim())) void save();
-                else applyVoice(text);
-              }}
+              onFinal={applyVoice}
               className="min-h-9 px-3 py-1"
             />
           </>
