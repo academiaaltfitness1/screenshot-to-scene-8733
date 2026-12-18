@@ -34,7 +34,13 @@ import { todayISO } from "@/lib/access";
 import { PAYMENT_METHODS, recordCash } from "@/lib/cash";
 import { isProfessorStaff } from "@/lib/professor";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
-import { composeVoiceAddress, parseVoiceFormCommand, parseVoiceStudentRegistration, voiceDraftFields, type VoiceStudentDraft } from "@/lib/voice-agent";
+import {
+  composeVoiceAddress, isStudentRegistrationCommand, parseVoiceFieldFocus, parseVoiceFormCommand,
+  parseVoiceStudentRegistration, voiceDraftFields, voiceValueForField,
+  VOICE_FIELD_LABELS, type VoiceAddressPart, type VoiceStudentDraft,
+  type VoiceStudentField,
+} from "@/lib/voice-agent";
+import { clickVoiceButton } from "@/lib/voice-dom";
 
 export const Route = createFileRoute("/_authenticated/alunos")({
   validateSearch: z.object({ id: z.string().optional(), enroll: z.boolean().optional() }),
@@ -464,6 +470,8 @@ function AlunosPage() {
 
 function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Partial<Student> | Overview; onClose: () => void; onEnroll: (id: string) => void; onWorkout: (id: string) => void }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState("dados");
   const { staff, can } = useStaff();
   const professor = isProfessorStaff(staff);
   // Professor nunca lanca pagamento, mesmo se o modulo estiver marcado.
@@ -539,15 +547,57 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
   // A fala escreve nos campos ao vivo (interim inclusive); "pode salvar",
   // "pode cancelar" e "escreve Jefferson com J" funcionam sem tocar.
   const voicePartsRef = useRef<Pick<VoiceStudentDraft, "street" | "number" | "district" | "city" | "state" | "zip">>({});
-  const [voiceField, setVoiceField] = useState<string | null>(null);
+  const [voiceField, setVoiceField] = useState<VoiceStudentField>("name");
+  const voiceFieldRef = useRef<VoiceStudentField>("name");
+  const voicePartRef = useRef<VoiceAddressPart | undefined>(undefined);
+  // true quando ele falou o nome do campo: a fala seguinte entra nele.
+  const explicitFieldRef = useRef(false);
+  const pendingBirthRef = useRef("");
+  const executedCommandRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
   const fRef = useRef(f);
   fRef.current = f;
   const saveRef = useRef(save);
   saveRef.current = save;
 
+  const VOICE_FIELD_ORDER: VoiceStudentField[] = [
+    "name", "cpf", "birth_date", "whatsapp", "email", "gender", "status",
+    "address", "reference", "rg", "notes", "medical_notes",
+  ];
+
+  function voiceStatus(message: string) {
+    window.dispatchEvent(new CustomEvent("alt-voice-status", { detail: { message } }));
+  }
+
+  /** Foco muda NA HORA para o campo falado, com destaque e rolagem até ele. */
+  function focusVoiceField(field: VoiceStudentField, part?: VoiceAddressPart, announce = true) {
+    voiceFieldRef.current = field;
+    voicePartRef.current = part;
+    explicitFieldRef.current = true;
+    setVoiceField(field);
+    setTab(field === "notes" || field === "medical_notes" ? "adicionais" : field === "card_number" ? "acesso" : "dados");
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-voice-field="${field}"]`);
+      if (el) {
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+        el.focus({ preventScroll: true });
+      }
+    }, 30);
+    if (announce) voiceStatus(`Campo ${VOICE_FIELD_LABELS[field]} — pode falar, vai escrevendo aí.`);
+  }
+
   function applyVoiceDraft(draft: VoiceStudentDraft, correction = false) {
     const filled = voiceDraftFields(draft);
-    if (filled.length) setVoiceField(filled[0]);
+    const fieldByDraft: [keyof VoiceStudentDraft, VoiceStudentField][] = [
+      ["name", "name"], ["cpf", "cpf"], ["birth_date", "birth_date"],
+      ["whatsapp", "whatsapp"], ["email", "email"], ["gender", "gender"],
+      ["status", "status"], ["address", "address"], ["reference", "reference"],
+      ["rg", "rg"], ["notes", "notes"], ["medical_notes", "medical_notes"],
+    ];
+    const lastField = [...fieldByDraft].reverse().find(([key]) => draft[key])?.[1];
+    if (lastField && lastField !== voiceFieldRef.current) {
+      voiceFieldRef.current = lastField;
+      setVoiceField(lastField);
+    }
     setF((prev) => {
       const next: Partial<Student> = { ...prev };
       if (draft.name) {
@@ -563,6 +613,9 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       if (draft.email) next.email = draft.email;
       if (draft.birth_date) next.birth_date = draft.birth_date;
       if (draft.gender) next.gender = draft.gender;
+      if (draft.status) next.status = draft.status;
+      if (draft.notes) next.notes = draft.notes;
+      if (draft.medical_notes) next.medical_notes = draft.medical_notes;
       const parts = voicePartsRef.current;
       if (draft.street) parts.street = draft.street;
       if (draft.number) parts.number = draft.number;
@@ -592,50 +645,187 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
     return filled;
   }
 
+  function clearVoiceField(field: VoiceStudentField) {
+    if (field === "address") voicePartsRef.current = {};
+    if (field === "birth_date") pendingBirthRef.current = "";
+    setF((prev) => {
+      const next: Partial<Student> = { ...prev };
+      if (field === "name") next.name = "";
+      else if (field === "cpf") next.cpf = null;
+      else if (field === "birth_date") next.birth_date = null;
+      else if (field === "whatsapp") next.whatsapp = null;
+      else if (field === "email") next.email = null;
+      else if (field === "gender") next.gender = null;
+      else if (field === "status") next.status = "ativo";
+      else if (field === "address") next.address = null;
+      else if (field === "notes") next.notes = null;
+      else if (field === "medical_notes") next.medical_notes = null;
+      else if (field === "card_number") next.card_number = null;
+      else if (field === "rg" || field === "reference") {
+        next.notes = (prev.notes ?? "")
+          .replace(field === "rg" ? /RG: [^·]+/g : /Ponto de referência: [^·]+/g, "")
+          .replace(/\s*·\s*/g, " · ").replace(/^\s*·\s*|\s*·\s*$/g, "").trim() || null;
+      }
+      return next;
+    });
+    voiceStatus(`Apaguei o campo ${VOICE_FIELD_LABELS[field]}. Pode falar de novo.`);
+  }
+
   function handleVoicePhrase(text: string, interim = false) {
     if (professor) return;
-    if (!interim) {
-      const command = parseVoiceFormCommand(text);
-      if (command) {
-        if (command.kind === "salvar") {
-          if (!fRef.current.name?.trim()) {
-            toast.error("Ainda falta o nome do aluno. Fale o nome e depois diga “pode salvar”.");
-            window.dispatchEvent(new CustomEvent("alt-voice-student-form-result", { detail: { status: "error", message: "Falta o nome do aluno." } }));
-            return;
-          }
-          toast.success("Salvando o cadastro…");
-          saveRef.current.mutate();
+    // O comando que abriu a tela não é dado do aluno.
+    if (isStudentRegistrationCommand(text) && !parseVoiceFieldFocus(text)) return;
+    const command = parseVoiceFormCommand(text);
+
+    // Comandos executam NA HORA, já na fala parcial, uma vez só por fala
+    // (a frase final igual, logo depois, não repete a ação).
+    const instantKinds = ["salvar", "cancelar", "fechar", "apagar-atual", "voltar-inicio", "voltar", "proximo-campo", "campo-anterior", "clicar-botao", "apagar-campo"];
+    if (command && instantKinds.includes(command.kind)) {
+      const key = `${command.kind}:${command.kind === "clicar-botao" ? command.label : command.kind === "apagar-campo" ? command.field : voiceFieldRef.current}`;
+      const now = Date.now();
+      if (executedCommandRef.current.key === key && now - executedCommandRef.current.at < 4000) return;
+      executedCommandRef.current = { key, at: now };
+
+      if (command.kind === "salvar") {
+        if (!fRef.current.name?.trim()) {
+          toast.error("Ainda falta o nome do aluno. Fale “nome do aluno” e o nome, depois diga “salva”.");
+          voiceStatus("Falta o nome do aluno. Fale “nome do aluno” e o nome.");
+          focusVoiceField("name");
           return;
         }
-        if (command.kind === "cancelar" || command.kind === "fechar") {
-          window.dispatchEvent(new CustomEvent("alt-voice-student-form-result", { detail: { status: "cancelled" } }));
-          onClose();
-          return;
-        }
-        if (command.kind === "corrigir") {
-          const filled = applyVoiceDraft(command.draft, true);
-          toast.success(`Corrigido: ${filled.join(", ") || "campo"}. Confira na tela.`);
-          return;
-        }
-        if (command.kind === "apagar-campo") {
-          if (command.field === "address") voicePartsRef.current = {};
-          setF((prev) => ({ ...prev, [command.field]: command.field === "name" ? "" : null }));
-          toast.success("Campo apagado. Fale de novo para preencher.");
-          return;
-        }
+        toast.success("Salvando o cadastro…");
+        voiceStatus("Salvando o cadastro…");
+        saveRef.current.mutate();
+        return;
+      }
+      if (command.kind === "cancelar" || command.kind === "fechar") {
+        window.dispatchEvent(new CustomEvent("alt-voice-student-form-result", { detail: { status: "cancelled" } }));
+        onClose();
+        return;
+      }
+      if (command.kind === "voltar-inicio") {
+        window.dispatchEvent(new CustomEvent("alt-voice-student-form-result", { detail: { status: "home" } }));
+        onClose();
+        navigate({ to: "/painel" });
+        return;
+      }
+      if (command.kind === "voltar") {
+        window.dispatchEvent(new CustomEvent("alt-voice-student-form-result", { detail: { status: "cancelled" } }));
+        onClose();
+        return;
+      }
+      if (command.kind === "apagar-atual") {
+        clearVoiceField(voiceFieldRef.current);
+        focusVoiceField(voiceFieldRef.current, voicePartRef.current, false);
+        return;
+      }
+      if (command.kind === "apagar-campo") {
+        clearVoiceField(command.field);
+        focusVoiceField(command.field, undefined, false);
+        return;
+      }
+      if (command.kind === "proximo-campo" || command.kind === "campo-anterior") {
+        const idx = VOICE_FIELD_ORDER.indexOf(voiceFieldRef.current);
+        const next = VOICE_FIELD_ORDER[(idx + (command.kind === "proximo-campo" ? 1 : -1) + VOICE_FIELD_ORDER.length) % VOICE_FIELD_ORDER.length];
+        focusVoiceField(next);
+        return;
+      }
+      if (command.kind === "clicar-botao") {
+        const clicked = clickVoiceButton(command.label);
+        voiceStatus(clicked ? `Cliquei em “${clicked}”.` : `Não achei o botão “${command.label}” nesta tela.`);
+        if (!clicked) toast.error(`Não achei o botão “${command.label}” nesta tela.`);
+        return;
       }
     }
+    if (command?.kind === "corrigir" && !interim) {
+      const filled = applyVoiceDraft(command.draft, true);
+      toast.success(`Corrigido: ${filled.join(", ") || "campo"}. Confira na tela.`);
+      voiceStatus(`Corrigido: ${filled.join(", ") || "campo"}. Confira na tela.`);
+      return;
+    }
+
+    // Falou o nome do campo: foco muda na hora e o resto da frase já entra.
+    const focus = parseVoiceFieldFocus(text);
+    if (focus) {
+      if (focus.field === "password") {
+        voiceStatus("Senha nunca por voz. Digite a senha no campo, sem falar.");
+        toast.error("Senha nunca por voz.");
+        return;
+      }
+      focusVoiceField(focus.field, focus.part, !focus.value);
+      if (!focus.value) return;
+      // Frase com vários campos ("nome Theo, CPF ...") usa o parser completo;
+      // um campo só entra direto nele.
+      const full = parseVoiceStudentRegistration(text);
+      const draft = Object.keys(full).length > 1 ? full : voiceValueForField(focus.field, focus.value, focus.part);
+      if (focus.field === "card_number") {
+        setF((prev) => ({ ...prev, card_number: focus.value.replace(/\s+/g, "") }));
+      } else if (Object.keys(draft).length) {
+        applyVoiceDraft(draft);
+      }
+      if (!interim) {
+        voiceStatus(`${VOICE_FIELD_LABELS[focus.field]} escrito. Fale o próximo campo, ou diga “salva”.`);
+        if (focus.field === "name") explicitFieldRef.current = false;
+      }
+      return;
+    }
+
+    // Frase com rótulos no meio ("Theo Gomes, CPF 123..."): escreve tudo.
     const draft = parseVoiceStudentRegistration(text);
-    // Frase sem rótulo com o nome ainda vazio é o nome ("Theo Gomes Almeida").
+    if (Object.keys(draft).length) {
+      applyVoiceDraft(draft);
+      return;
+    }
+
+    // Sem rótulo: entra no campo atual (ele falou o campo antes e agora
+    // está falando o valor). Nome só recebe se estiver vazio ou se ele
+    // acabou de chamar o campo nome, para comando desconhecido não apagar.
+    const field = voiceFieldRef.current;
     const currentName = (fRef.current.name ?? "").trim().toLowerCase();
     const spoken = text.trim().toLowerCase();
-    if (
-      !Object.keys(draft).length && !/\d/.test(text) && text.trim().split(/\s+/).length <= 5 &&
-      (!currentName || spoken.startsWith(currentName) || currentName.startsWith(spoken))
-    ) {
-      draft.name = parseVoiceStudentRegistration(`nome ${text}`).name;
+    if (field === "name" && !explicitFieldRef.current && currentName &&
+        !spoken.startsWith(currentName) && !currentName.startsWith(spoken)) {
+      voiceStatus(`Não entendi “${text}”. Fale o nome do campo, ex.: “CPF”, ou diga “salva”.`);
+      return;
     }
-    if (Object.keys(draft).length) applyVoiceDraft(draft);
+    if (field === "birth_date") {
+      // Data em pedaços: "dezoito de dezembro" + "de dois mil e seis".
+      const combined = `${pendingBirthRef.current} ${text}`.trim();
+      const birthDraft = voiceValueForField("birth_date", combined);
+      if (birthDraft.birth_date) {
+        pendingBirthRef.current = "";
+        applyVoiceDraft(birthDraft);
+        if (!interim) voiceStatus("Data de nascimento escrita. Fale o próximo campo, ou diga “salva”.");
+      } else if (!interim) {
+        pendingBirthRef.current = combined;
+        voiceStatus(`Ouvi “${combined}” — continue a data: dia, mês e ano.`);
+      }
+      return;
+    }
+    if (field === "card_number") {
+      setF((prev) => ({ ...prev, card_number: text.replace(/\s+/g, "") }));
+      return;
+    }
+    // Número ditado em pedaços (CPF/WhatsApp incompleto): junta os pedaços.
+    if (!interim && (field === "cpf" || field === "whatsapp")) {
+      const existing = String(field === "cpf" ? fRef.current.cpf ?? "" : fRef.current.whatsapp ?? "").replace(/\D/g, "");
+      const chunk = text.replace(/\D/g, "");
+      const max = 11;
+      if (existing && chunk && existing.length < max && !chunk.startsWith(existing)) {
+        const joined = voiceValueForField(field, existing + chunk);
+        if (Object.keys(joined).length) { applyVoiceDraft(joined); return; }
+      }
+    }
+    const valueDraft = voiceValueForField(field, text, voicePartRef.current);
+    if (Object.keys(valueDraft).length) {
+      applyVoiceDraft(valueDraft);
+      if (!interim) {
+        voiceStatus(`${VOICE_FIELD_LABELS[field]} escrito. Fale o próximo campo, ou diga “salva”.`);
+        if (field === "name") explicitFieldRef.current = false;
+      }
+    } else if (!interim) {
+      voiceStatus(`Não entendi “${text}” para o campo ${VOICE_FIELD_LABELS[field]}. Fale de novo ou chame outro campo.`);
+    }
   }
   const handleVoicePhraseRef = useRef(handleVoicePhrase);
   handleVoicePhraseRef.current = handleVoicePhrase;
@@ -670,17 +860,17 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#facc15]/60 bg-[#facc15]/10 p-2">
             <VoiceAgentButton
               label="Preencher por voz"
-              hint="Ouvindo… fale nome, rua, número, bairro, cidade e WhatsApp. Vai escrevendo na tela; diga “pode salvar” ou “pode cancelar”."
+              hint="Ouvindo… fale o nome do campo e o valor: “nome do aluno…”, “CPF…”, “data de nascimento…”, “telefone…”. O foco muda na hora e vai escrevendo; diga “apague”, “salva” ou “cancela”."
               onInterim={(text) => handleVoicePhrase(text, true)}
               onFinal={(text) => handleVoicePhrase(text)}
               className="min-h-9 px-3 py-1"
             />
             <p className="text-xs text-muted-foreground">
-              Fale os dados e veja escrevendo nos campos. Corrija falando “escreve Jefferson com J”; termine com “pode salvar” ou “pode cancelar”. Senha nunca por voz.
+              Fale o nome do campo e o valor, campo a campo: o foco muda na hora e escreve na tela. “Apague” limpa o campo, “salva” salva, “cancela” fecha, “volta na tela inicial” volta. Senha nunca por voz.
             </p>
           </div>
         )}
-        <Tabs defaultValue="dados">
+        <Tabs value={tab} onValueChange={setTab}>
           <TabsList className="flex h-auto w-full justify-start gap-1 overflow-x-auto p-1 [&>button]:shrink-0 [&>button]:px-2.5 [&>button]:text-[13px]">
             <TabsTrigger value="dados">Dados pessoais</TabsTrigger>
             {!isNew && canFinance && <TabsTrigger value="pagamentos">Pagamentos</TabsTrigger>}
@@ -713,23 +903,23 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                   {isProfessor && <p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">Professor novo é cadastrado em Funcionários (uma senha só para sistema e catraca). Este cadastro antigo continua passando ilimitado com a matrícula gerada ou a senha dele.</p>}
                 </Field>
                 <Field label="Nome completo" className="sm:col-span-2">
-                  <Input value={f.name ?? ""} onChange={(e) => set("name", e.target.value)} autoFocus disabled={professor} className={voiceField === "nome" ? "ring-2 ring-[#facc15]" : undefined} />
+                  <Input data-voice-field="name" value={f.name ?? ""} onChange={(e) => set("name", e.target.value)} autoFocus disabled={professor} className={voiceField === "name" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>
                 {!professor && (<Field label="CPF">
-                  <Input value={f.cpf ?? ""} onChange={(e) => set("cpf", e.target.value)} className={voiceField === "CPF" ? "ring-2 ring-[#facc15]" : undefined} />
+                  <Input data-voice-field="cpf" value={f.cpf ?? ""} onChange={(e) => set("cpf", e.target.value)} className={voiceField === "cpf" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>)}
                 <Field label="Data de nascimento">
-                  <Input type="date" value={f.birth_date ?? ""} onChange={(e) => set("birth_date", e.target.value)} />
+                  <Input data-voice-field="birth_date" type="date" value={f.birth_date ?? ""} onChange={(e) => set("birth_date", e.target.value)} className={voiceField === "birth_date" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>
                 {!professor && (<Field label="WhatsApp">
-                  <Input value={f.whatsapp ?? ""} onChange={(e) => set("whatsapp", e.target.value)} placeholder="(00) 00000-0000" className={voiceField === "WhatsApp" ? "ring-2 ring-[#facc15]" : undefined} />
+                  <Input data-voice-field="whatsapp" value={f.whatsapp ?? ""} onChange={(e) => set("whatsapp", e.target.value)} placeholder="(00) 00000-0000" className={voiceField === "whatsapp" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>)}
                 {!professor && (<Field label="E-mail">
-                  <Input type="email" value={f.email ?? ""} onChange={(e) => set("email", e.target.value)} />
+                  <Input data-voice-field="email" type="email" value={f.email ?? ""} onChange={(e) => set("email", e.target.value)} className={voiceField === "email" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>)}
                 <Field label="Sexo">
                   <Select value={f.gender ?? ""} onValueChange={(v) => set("gender", v)}>
-                    <SelectTrigger>
+                    <SelectTrigger data-voice-field="gender" className={voiceField === "gender" ? "ring-2 ring-[#facc15]" : undefined}>
                       <SelectValue placeholder="—" />
                     </SelectTrigger>
                     <SelectContent>
@@ -741,7 +931,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                 </Field>
                 <Field label="Status">
                   <Select value={f.status ?? "ativo"} onValueChange={(v) => set("status", v)} disabled={professor}>
-                    <SelectTrigger>
+                    <SelectTrigger data-voice-field="status" className={voiceField === "status" ? "ring-2 ring-[#facc15]" : undefined}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -752,7 +942,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                   </Select>
                 </Field>
                 {!professor && (<Field label="Endereço (rua, número - bairro)" className="sm:col-span-2">
-                  <Input value={f.address ?? ""} onChange={(e) => set("address", e.target.value)} className={voiceField === "endereço" ? "ring-2 ring-[#facc15]" : undefined} />
+                  <Input data-voice-field="address" value={f.address ?? ""} onChange={(e) => set("address", e.target.value)} className={voiceField === "address" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>)}
               </div>
             </div>
@@ -798,7 +988,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                   <Input value={f.access_password ?? ""} onChange={(e) => set("access_password", e.target.value.replace(/\D/g, ""))} placeholder="Somente números, ex.: 4321" inputMode="numeric" />
                 </Field>
                 <Field label="Cartão / biometria (código)">
-                  <Input value={f.card_number ?? ""} onChange={(e) => set("card_number", e.target.value)} />
+                  <Input data-voice-field="card_number" value={f.card_number ?? ""} onChange={(e) => set("card_number", e.target.value)} className={voiceField === "card_number" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>
                 <p className="text-xs text-muted-foreground">
                   {isProfessor ? "Na catraca o professor usa a matrícula gerada ou a senha dele no teclado de senhas, QR Code ou facial — ilimitado, sem plano nem vencimento." : "Na catraca o aluno pode usar: QR Code da carteirinha, número de matrícula, senha própria, cartão ou digital cadastrada com o número de matrícula."}
@@ -834,10 +1024,10 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
               </div>
             )}
             <Field label="Observações médicas">
-              <Textarea rows={3} value={f.medical_notes ?? ""} onChange={(e) => set("medical_notes", e.target.value)} />
+              <Textarea data-voice-field="medical_notes" rows={3} value={f.medical_notes ?? ""} onChange={(e) => set("medical_notes", e.target.value)} className={voiceField === "medical_notes" ? "ring-2 ring-[#facc15]" : undefined} />
             </Field>
             <Field label="Observações gerais">
-              <Textarea rows={3} value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
+              <Textarea data-voice-field="notes" rows={3} value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} className={voiceField === "notes" ? "ring-2 ring-[#facc15]" : undefined} />
             </Field>
           </TabsContent>
         </Tabs>

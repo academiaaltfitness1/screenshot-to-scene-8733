@@ -8,6 +8,7 @@ import { parseVoiceFormCommand, parseVoiceIntent, parseVoiceStudentRegistration 
 import { todayISO } from "@/lib/access";
 import { brl, errMsg, fmtDate } from "@/lib/format";
 import { releaseTurnstileSmart } from "@/lib/turnstile-release";
+import { clickVoiceButton } from "@/lib/voice-dom";
 import { openStudentScreen } from "@/lib/tela-aluno";
 
 // Agente de voz do administrador, SEM tela preta: uma barrinha flutuante
@@ -40,7 +41,9 @@ function addDaysISO(days: number): string {
 }
 
 const EXAMPLES = [
-  "Faça um cadastro (abre a tela e você vai falando os dados)",
+  "Faça um cadastro (abre na hora; fale o campo e o valor: “nome do aluno…”, “CPF…”, “data de nascimento…”, “telefone…”) ",
+  "Apague (limpa o campo) / Salva / Cancela / Volta na tela inicial",
+  "Entra no botão mensagens (clica no botão pelo nome)",
   "Quem está vencendo daqui a três dias? / Quem vence amanhã?",
   "Quem está inadimplente?",
   "Procura o aluno José Antônio",
@@ -78,12 +81,23 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       } else if (detail?.status === "cancelled") {
         setMode("geral");
         setStatus("Cadastro cancelado, nada foi salvo. Pode falar outro comando.");
+      } else if (detail?.status === "home") {
+        setMode("geral");
+        setStatus("Voltei para a tela inicial. Pode falar outro comando.");
       } else if (detail?.status === "error") {
         setStatus(`Não salvou: ${detail.message ?? "confira a tela"}. Continue falando ou diga “pode cancelar”.`);
       }
     };
+    const onStatus = (event: Event) => {
+      const message = (event as CustomEvent<{ message?: string }>).detail?.message;
+      if (message) setStatus(message);
+    };
     window.addEventListener("alt-voice-student-form-result", onResult);
-    return () => window.removeEventListener("alt-voice-student-form-result", onResult);
+    window.addEventListener("alt-voice-status", onStatus);
+    return () => {
+      window.removeEventListener("alt-voice-student-form-result", onResult);
+      window.removeEventListener("alt-voice-status", onStatus);
+    };
   }, []);
 
   if (!open) return null;
@@ -97,15 +111,57 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
   const dispatchForm = (text: string, interim = false) =>
     window.dispatchEvent(new CustomEvent("alt-voice-student-form", { detail: { type: "dictate", text, interim } }));
 
+  // Comando já executado na fala parcial: a frase final igual não repete.
+  const interimDoneRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
+
   function handleInterim(text: string) {
     setHeard(text);
-    // No cadastro, a escrita aparece nos campos enquanto ele ainda fala.
-    if (modeRef.current === "cadastro") dispatchForm(text, true);
+    // Autonomia instantânea: assim que ele fala, já troca de tela, já
+    // escreve, já salva — sem esperar terminar a frase.
+    if (confirmRef.current && /^(pode|sim|confirma|confirmar|isso)$/i.test(text.trim())) {
+      void handle(text);
+      return;
+    }
+    if (modeRef.current === "cadastro") {
+      const intent = parseVoiceIntent(text);
+      const explicitOther = ["abrir", "inicio", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind)
+        && !/^(volta|voltar)/i.test(text.trim());
+      if (explicitOther) {
+        const key = `interim:${intent.kind}:${text.trim().toLowerCase()}`;
+        if (interimDoneRef.current.key !== key) {
+          interimDoneRef.current = { key, at: Date.now() };
+          setMode("geral");
+          void handle(text);
+        }
+        return;
+      }
+      // Campo, valor, apague, salva, cancela, botão: o formulário executa
+      // na hora, já na fala parcial, mostrando na tela.
+      dispatchForm(text, true);
+      return;
+    }
+    if (modeRef.current === "treino") return;
+    const intent = parseVoiceIntent(text);
+    const instant = ["cadastro-aluno", "treino", "abrir", "inicio", "voltar", "clicar-botao", "liberar-catraca"].includes(intent.kind);
+    if (instant) {
+      const key = `interim:${intent.kind}:${text.trim().toLowerCase()}`;
+      if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
+      interimDoneRef.current = { key, at: Date.now() };
+      void handle(text);
+    }
   }
 
   async function handle(text: string) {
     setHeard(text);
     const formCommand = parseVoiceFormCommand(text);
+    // Frase final igual ao comando que já executou na fala parcial: não repete.
+    const intentEarly = parseVoiceIntent(text);
+    const interimKey = `interim:${intentEarly.kind}:${text.trim().toLowerCase()}`;
+    if (modeRef.current === "geral" && interimDoneRef.current.key === interimKey
+        && Date.now() - interimDoneRef.current.at < 4000
+        && ["cadastro-aluno", "treino", "abrir", "inicio", "voltar", "clicar-botao", "liberar-catraca"].includes(intentEarly.kind)) {
+      return;
+    }
 
     // Confirmação falada de ação pendente ("confirma", "pode salvar").
     if (confirmRef.current && (formCommand?.kind === "salvar" || /^(pode|sim|confirma|confirmar|isso)$/i.test(text.trim()))) {
@@ -129,11 +185,9 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       const explicitOther = !formCommand && ["abrir", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind);
       if (!explicitOther) {
         dispatchForm(text);
-        setStatus(formCommand?.kind === "salvar"
-          ? "Salvando o cadastro…"
-          : formCommand?.kind === "cancelar" || formCommand?.kind === "fechar"
-            ? "Fechando o cadastro sem salvar…"
-            : "Escrevendo no cadastro… continue falando, ou diga “pode salvar” / “pode cancelar”.");
+        if (!formCommand) {
+          setStatus("Escrevendo no cadastro… fale o nome do campo (“CPF”, “telefone”), ou diga “apague”, “salva”, “cancela”.");
+        }
         return;
       }
       setMode("geral");
@@ -160,6 +214,19 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       setMode("geral");
     }
 
+    // Fora de formulário: "apague" limpa o resultado; "salva"/"cancela"
+    // clicam no botão visível com esse nome, na hora.
+    if (formCommand?.kind === "apagar-atual") {
+      clearPanel();
+      setStatus("Apaguei o resultado. Pode falar outro comando.");
+      return;
+    }
+    if (formCommand?.kind === "salvar" || formCommand?.kind === "cancelar") {
+      const clicked = clickVoiceButton(formCommand.kind === "salvar" ? "salvar" : "cancelar");
+      setStatus(clicked ? `Cliquei em “${clicked}”.` : "Não achei esse botão nesta tela. Abra o cadastro ou fale outro comando.");
+      return;
+    }
+
     const intent = parseVoiceIntent(text);
     setBusy(true);
     try {
@@ -172,7 +239,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           // Abre a tela de cadastro NA HORA; a fala seguinte escreve nela.
           clearPanel();
           setMode("cadastro");
-          setStatus("Cadastro aberto. Fale nome, rua, número, bairro, cidade e WhatsApp — vai escrevendo na tela. Termine com “pode salvar” ou “pode cancelar”.");
+          setStatus("Cadastro aberto. Fale o campo e o valor: “nome do aluno…”, “CPF…”, “data de nascimento…”, “telefone…” — o foco muda na hora e escreve. “Apague” limpa, “salva” salva, “cancela” fecha.");
           if (pathname !== "/alunos") {
             try {
               sessionStorage.setItem("alt-voice-student-draft", JSON.stringify(parseVoiceStudentRegistration(intent.text)));
@@ -196,6 +263,22 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           navigate({ to: intent.path as any });
           setStatus(`Abri ${intent.label}. Pode falar outro comando.`);
           break;
+        case "inicio":
+          clearPanel();
+          navigate({ to: "/painel" });
+          setStatus("Tela inicial. Pode falar outro comando.");
+          break;
+        case "voltar":
+          clearPanel();
+          window.history.back();
+          setStatus("Voltei. Pode falar outro comando.");
+          break;
+        case "clicar-botao": {
+          const clicked = clickVoiceButton(intent.label);
+          setStatus(clicked ? `Cliquei em “${clicked}”.` : `Não achei o botão “${intent.label}” nesta tela.`);
+          if (!clicked) show("Botão não achado", [{ title: `Procurei “${intent.label}” nesta tela e não achei.`, detail: "Fale o nome como está escrito no botão." }]);
+          break;
+        }
         case "vencimentos": {
           navigate({ to: "/receber" });
           const from = addDaysISO(intent.fromDays);

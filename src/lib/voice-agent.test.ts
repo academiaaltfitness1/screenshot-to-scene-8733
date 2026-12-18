@@ -93,3 +93,38 @@ describe("tela aberta por voz: salvar, cancelar e corrigir", () => {
     expect(composeVoiceAddress(parts)).toBe("Rua das Flores, 123 - Jardim das Ipês, Suzano");
   });
 });
+
+describe("campo a campo lendo os rótulos da tela", () => {
+  it("falar o campo muda o foco e o resto entra nele", async () => {
+    const { parseVoiceFieldFocus, voiceValueForField } = await import("./voice-agent");
+    expect(parseVoiceFieldFocus("nome do aluno Theo Gomes Almeida")).toMatchObject({ field: "name", value: "Theo Gomes Almeida" });
+    expect(parseVoiceFieldFocus("CPF")).toMatchObject({ field: "cpf", value: "" });
+    expect(parseVoiceFieldFocus("agora o telefone")).toMatchObject({ field: "whatsapp", value: "" });
+    expect(parseVoiceFieldFocus("data de nascimento")).toMatchObject({ field: "birth_date", value: "" });
+    expect(voiceValueForField("cpf", "um dois três quatro cinco seis sete oito nove zero um")).toEqual({ cpf: "123.456.789-01" });
+    expect(voiceValueForField("whatsapp", "onze nove oito dois quatro sete dois cinco oito sete")).toEqual({ whatsapp: "(11) 98247-2587" });
+    expect(voiceValueForField("name", "Theo Gomes Almeida")).toEqual({ name: "Theo Gomes Almeida" });
+  });
+
+  it("data de nascimento falada por extenso", async () => {
+    const { parseBirth, voiceValueForField } = await import("./voice-agent");
+    expect(parseBirth("dezoito de dezembro de dois mil e seis")).toBe("2006-12-18");
+    expect(parseBirth("5 de maio de 2010")).toBe("2010-05-05");
+    expect(parseBirth("18 do 12 de 2006")).toBe("2006-12-18");
+    expect(parseBirth("mil novecentos e noventa e cinco".replace(/^/, "tres de marco de "))).toBe("1995-03-03");
+    expect(voiceValueForField("birth_date", "dezoito de dezembro de dois mil e seis")).toEqual({ birth_date: "2006-12-18" });
+  });
+
+  it("comandos apague, salva, volta e botão pelo nome", async () => {
+    const { parseVoiceFormCommand, parseVoiceIntent } = await import("./voice-agent");
+    expect(parseVoiceFormCommand("apague")).toEqual({ kind: "apagar-atual" });
+    expect(parseVoiceFormCommand("salva")).toEqual({ kind: "salvar" });
+    expect(parseVoiceFormCommand("cancela")).toEqual({ kind: "cancelar" });
+    expect(parseVoiceFormCommand("volta na tela inicial")).toEqual({ kind: "voltar-inicio" });
+    expect(parseVoiceFormCommand("entra no botão mensagens")).toEqual({ kind: "clicar-botao", label: "mensagens" });
+    expect(parseVoiceFormCommand("próximo campo")).toEqual({ kind: "proximo-campo" });
+    expect(parseVoiceIntent("volta na tela inicial")).toEqual({ kind: "inicio" });
+    expect(parseVoiceIntent("entra em contas a pagar")).toMatchObject({ kind: "abrir", path: "/pagar" });
+    expect(parseVoiceIntent("libera a catraca")).toEqual({ kind: "liberar-catraca" });
+  });
+});

@@ -26,6 +26,9 @@ export interface VoiceStudentDraft {
   gender?: string;
   address?: string;
   reference?: string;
+  status?: string;
+  notes?: string;
+  medical_notes?: string;
 }
 
 const DIGIT_WORDS: Record<string, string> = {
@@ -88,7 +91,7 @@ function titleCase(text: string): string {
     .join(" ");
 }
 
-type FieldKey = "name" | "street" | "number" | "district" | "city" | "state" | "zip" | "reference" | "whatsapp" | "cpf" | "rg" | "email" | "birth" | "gender" | "password";
+type FieldKey = "name" | "street" | "number" | "district" | "city" | "state" | "zip" | "reference" | "whatsapp" | "cpf" | "rg" | "email" | "birth" | "gender" | "status" | "notes" | "medical" | "password";
 
 // Rótulos falados que abrem cada campo. "senha" entra só para ser descartada:
 // senha nunca é aceita por voz nem exibida.
@@ -101,6 +104,9 @@ const LABELS: { key: FieldKey; re: RegExp }[] = [
   { key: "email", re: /\be-?mail\b/gi },
   { key: "birth", re: /\bdata de nascimento\b|\bnascimento\b|\bnasceu(?:\s+em)?\b/gi },
   { key: "gender", re: /\bsexo\b/gi },
+  { key: "status", re: /\bstatus\b|\bsitua[çc][ãa]o\b/gi },
+  { key: "medical", re: /\bobserva[çc][õo]es m[ée]dicas\b/gi },
+  { key: "notes", re: /\bobserva[çc][õo]es(?: gerais)?\b/gi },
   { key: "district", re: /\bbairro\b/gi },
   { key: "city", re: /\bcidade\b/gi },
   { key: "state", re: /\bestado\b|\buf\b/gi },
@@ -118,17 +124,61 @@ function cleanValue(value: string): string {
     .trim();
 }
 
-function parseBirth(value: string): string | undefined {
-  const numeric = value.match(/(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/);
-  if (numeric) {
-    const [, d, m, yRaw] = numeric;
-    const y = yRaw.length === 2 ? (Number(yRaw) > 30 ? `19${yRaw}` : `20${yRaw}`) : yRaw;
-    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+const CARDINALS: Record<string, number> = {
+  zero: 0, um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5,
+  seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12,
+  treze: 13, quatorze: 14, catorze: 14, quinze: 15, dezesseis: 16,
+  dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20, trinta: 30,
+  quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80,
+  noventa: 90, cem: 100, cento: 100, duzentos: 200, trezentos: 300,
+  quatrocentos: 400, quinhentos: 500, seiscentos: 600, setecentos: 700,
+  oitocentos: 800, novecentos: 900,
+};
+
+/** Número falado por extenso: "dezoito" -> 18, "dois mil e seis" -> 2006,
+ *  "mil novecentos e noventa e cinco" -> 1995. */
+export function spokenNumber(text: string): number | null {
+  const plain = stripAccents(text.toLowerCase()).trim();
+  if (/^\d+$/.test(plain)) return Number(plain);
+  const tokens = plain.split(/[^a-z]+/).filter((t) => t && t !== "e");
+  if (!tokens.length) return null;
+  let total = 0;
+  let current = 0;
+  let seen = false;
+  for (const token of tokens) {
+    if (token === "mil") {
+      current = (current || 1) * 1000;
+      total += current;
+      current = 0;
+      seen = true;
+    } else if (CARDINALS[token] != null) {
+      current += CARDINALS[token];
+      seen = true;
+    } else {
+      return null;
+    }
   }
-  const plain = stripAccents(value.toLowerCase());
-  const spoken = plain.match(/(\d{1,2})\s+de\s+([a-z]+)\s+de\s+(\d{4})/);
-  if (spoken && MONTHS[spoken[2]]) {
-    return `${spoken[3]}-${String(MONTHS[spoken[2]]).padStart(2, "0")}-${spoken[1].padStart(2, "0")}`;
+  return seen ? total + current : null;
+}
+
+function birthISO(day: number | null, month: number | null, year: number | null): string | undefined {
+  if (!day || !month || !year) return undefined;
+  if (day < 1 || day > 31 || month < 1 || month > 12) return undefined;
+  const y = year < 100 ? (year > 30 ? 1900 + year : 2000 + year) : year;
+  if (y < 1900 || y > new Date().getFullYear()) return undefined;
+  return `${y}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+export function parseBirth(value: string): string | undefined {
+  const numeric = value.match(/(\d{1,2})[/\s-](\d{1,2})[/\s-](\d{2,4})/);
+  if (numeric) return birthISO(Number(numeric[1]), Number(numeric[2]), Number(numeric[3]));
+  // "dezoito de dezembro de dois mil e seis", "5 de maio de 2010",
+  // "18 do 12 de 2006": três partes separadas por de/do.
+  const plain = stripAccents(value.toLowerCase()).replace(/[.,;:]/g, " ").trim();
+  const parts = plain.split(/\s+d[eo]\s+/).map((part) => part.trim()).filter(Boolean);
+  if (parts.length === 3) {
+    const month = MONTHS[parts[1]] ?? spokenNumber(parts[1]);
+    return birthISO(spokenNumber(parts[0]), month, spokenNumber(parts[2]));
   }
   return undefined;
 }
@@ -153,21 +203,40 @@ export type VoiceFormCommand =
   | { kind: "salvar" }
   | { kind: "cancelar" }
   | { kind: "fechar" }
+  | { kind: "apagar-atual" }
+  | { kind: "voltar-inicio" }
+  | { kind: "voltar" }
+  | { kind: "proximo-campo" }
+  | { kind: "campo-anterior" }
+  | { kind: "clicar-botao"; label: string }
   | { kind: "corrigir"; draft: VoiceStudentDraft }
-  | { kind: "apagar-campo"; field: "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference" };
+  | { kind: "apagar-campo"; field: "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference" | "birth_date" };
 
 export function parseVoiceFormCommand(raw: string): VoiceFormCommand | null {
   const text = raw.trim();
   const plain = stripAccents(text.toLowerCase()).replace(/[.,;:!?]/g, " ").replace(/\s+/g, " ").trim();
   if (!plain) return null;
-  if (/^(pode )?(salvar|salva|gravar|grava|confirmar|confirma)( o cadastro| o treino| ai| agora)?$/.test(plain)) return { kind: "salvar" };
-  if (/^(pode )?(cancelar|cancela|descartar|descarta)( o cadastro| o treino| ai| agora)?$/.test(plain)) return { kind: "cancelar" };
+  if (/^(pode )?(salvar|salva|gravar|grava|confirmar|confirma)( o cadastro| o treino| ai| agora| por favor)?$/.test(plain)) return { kind: "salvar" };
+  if (/^(pode )?(cancelar|cancela|descartar|descarta)( o cadastro| o treino| ai| agora| por favor)?$/.test(plain)) return { kind: "cancelar" };
   if (/^(pode )?(fechar|fecha)( o cadastro| a tela| ai| agora)?$/.test(plain)) return { kind: "fechar" };
+  // "apague" sozinho apaga o campo em que ele está.
+  if (/^(apague|apaga|apagar|limpa|limpar|borra)( ai| isso| esse campo| o campo)?$/.test(plain)) return { kind: "apagar-atual" };
+  if (/^(volta|voltar|retorna|retornar|vai|ir)( para| pra| na| no)? (a |o )?(tela inicial|inicio|home|painel|tela principal)$/.test(plain)) return { kind: "voltar-inicio" };
+  if (/^(volta|voltar|retorna|retornar)$/.test(plain)) return { kind: "voltar" };
+  if (/^(proximo campo|campo seguinte|avanca( o)? campo|seguinte)$/.test(plain)) return { kind: "proximo-campo" };
+  if (/^(campo anterior|volta( o)? campo|anterior)$/.test(plain)) return { kind: "campo-anterior" };
+  // "entra no botão mensagens", "clica em salvar", "aperta o botão liberar catraca"
+  const button = text.match(/^(?:entra|clica|clicar|aperta|apertar|pressiona|pressionar|toca|tocar|abre|abrir)\s+(?:no|na|em|o|a)?\s*bot[ãa]o\s+(.+)$/i)
+    ?? text.match(/^(?:clica|clicar|aperta|apertar|pressiona|pressionar|toca|tocar)\s+(?:no|na|em|o|a)\s+(.+)$/i);
+  if (button) {
+    const label = cleanValue(button[1]).replace(/^(o|a)\s+/i, "");
+    if (label) return { kind: "clicar-botao", label };
+  }
 
-  const clear = plain.match(/^(?:apaga|apagar|limpa|limpar|remove|remover) (?:o |a )?(nome|whatsapp|telefone|celular|cpf|rg|e-?mail|endereco|rua|referencia)$/);
+  const clear = plain.match(/^(?:apague|apaga|apagar|limpa|limpar|remove|remover) (?:o |a )?(nome|whatsapp|telefone|celular|cpf|rg|e-?mail|endereco|rua|referencia|nascimento|data de nascimento)$/);
   if (clear) {
-    const map: Record<string, "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference"> = {
-      nome: "name", whatsapp: "whatsapp", telefone: "whatsapp", celular: "whatsapp",
+    const map: Record<string, "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference" | "birth_date"> = {
+      nome: "name", whatsapp: "whatsapp", telefone: "whatsapp", celular: "whatsapp", nascimento: "birth_date", "data de nascimento": "birth_date",
       cpf: "cpf", rg: "rg", email: "email", "e-mail": "email", endereco: "address", rua: "address", referencia: "reference",
     };
     return { kind: "apagar-campo", field: map[clear[1]] };
@@ -279,7 +348,18 @@ export function parseVoiceStudentRegistration(raw: string): VoiceStudentDraft {
   if (gender) {
     if (/feminin|mulher/i.test(gender)) draft.gender = "F";
     else if (/masculin|homem/i.test(gender)) draft.gender = "M";
+    else if (/outro/i.test(gender)) draft.gender = "O";
   }
+  const status = values.get("status");
+  if (status) {
+    if (/inativ/i.test(status)) draft.status = "inativo";
+    else if (/bloquead/i.test(status)) draft.status = "bloqueado";
+    else if (/ativ/i.test(status)) draft.status = "ativo";
+  }
+  const notes = values.get("notes");
+  if (notes) draft.notes = notes;
+  const medical = values.get("medical");
+  if (medical) draft.medical_notes = medical;
 
   const street = values.get("street");
   const number = values.get("number");
@@ -336,6 +416,9 @@ export type VoiceIntent =
   | { kind: "frequencia-hoje" }
   | { kind: "sumidos"; days: number }
   | { kind: "ajuda" }
+  | { kind: "inicio" }
+  | { kind: "voltar" }
+  | { kind: "clicar-botao"; label: string }
   | { kind: "desconhecido"; text: string };
 
 const SMALL_NUMBERS: Record<string, number> = {
@@ -391,7 +474,8 @@ const OPEN_TARGETS: { re: RegExp; path: string; label: string }[] = [
   { re: /\bbackup\b/, path: "/backup", label: "Backup" },
   { re: /\bcomunicados?\b/, path: "/comunicados", label: "Comunicados" },
   { re: /\balunos?\b/, path: "/alunos", label: "Alunos" },
-  { re: /\bpainel\b|\binicio\b|\bhome\b/, path: "/painel", label: "Painel" },
+  { re: /\bpainel\b|\binicio\b|\bhome\b|\btela inicial\b/, path: "/painel", label: "Tela inicial" },
+  { re: /\bsistema\b|\bconfiguracoes\b/, path: "/sistema", label: "Sistema" },
 ];
 
 export function parseVoiceIntent(raw: string): VoiceIntent {
@@ -399,6 +483,10 @@ export function parseVoiceIntent(raw: string): VoiceIntent {
   const plain = stripAccents(text.toLowerCase()).replace(/[.,;:!?]/g, " ").replace(/\s+/g, " ").trim();
   if (!plain) return { kind: "desconhecido", text };
 
+  const formCommand = parseVoiceFormCommand(text);
+  if (formCommand?.kind === "voltar-inicio") return { kind: "inicio" };
+  if (formCommand?.kind === "voltar") return { kind: "voltar" };
+  if (formCommand?.kind === "clicar-botao") return { kind: "clicar-botao", label: formCommand.label };
   if (isStudentRegistrationCommand(text)) return { kind: "cadastro-aluno", text };
   if (/\b(ajuda|o que voce faz|comandos)\b/.test(plain)) return { kind: "ajuda" };
   if (/\blibera(r)?\b.*\bcatraca\b/.test(plain)) return { kind: "liberar-catraca" };
@@ -439,10 +527,138 @@ export function parseVoiceIntent(raw: string): VoiceIntent {
   const whoIs = text.match(/\bquem [ée]\s+(.+)$/i);
   if (whoIs) return { kind: "buscar-aluno", query: cleanValue(whoIs[1]) };
 
-  if (/\b(abre|abrir|vai para|ir para|mostra|entra em)\b/.test(plain)) {
+  if (/\b(abre|abrir|vai para|vai pra|ir para|mostra|entra em|entra na|entra no|muda para|muda pra)\b/.test(plain)) {
     const target = OPEN_TARGETS.find((t) => t.re.test(plain));
     if (target) return { kind: "abrir", path: target.path, label: target.label };
   }
 
   return { kind: "desconhecido", text };
+}
+
+// ---------------------------------------------------------------------------
+// Campo a campo, lendo os rótulos da tela: ele fala "nome do aluno" e o
+// nome, depois "CPF" (o foco muda na hora), fala o CPF, "data de
+// nascimento", fala a data, "telefone", fala o WhatsApp. Falar o nome do
+// campo leva o foco para ele; o que falar em seguida entra nele.
+// ---------------------------------------------------------------------------
+
+export type VoiceStudentField =
+  | "name" | "cpf" | "birth_date" | "whatsapp" | "email" | "gender"
+  | "status" | "address" | "rg" | "reference" | "notes" | "medical_notes"
+  | "card_number" | "password";
+
+export type VoiceAddressPart = "street" | "number" | "district" | "city" | "state" | "zip";
+
+export const VOICE_FIELD_LABELS: Record<VoiceStudentField, string> = {
+  name: "Nome completo",
+  cpf: "CPF",
+  birth_date: "Data de nascimento",
+  whatsapp: "WhatsApp",
+  email: "E-mail",
+  gender: "Sexo",
+  status: "Status",
+  address: "Endereço",
+  rg: "RG",
+  reference: "Ponto de referência",
+  notes: "Observações gerais",
+  medical_notes: "Observações médicas",
+  card_number: "Cartão / biometria",
+  password: "Senha",
+};
+
+const FIELD_FOCUS_LABELS: { field: VoiceStudentField; part?: VoiceAddressPart; phrases: string[] }[] = [
+  { field: "birth_date", phrases: ["data de nascimento", "nascimento", "data nascimento"] },
+  { field: "reference", phrases: ["ponto de referencia", "referencia"] },
+  { field: "medical_notes", phrases: ["observacoes medicas", "observacao medica"] },
+  { field: "notes", phrases: ["observacoes gerais", "observacoes", "observacao"] },
+  { field: "card_number", phrases: ["cartao biometria", "cartao", "biometria"] },
+  { field: "name", phrases: ["nome completo", "nome do aluno", "nome da aluna", "nome dele", "nome dela", "nome"] },
+  { field: "whatsapp", phrases: ["whatsapp", "whats app", "telefone", "celular"] },
+  { field: "address", phrases: ["endereco completo", "endereco"] },
+  { field: "address", part: "street", phrases: ["rua", "avenida", "travessa", "alameda", "estrada"] },
+  { field: "address", part: "number", phrases: ["numero da casa", "numero"] },
+  { field: "address", part: "district", phrases: ["bairro"] },
+  { field: "address", part: "city", phrases: ["cidade"] },
+  { field: "address", part: "state", phrases: ["estado", "uf"] },
+  { field: "address", part: "zip", phrases: ["cep"] },
+  { field: "email", phrases: ["e-mail", "email"] },
+  { field: "gender", phrases: ["sexo"] },
+  { field: "status", phrases: ["status", "situacao"] },
+  { field: "cpf", phrases: ["cpf"] },
+  { field: "rg", phrases: ["rg"] },
+  { field: "password", phrases: ["senha da catraca", "senha"] },
+];
+
+export interface VoiceFieldFocus {
+  field: VoiceStudentField;
+  part?: VoiceAddressPart;
+  label: string;
+  /** O que ele falou depois do nome do campo (pode vir vazio: só o foco). */
+  value: string;
+}
+
+/** "CPF", "agora o telefone", "data de nascimento 18 de dezembro de 2006",
+ *  "nome do aluno Theo Gomes": campo + valor falado depois do rótulo. */
+export function parseVoiceFieldFocus(raw: string): VoiceFieldFocus | null {
+  const text = raw.replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  const plain = stripAccents(text.toLowerCase()).replace(/[.,;:!?]/g, " ").replace(/\s+/g, " ").trim();
+  let stripped = plain;
+  for (let i = 0; i < 3; i++) {
+    const next = stripped.replace(
+      /^(agora|entao|vai para|vai pra|muda para|muda pra|passa para|passa pra|preenche|preencher|escreve|escrever|campo|o campo|a campo|o|a)\s+/,
+      "",
+    );
+    if (next === stripped) break;
+    stripped = next;
+  }
+  const offset = plain.length - stripped.length;
+  for (const entry of FIELD_FOCUS_LABELS) {
+    for (const phrase of entry.phrases) {
+      if (stripped === phrase || stripped.startsWith(`${phrase} `)) {
+        // Valor no texto original, depois do rótulo (mesma posição aprox.).
+        const valueStart = offset + phrase.length;
+        const value = cleanValue(text.slice(valueStart).replace(/^[.,;:!?]+/, ""));
+        return { field: entry.field, part: entry.part, label: VOICE_FIELD_LABELS[entry.field], value };
+      }
+    }
+  }
+  return null;
+}
+
+/** Valor falado para o campo atual, já formatado como a tela espera. */
+export function voiceValueForField(
+  field: VoiceStudentField,
+  text: string,
+  part?: VoiceAddressPart,
+): VoiceStudentDraft {
+  const value = cleanValue(text);
+  if (!value || field === "password") return {};
+  switch (field) {
+    case "name": return parseVoiceStudentRegistration(`nome ${value}`);
+    case "cpf": return parseVoiceStudentRegistration(`cpf ${value}`);
+    case "rg": return parseVoiceStudentRegistration(`rg ${value}`);
+    case "whatsapp": return parseVoiceStudentRegistration(`whatsapp ${value}`);
+    case "email": return parseVoiceStudentRegistration(`email ${value}`);
+    case "birth_date": {
+      const birth = parseBirth(value);
+      return birth ? { birth_date: birth } : {};
+    }
+    case "gender": return parseVoiceStudentRegistration(`sexo ${value}`);
+    case "status": return parseVoiceStudentRegistration(`status ${value}`);
+    case "reference": return parseVoiceStudentRegistration(`ponto de referencia ${value}`);
+    case "notes": return { notes: value };
+    case "medical_notes": return { medical_notes: value };
+    case "card_number": return {};
+    case "address": {
+      if (part === "street") return parseVoiceStudentRegistration(/^(rua|avenida|travessa|alameda|estrada)\b/i.test(value) ? value : `rua ${value}`);
+      if (part === "number") return parseVoiceStudentRegistration(`numero ${value}`);
+      if (part === "district") return parseVoiceStudentRegistration(`bairro ${value}`);
+      if (part === "city") return parseVoiceStudentRegistration(`cidade ${value}`);
+      if (part === "state") return parseVoiceStudentRegistration(`estado ${value}`);
+      if (part === "zip") return parseVoiceStudentRegistration(`cep ${value}`);
+      const draft = parseVoiceStudentRegistration(value);
+      return draft.address ? draft : { address: titleCase(value) };
+    }
+  }
 }
