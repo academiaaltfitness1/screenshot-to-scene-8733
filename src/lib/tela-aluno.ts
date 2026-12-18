@@ -1,3 +1,5 @@
+import { isPhoneLike } from "@/lib/device";
+
 // Janela unica da tela do aluno (monitor 2).
 // Antes, cada clique em LIBERAR CATRACA chamava window.open com a mesma URL:
 // o Chrome recarregava a janela do aluno a cada clique (camera, modelos
@@ -31,6 +33,7 @@ function fetchFeatures(): Promise<string> {
 // prontas para o clique abrir a janela de forma sincrona (sem perder o
 // clique do usuario esperando o getScreenDetails).
 export function prefetchStudentScreen() {
+  if (isPhoneLike()) return;
   void fetchFeatures();
 }
 
@@ -69,6 +72,9 @@ function scheduleRecovery(w: Window) {
 }
 
 export function openStudentScreen(): Window | null {
+  // No celular a tela do aluno (webcam/facial) nunca abre: liberar pelo
+  // celular é pedido para a recepção, sem câmera apontada para o dono.
+  if (isPhoneLike()) return null;
   const existing = storedWindow();
   if (existing) {
     // Ja esta aberta: confere se ela esta mesmo na tela do aluno. Janela

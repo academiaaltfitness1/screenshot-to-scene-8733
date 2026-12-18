@@ -1,6 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LogOut, Users, UserCheck, AlertTriangle, ClipboardList, ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { LogOut, Users, UserCheck, AlertTriangle, ClipboardList, ChevronRight, Megaphone, Unlock } from "lucide-react";
+import { GymMessages } from "@/components/app/GymMessages";
+import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useStaff } from "@/hooks/use-staff";
@@ -53,6 +56,26 @@ function AdminMobile() {
   const modules = (Object.values(MODULES) as ModuleDef[])
     .filter(module => can(module.key));
 
+  const [showMessages, setShowMessages] = useState(false);
+  const [releasing, setReleasing] = useState(false);
+  async function releaseTurnstile() {
+    if (releasing) return;
+    if (!can("catraca")) { toast.error("Seu usuário não tem permissão para liberar a catraca."); return; }
+    setReleasing(true);
+    try {
+      // No celular: pedido para a recepção liberar, com confirmação.
+      // Nunca abre tela do aluno/câmera nem pede agente local aqui.
+      const result = await releaseTurnstileSmart();
+      if (result.mode === "remote" && !result.confirmed) {
+        toast.warning("Pedido enviado, mas a recepção ainda não confirmou. Confira o computador e o agente da recepção ligados.", { duration: 5000 });
+      } else {
+        toast.success(result.mode === "remote" ? "Catraca liberada pela recepção." : "Catraca liberada.", { duration: 3000 });
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível liberar a catraca.", { duration: 5000 });
+    } finally { setReleasing(false); }
+  }
+
   async function logout() {
     await supabase.auth.signOut();
     navigate({ to: "/auth", replace: true });
@@ -65,6 +88,21 @@ function AdminMobile() {
         <div className="flex items-center gap-3"><img src={shark} alt="Mascote ALT FITNESS" className="h-16 w-16 object-contain"/><div><p className="text-xs font-bold tracking-[.25em] text-[#facc15]">ACADEMIA</p><h1 className="text-2xl font-black">ALT ADMIN</h1><p className="text-xs text-zinc-400">{staff?.name} · {staff?.cargo || "Equipe"}</p></div></div>
         <button onClick={logout} className="rounded-lg border border-white/15 p-3 text-zinc-300" aria-label="Sair"><LogOut size={20}/></button>
       </header>
+      <section className="grid grid-cols-2 gap-2">
+        <button onClick={releaseTurnstile} disabled={releasing || !can("catraca")} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border-2 border-yellow-200 bg-yellow-400 px-3 py-2 text-base font-black text-black disabled:opacity-60">
+          <Unlock size={20}/> {releasing ? "ENVIANDO..." : "LIBERAR CATRACA"}
+        </button>
+        <button onClick={() => setShowMessages(true)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border-2 border-white/40 bg-black/40 px-3 py-2 text-base font-black text-white">
+          <Megaphone size={20}/> MENSAGENS
+        </button>
+      </section>
+      {/* Sempre montado (oculto quando fechado): a mensagem clicada no
+          celular é enviada para tocar no alto-falante da academia. */}
+      <div className={showMessages ? "fixed inset-0 z-50 overflow-auto bg-black/60 p-4" : "hidden"}>
+        <div className="mx-auto max-w-4xl">
+          <GymMessages defaultOpen onClose={() => setShowMessages(false)} />
+        </div>
+      </div>
       <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {can("alunos") && <article className="rounded-xl border border-white/10 bg-[#151515] p-3"><Users className="mb-2 text-[#facc15]"/><strong className="text-2xl">{stats?.students ?? "—"}</strong><p className="text-xs text-zinc-400">Alunos ativos</p></article>}
         {can("alunos") && <article className="rounded-xl border border-white/10 bg-[#151515] p-3"><UserCheck className="mb-2 text-emerald-400"/><strong className="text-2xl">{stats?.ready ?? "—"}</strong><p className="text-xs text-zinc-400">Prontos para ativar</p></article>}

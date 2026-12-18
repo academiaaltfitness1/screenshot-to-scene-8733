@@ -6,6 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { synthesizeSpeech } from "@/lib/tts.functions";
 import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
+import { isPhoneLike } from "@/lib/device";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio } from "@/assets/vozes";
 
 let currentAudio: HTMLAudioElement | null = null;
@@ -425,7 +426,10 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     startAdminSync();
     let cancelled = false;
     const evaluateSpeaker = async () => {
-      if (isStudentScreen()) {
+      // Celular nunca é o alto-falante da academia, nem com a marcação
+      // manual salva de uma versão antiga: mensagem clicada aqui sempre
+      // vai para a recepção tocar.
+      if (isPhoneLike() || isStudentScreen()) {
         speakerHereRef.current = false;
         if (!cancelled) setSpeakerHere(false);
         return;
@@ -640,6 +644,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                   ? "🔊 Recepção conectada: mensagem clicada aqui toca no alto-falante da academia."
                   : "🔊 Recepção não localizada: confira o ALT aberto no computador da recepção."}
             </span>
+            {!isPhoneLike() && (
             <label className="flex items-center gap-1 text-xs font-semibold">
               <input
                 type="checkbox"
@@ -657,6 +662,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
               />
               Este aparelho é o alto-falante da academia (recepção)
             </label>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-3 rounded border border-primary/40 p-2 text-sm">
             <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>

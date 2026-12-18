@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { isPhoneLike } from "@/lib/device";
 
 // Liberar a catraca de qualquer aparelho do administrador.
 //
@@ -49,7 +50,7 @@ async function probeAgent(): Promise<boolean> {
 
 /** Aquece a detecção ao abrir o sistema, para o clique não esperar. */
 export function warmAgentProbe() {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || isPhoneLike()) return;
   void probeAgent();
 }
 
@@ -96,6 +97,9 @@ async function releaseRemote(): Promise<ReleaseResult> {
  * caminho local da recepção — no celular nenhuma tela de câmera abre.
  */
 export async function releaseTurnstileSmart(onLocalRelease?: () => void): Promise<ReleaseResult> {
+  // Celular nunca é a recepção: vai direto para o pedido remoto, sem
+  // sondar agente local e sem abrir tela do aluno/câmera aqui.
+  if (isPhoneLike()) return releaseRemote();
   const here = agentHereSticky || (probeCache?.ok ?? (await probeAgent()));
   if (!here) return releaseRemote();
 
