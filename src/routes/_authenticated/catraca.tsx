@@ -142,7 +142,7 @@ function CatracaPage() {
   // abrir (ocupada pelo SCA ou por outra copia do agente), a tela avisa o
   // que fazer em vez de o teclado simplesmente nao responder.
   const [sko12Serial, setSko12Serial] = useState<{
-    modo?: string; aberto?: boolean; lendo?: boolean; erro?: string | null;
+    modo?: string; aberto?: boolean; lendo?: boolean; erro?: string | null; porta?: string;
     proxima_tentativa_seg?: number;
   } | null>(null);
   // Regra de acessos por dia (fica no agente local da recepcao):
@@ -798,15 +798,15 @@ function CatracaPage() {
               <p className="font-bold">Teclado SKO-12 ainda não está lendo no ALT</p>
               <p className="mt-1">{sko12Serial.erro}</p>
               <p className="mt-1">
-                Um passo por vez: feche o SCA se ele estiver aberto, clique em
-                “Devolver teclado ao SCA”, espere a luz verde e depois clique em
-                “Usar teclado no ALT”. Não precisa fechar o ALT.
+                {sko12Serial.erro.includes("Nenhuma porta serial")
+                  ? "Um passo por vez: confira se o cabo USB do SKO-12 está bem encaixado no teclado e no computador. Quando o cabo voltar, o agente detecta a porta nova sozinho; se precisar, clique em “Usar teclado no ALT”."
+                  : "Um passo por vez: feche o SCA se ele estiver aberto, clique em “Devolver teclado ao SCA”, espere a luz verde e depois clique em “Usar teclado no ALT”. Não precisa fechar o ALT."}
               </p>
             </div>
           )}
           {sko12Serial?.modo === "alt" && sko12Serial.aberto && (
             <p className="text-sm font-semibold text-green-700">
-              Teclado SKO-12 lendo no ALT FITNESS. Digite a matrícula e aperte a tecla verde.
+              Teclado SKO-12 lendo no ALT FITNESS{sko12Serial.porta ? " (" + sko12Serial.porta + ")" : ""}. Digite a matrícula e aperte a tecla verde.
             </p>
           )}
           <Button variant="outline" disabled={f.allow_qrcode === false} onClick={() => setCameraActive((v) => !v)}>

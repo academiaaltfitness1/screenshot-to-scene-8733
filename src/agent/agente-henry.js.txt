@@ -30,7 +30,7 @@ var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
 var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-28";
+var AGENT_BUILD = "sko12-serial-29";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -882,10 +882,13 @@ var sko12SerialAberto = false;
 var sko12SerialTentativas = 0;
 var sko12SerialProximaTentativa = 0;
 var sko12SerialDetalhe = "";
+var sko12SerialPortaAtual = null;
+var sko12SerialSemPorta = false;
 function sko12SerialStatus() {
   return {
     modo: sko12Modo,
-    porta: String(CONFIG.sko12_port || "COM11"),
+    porta: sko12SerialPortaAtual || String(CONFIG.sko12_port || "COM11"),
+    porta_configurada: String(CONFIG.sko12_port || "COM11"),
     baud: Number(CONFIG.sko12_baud_rate || 9600),
     lendo: !!sko12SerialChild && sko12SerialChild.exitCode === null,
     aberto: sko12SerialAberto,
@@ -962,6 +965,8 @@ function sko12IniciarSerial(callback) {
     sko12SerialChild = child;
     sko12SerialAberto = false;
     sko12SerialDetalhe = "";
+    sko12SerialPortaAtual = null;
+    sko12SerialSemPorta = false;
     var saida = "";
     var tratarSaida = function (chunk) {
       saida += String(chunk || "");
@@ -975,9 +980,16 @@ function sko12IniciarSerial(callback) {
           sko12SerialError = null;
           sko12SerialTentativas = 0;
           sko12SerialProximaTentativa = 0;
+          sko12SerialPortaAtual = linha.replace(/^.*SKO12_SERIAL_ABERTO\s*/, "").trim() || null;
           log("SKO-12 modo ALT: teclado assumido pelo ALT FITNESS (porta " +
-            String(CONFIG.sko12_port || "COM11") + " aberta e lendo).");
+            (sko12SerialPortaAtual || String(CONFIG.sko12_port || "COM11")) + " aberta e lendo).");
           responder({ ok: true, modo: "alt" });
+        } else if (linha.indexOf("SKO12_SERIAL_IDENTIFICADO") >= 0) {
+          sko12SerialPortaAtual = linha.replace(/^.*SKO12_SERIAL_IDENTIFICADO\s*/, "").trim() || sko12SerialPortaAtual;
+          log("SKO-12 modo ALT: teclado identificado pela digitacao fisica na porta " + sko12SerialPortaAtual + ".");
+        } else if (linha.indexOf("SKO12_SERIAL_SEM_PORTA") >= 0) {
+          sko12SerialSemPorta = true;
+          sko12SerialDetalhe = linha.replace(/^.*SKO12_SERIAL_SEM_PORTA:\s*/, "").slice(0, 220);
         } else if (linha.indexOf("SKO12_SERIAL_ERRO") >= 0) {
           sko12SerialDetalhe = linha.replace(/^.*SKO12_SERIAL_ERRO:\s*/, "").slice(0, 220);
         } else {
@@ -987,8 +999,10 @@ function sko12IniciarSerial(callback) {
     };
     if (child.stdout) child.stdout.on("data", tratarSaida);
     if (child.stderr) child.stderr.on("data", tratarSaida);
-    log("SKO-12 modo ALT: tentando ler o teclado de senhas direto na " + String(CONFIG.sko12_port || "COM11") +
-      " (" + String(CONFIG.sko12_baud_rate || 9600) + " bps).");
+    log("SKO-12 modo ALT: procurando o teclado de senhas (porta preferida " +
+      String(CONFIG.sko12_port || "COM11") + "; se ela tiver sumido do Windows, " +
+      "o agente detecta automaticamente outra porta COM USB, a " +
+      String(CONFIG.sko12_baud_rate || 9600) + " bps).");
     setTimeout(function () {
       responder({ ok: false, error: "serial_sem_confirmacao",
         message: sko12SerialError || "O leitor do teclado ainda nao confirmou a abertura da porta. O agente continua tentando sozinho, com intervalos maiores." });
@@ -997,17 +1011,24 @@ function sko12IniciarSerial(callback) {
       if (sko12SerialChild === child) sko12SerialChild = null;
       var estavaAberto = sko12SerialAberto;
       sko12SerialAberto = false;
+      sko12SerialPortaAtual = null;
       if (sko12Modo !== "alt") return;
       sko12SerialTentativas += 1;
       /* Espera crescente (5s, 10s, 20s, 40s, ate 60s): sem loop apertado
        * enchendo a janela preta nem pesando no computador da recepcao. */
       var esperaSeg = Math.min(60, 5 * Math.pow(2, sko12SerialTentativas - 1));
       sko12SerialProximaTentativa = Date.now() + esperaSeg * 1000;
-      sko12SerialError = estavaAberto
+      sko12SerialError = sko12SerialSemPorta
+        ? "Nenhuma porta serial do teclado foi encontrada no Windows: a porta " +
+          String(CONFIG.sko12_port || "COM11") + " sumiu e nenhuma outra porta COM USB respondeu" +
+          (sko12SerialDetalhe ? " (" + sko12SerialDetalhe + ")" : "") +
+          ". Confira primeiro o cabo USB do SKO-12, bem encaixado no teclado e no computador. " +
+          "O agente procura de novo sozinho em " + esperaSeg + "s e detecta a porta nova automaticamente quando o cabo voltar."
+        : estavaAberto
         ? "A leitura do teclado SKO-12 parou (codigo " + code + "). O agente tenta de novo em " + esperaSeg +
           "s. Se continuar, clique em Devolver teclado ao SCA e depois em Usar teclado no ALT."
-        : "Teclado SKO-12 ainda nao assumido: a porta " + String(CONFIG.sko12_port || "COM11") +
-          " nao abriu (codigo " + code + (sko12SerialDetalhe ? "; " + sko12SerialDetalhe : "") +
+        : "Teclado SKO-12 ainda nao assumido: nenhuma porta serial candidata abriu (codigo " + code +
+          (sko12SerialDetalhe ? "; " + sko12SerialDetalhe : "") +
           "). Provavel causa: o programa do teclado do SCA voltou ou outra copia do agente esta segurando a porta. " +
           "O agente tenta de novo em " + esperaSeg + "s; se continuar, feche o SCA, clique em Devolver teclado ao SCA e depois em Usar teclado no ALT.";
       log("SKO-12 modo ALT: " + sko12SerialError);
@@ -1035,6 +1056,8 @@ function sko12ModoSca(callback) {
   sko12SerialProximaTentativa = 0;
   sko12SerialError = null;
   sko12SerialAberto = false;
+  sko12SerialPortaAtual = null;
+  sko12SerialSemPorta = false;
   if (sko12SerialChild && sko12SerialChild.exitCode === null) {
     try { sko12SerialChild.kill(); } catch (e) {}
     sko12SerialChild = null;
