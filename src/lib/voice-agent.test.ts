@@ -123,11 +123,38 @@ describe("campo a campo lendo os rótulos da tela", () => {
     expect(parseVoiceFormCommand("volta na tela inicial")).toEqual({ kind: "voltar-inicio" });
     expect(parseVoiceFormCommand("entra no botão mensagens")).toEqual({ kind: "clicar-botao", label: "mensagens" });
     expect(parseVoiceFormCommand("próximo campo")).toEqual({ kind: "proximo-campo" });
+    // "próximo" sozinho, lendo os campos, também avança.
+    expect(parseVoiceFormCommand("próximo")).toEqual({ kind: "proximo-campo" });
+    expect(parseVoiceFormCommand("próxima")).toEqual({ kind: "proximo-campo" });
+    expect(parseVoiceFormCommand("excluir")).toEqual({ kind: "excluir" });
+    expect(parseVoiceFormCommand("apagar a mensalidade")).toEqual({ kind: "excluir" });
     expect(parseVoiceIntent("volta na tela inicial")).toEqual({ kind: "inicio" });
     expect(parseVoiceIntent("entra em contas a pagar")).toMatchObject({ kind: "abrir", path: "/pagar" });
     // Mensagens/Música são botões do cabeçalho: abre clicando pelo nome.
     expect(parseVoiceIntent("abre mensagens")).toEqual({ kind: "clicar-botao", label: "mensagens" });
     expect(parseVoiceIntent("abre música")).toEqual({ kind: "clicar-botao", label: "musica" });
     expect(parseVoiceIntent("libera a catraca")).toEqual({ kind: "liberar-catraca" });
+  });
+});
+
+describe("valor e data falados (planos e matrículas)", () => {
+  it("valor por extenso e com centavos", async () => {
+    const { spokenMoney } = await import("./voice-agent");
+    expect(spokenMoney("setenta")).toBe("70,00");
+    expect(spokenMoney("setenta reais")).toBe("70,00");
+    expect(spokenMoney("cinquenta e nove e noventa")).toBe("59,90");
+    expect(spokenMoney("cinquenta e quatro noventa")).toBe("54,90");
+    expect(spokenMoney("cento e vinte")).toBe("120,00");
+    expect(spokenMoney("54,90")).toBe("54,90");
+    expect(spokenMoney("dez")).toBe("10,00");
+  });
+
+  it("data de início/vencimento falada", async () => {
+    const { parseVoiceDateValue } = await import("./voice-agent");
+    const today = new Date(2026, 11, 18);
+    expect(parseVoiceDateValue("hoje", today)).toBe("2026-12-18");
+    expect(parseVoiceDateValue("amanhã", today)).toBe("2026-12-19");
+    expect(parseVoiceDateValue("dezoito de dezembro de dois mil e vinte e sete", today)).toBe("2027-12-18");
+    expect(parseVoiceDateValue("18/01/2028", today)).toBe("2028-01-18");
   });
 });

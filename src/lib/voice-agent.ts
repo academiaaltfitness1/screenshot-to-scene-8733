@@ -208,6 +208,7 @@ export type VoiceFormCommand =
   | { kind: "voltar" }
   | { kind: "proximo-campo" }
   | { kind: "campo-anterior" }
+  | { kind: "excluir" }
   | { kind: "clicar-botao"; label: string }
   | { kind: "corrigir"; draft: VoiceStudentDraft }
   | { kind: "apagar-campo"; field: "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference" | "birth_date" };
@@ -218,13 +219,18 @@ export function parseVoiceFormCommand(raw: string): VoiceFormCommand | null {
   if (!plain) return null;
   if (/^(pode )?(salvar|salva|gravar|grava|confirmar|confirma)( o cadastro| o treino| ai| agora| por favor)?$/.test(plain)) return { kind: "salvar" };
   if (/^(pode )?(cancelar|cancela|descartar|descarta)( o cadastro| o treino| ai| agora| por favor)?$/.test(plain)) return { kind: "cancelar" };
-  if (/^(pode )?(fechar|fecha)( o cadastro| a tela| ai| agora)?$/.test(plain)) return { kind: "fechar" };
+  if (/^(pode )?(fechar|fecha)( o cadastro| a tela| a janela| ai| agora)?$/.test(plain)) return { kind: "fechar" };
+  // "excluir" sozinho (ou apagar o registro/conta) é o botão Excluir da
+  // tela; quem chama pede confirmação antes de apagar de verdade.
+  if (/^(pode )?(excluir|exclui|exclua)( isso| esse| essa| o registro| a conta| a mensalidade| o aluno| ai| agora)?$/.test(plain)) return { kind: "excluir" };
+  if (/^(apagar|apague|remover|remove) (o registro|a conta|a mensalidade|o aluno|essa conta|essa mensalidade)$/.test(plain)) return { kind: "excluir" };
   // "apague" sozinho apaga o campo em que ele está.
   if (/^(apague|apaga|apagar|limpa|limpar|borra)( ai| isso| esse campo| o campo)?$/.test(plain)) return { kind: "apagar-atual" };
   if (/^(volta|voltar|retorna|retornar|vai|ir)( para| pra| na| no)? (a |o )?(tela inicial|inicio|home|painel|tela principal)$/.test(plain)) return { kind: "voltar-inicio" };
   if (/^(volta|voltar|retorna|retornar)$/.test(plain)) return { kind: "voltar" };
-  if (/^(proximo campo|campo seguinte|avanca( o)? campo|seguinte)$/.test(plain)) return { kind: "proximo-campo" };
-  if (/^(campo anterior|volta( o)? campo|anterior)$/.test(plain)) return { kind: "campo-anterior" };
+  // "próximo" sozinho também avança: é como ele fala lendo os campos.
+  if (/^(proximo|proxima|proximo campo|proxima tela|campo seguinte|avanca( o)? campo|avanca|seguinte|passa( o)? campo|vai para o proximo|vai pro proximo)$/.test(plain)) return { kind: "proximo-campo" };
+  if (/^(campo anterior|volta( um| o)? campo|anterior|volta para o anterior)$/.test(plain)) return { kind: "campo-anterior" };
   // "entra no botão mensagens", "clica em salvar", "aperta o botão liberar catraca"
   const button = text.match(/^(?:entra|clica|clicar|aperta|apertar|pressiona|pressionar|toca|tocar|abre|abrir)\s+(?:no|na|em|o|a)?\s*bot[ãa]o\s+(.+)$/i)
     ?? text.match(/^(?:clica|clicar|aperta|apertar|pressiona|pressionar|toca|tocar)\s+(?:no|na|em|o|a)\s+(.+)$/i);
@@ -666,4 +672,70 @@ export function voiceValueForField(
       return draft.address ? draft : { address: titleCase(value) };
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Valor e data falados para qualquer campo da tela (planos/matrículas:
+// "valor setenta", "valor cinquenta e nove e noventa", "início hoje",
+// "vencimento dezoito de janeiro de dois mil e vinte e sete").
+// ---------------------------------------------------------------------------
+
+/** "setenta" -> "70,00"; "cinquenta e nove e noventa" -> "59,90";
+ *  "54,90" -> "54,90"; "cento e vinte" -> "120,00". */
+export function spokenMoney(raw: string): string | null {
+  const plain = stripAccents(raw.toLowerCase())
+    .replace(/r\$/g, " ")
+    .replace(/\b(reais|real)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!plain) return null;
+  const numeric = plain.match(/^(\d+)(?:[.,](\d{1,2}))?$/);
+  if (numeric) {
+    const cents = (numeric[2] ?? "0").padEnd(2, "0");
+    return `${Number(numeric[1])},${cents}`;
+  }
+  const hasCentavos = /\bcentavos?\b/.test(plain);
+  const clean = plain.replace(/\bcentavos?\b/g, " ").replace(/\s+/g, " ").trim();
+  // Centavos falados: "cinquenta e nove e noventa", "setenta e cinco
+  // e cinquenta centavos", "cinquenta e nove noventa".
+  const tens = "(vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa)";
+  const centavosMatch =
+    clean.match(new RegExp(`^(.+?) e (${tens}(?: e (?:um|dois|tres|quatro|cinco|seis|sete|oito|nove))?)$`)) ??
+    clean.match(new RegExp(`^(.+?) (${tens})$`));
+  if (centavosMatch && (hasCentavos || new RegExp(`\\b${tens}\\b`).test(centavosMatch[1]))) {
+    const reais = spokenNumber(centavosMatch[1]);
+    const cents = spokenNumber(centavosMatch[2]);
+    if (reais != null && cents != null && cents < 100) {
+      return `${reais},${String(cents).padStart(2, "0")}`;
+    }
+  }
+  const whole = spokenNumber(clean);
+  if (whole != null) return `${whole},00`;
+  return null;
+}
+
+/** Data falada para campo de data qualquer (início, vencimento):
+ *  "hoje", "amanhã", "ontem", "18/12/2026",
+ *  "dezoito de dezembro de dois mil e vinte e seis". */
+export function parseVoiceDateValue(raw: string, today = new Date()): string | null {
+  const plain = stripAccents(raw.toLowerCase()).replace(/[.,;:!?]/g, " ").replace(/\s+/g, " ").trim();
+  const iso = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  if (plain === "hoje") return iso(today);
+  if (plain === "amanha") { const d = new Date(today); d.setDate(d.getDate() + 1); return iso(d); }
+  if (plain === "ontem") { const d = new Date(today); d.setDate(d.getDate() - 1); return iso(d); }
+  const numeric = plain.match(/(\d{1,2})[/\s-](\d{1,2})[/\s-](\d{2,4})/);
+  const build = (day: number | null, month: number | null, year: number | null) => {
+    if (!day || !month || !year || day < 1 || day > 31 || month < 1 || month > 12) return null;
+    const y = year < 100 ? 2000 + year : year;
+    if (y < 1900 || y > 2100) return null;
+    return `${y}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  };
+  if (numeric) return build(Number(numeric[1]), Number(numeric[2]), Number(numeric[3]));
+  const parts = plain.split(/\s+d[eo]\s+/).map((part) => part.trim()).filter(Boolean);
+  if (parts.length === 3) {
+    const month = MONTHS[parts[1]] ?? spokenNumber(parts[1]);
+    return build(spokenNumber(parts[0]), month, spokenNumber(parts[2]));
+  }
+  return null;
 }

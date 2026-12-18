@@ -8,7 +8,7 @@ import { parseVoiceFormCommand, parseVoiceIntent, parseVoiceStudentRegistration 
 import { todayISO } from "@/lib/access";
 import { brl, errMsg, fmtDate } from "@/lib/format";
 import { releaseTurnstileSmart } from "@/lib/turnstile-release";
-import { clickVoiceButton } from "@/lib/voice-dom";
+import { clickVoiceButton, handleVoiceOnScreen, type VoiceScreenResult } from "@/lib/voice-dom";
 import { openStudentScreen } from "@/lib/tela-aluno";
 
 // Agente de voz do administrador, SEM tela preta: uma barrinha flutuante
@@ -42,7 +42,10 @@ function addDaysISO(days: number): string {
 
 const EXAMPLES = [
   "Faça um cadastro (abre na hora; fale o campo e o valor: “nome do aluno…”, “CPF…”, “data de nascimento…”, “telefone…”) ",
-  "Apague (limpa o campo) / Salva / Cancela / Volta na tela inicial",
+  "Em qualquer tela, fale o que está vendo: “modalidade musculação”, “plano mensal”, “valor setenta”",
+  "Próximo / Volta (anda pelos campos) · Salva / Cancela / Excluir / nome do botão (“matrícula”, “lançar”)",
+  "O que tem na tela? (lista os campos e botões que dá para falar)",
+  "Apague (limpa o campo) / Volta na tela inicial",
   "Entra no botão mensagens (clica no botão pelo nome)",
   "Quem está vencendo daqui a três dias? / Quem vence amanhã?",
   "Quem está inadimplente?",
@@ -125,6 +128,28 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
   const dispatchForm = (text: string, interim = false) =>
     window.dispatchEvent(new CustomEvent("alt-voice-student-form", { detail: { type: "dictate", text, interim } }));
 
+  // Comando sobre a tela aberta: campo/botão pelo nome, próximo, volta,
+  // salvar, cancelar, excluir (com confirmação). Mostra na barrinha.
+  async function applyScreenVoice(text: string, interim = false): Promise<boolean> {
+    const result: VoiceScreenResult = await handleVoiceOnScreen(text, { interim });
+    if (!result.handled) return false;
+    if (result.rows) show(result.title ?? "Nesta tela", result.rows);
+    if (result.confirm) {
+      show(result.title ?? "Confirmar?", []);
+      setConfirm({
+        label: result.confirm.label,
+        description: result.confirm.description,
+        run: () => {
+          result.confirm?.run();
+          clearPanel();
+          setStatus("Feito. Confira na tela.");
+        },
+      });
+    }
+    if (result.status) setStatus(result.status);
+    return true;
+  }
+
   function handleInterim(text: string) {
     setHeard(text);
     // Autonomia instantânea: assim que ele fala, já troca de tela, já
@@ -152,7 +177,29 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       return;
     }
     if (modeRef.current === "treino") return;
+    // Tela aberta manda: "próximo", "volta", "salva", "cancela" e o nome
+    // do campo executam já na fala parcial, uma vez só por fala.
+    const plainInterim = text.trim().toLowerCase();
+    if (/^(próximo|proximo|próxima|proxima|seguinte|volta|voltar|anterior|salva|salvar|cancela|cancelar|fecha|fechar)$/.test(plainInterim)) {
+      const key = `interim:tela:${plainInterim}`;
+      if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
+      interimDoneRef.current = { key, at: Date.now() };
+      void applyScreenVoice(text, true).then((handled) => {
+        if (!handled && (plainInterim === "volta" || plainInterim === "voltar")) void handle(text);
+      });
+      return;
+    }
     const intent = parseVoiceIntent(text);
+    // Nome do campo falado já foca nele na fala parcial ("modalidade…",
+    // "valor…"); o valor entra quando a frase fecha.
+    if (intent.kind === "desconhecido") {
+      const key = `interim:campo:${text.trim().toLowerCase()}`;
+      if (interimDoneRef.current.key !== key) {
+        interimDoneRef.current = { key, at: Date.now() };
+        void applyScreenVoice(text, true);
+      }
+      return;
+    }
     const instant = ["cadastro-aluno", "treino", "abrir", "inicio", "voltar", "clicar-botao", "liberar-catraca"].includes(intent.kind);
     if (instant) {
       const key = `interim:${intent.kind}:${text.trim().toLowerCase()}`;
@@ -223,17 +270,28 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       setMode("geral");
     }
 
-    // Fora de formulário: "apague" limpa o resultado; "salva"/"cancela"
-    // clicam no botão visível com esse nome, na hora.
-    if (formCommand?.kind === "apagar-atual") {
-      clearPanel();
-      setStatus("Apaguei o resultado.");
+    // Fora de formulário, a tela aberta manda: "próximo" e "volta" andam
+    // pelos campos visíveis; "salva"/"cancela"/"fecha"/"excluir" clicam
+    // no botão da tela pelo nome (excluir pede confirmação). "Apague"
+    // limpa o campo em que ele está; sem campo, limpa o resultado.
+    if (
+      formCommand &&
+      ["proximo-campo", "campo-anterior", "salvar", "cancelar", "fechar", "excluir", "apagar-atual"].includes(formCommand.kind)
+    ) {
+      const key = `interim:tela:${text.trim().toLowerCase()}`;
+      if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
+      if (await applyScreenVoice(text)) return;
+      if (formCommand.kind === "apagar-atual") {
+        clearPanel();
+        setStatus("Apaguei o resultado.");
+      }
       return;
     }
-    if (formCommand?.kind === "salvar" || formCommand?.kind === "cancelar") {
-      const clicked = clickVoiceButton(formCommand.kind === "salvar" ? "salvar" : "cancelar");
-      setStatus(clicked ? `Cliquei em “${clicked}”.` : "Não achei esse botão nesta tela.");
-      return;
+    if (formCommand?.kind === "voltar") {
+      // Com janela/campo aberto, "volta" é o campo anterior; senão, tela.
+      const key = `interim:tela:${text.trim().toLowerCase()}`;
+      if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
+      if (await applyScreenVoice(text)) return;
     }
 
     const intent = parseVoiceIntent(text);
@@ -471,9 +529,14 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           setStatus("Sumidos na caixinha.");
           break;
         }
-        default:
-          show("Não entendi", [{ title: `Ouvi: “${text}”`, detail: "Fale “ajuda” para ver exemplos." }]);
-          setStatus("Não entendi. Fale “ajuda” para exemplos.");
+        default: {
+          // Antes do "não entendi": a fala pode ser o campo, o botão ou a
+          // aba que ele está vendo ("modalidade musculação", "valor
+          // setenta", "matrícula", "lançar", "o que tem na tela").
+          if (await applyScreenVoice(text)) break;
+          show("Não entendi", [{ title: `Ouvi: “${text}”`, detail: "Fale o nome do campo ou do botão que está na tela, ou “ajuda”." }]);
+          setStatus("Não entendi. Fale o campo/botão da tela, ou “ajuda”.");
+        }
       }
     } catch (e) {
       toast.error(errMsg(e));

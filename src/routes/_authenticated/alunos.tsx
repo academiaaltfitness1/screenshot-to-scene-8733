@@ -40,7 +40,7 @@ import {
   VOICE_FIELD_LABELS, type VoiceAddressPart, type VoiceStudentDraft,
   type VoiceStudentField,
 } from "@/lib/voice-agent";
-import { clickVoiceButton } from "@/lib/voice-dom";
+import { clickVoiceButton, handleVoiceOnScreen, voiceScreenMatches } from "@/lib/voice-dom";
 
 export const Route = createFileRoute("/_authenticated/alunos")({
   validateSearch: z.object({ id: z.string().optional(), enroll: z.boolean().optional() }),
@@ -554,6 +554,13 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
   const explicitFieldRef = useRef(false);
   const pendingBirthRef = useRef("");
   const executedCommandRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
+  // Exclusão pedida por voz aguardando "confirma"/"cancela" falado.
+  const pendingVoiceConfirmRef = useRef<{ run: () => void; expires: number } | null>(null);
+
+  function armVoiceConfirm(run: () => void) {
+    pendingVoiceConfirmRef.current = { run, expires: Date.now() + 30000 };
+    voiceStatus("Diga “confirma” para excluir, ou “cancela”.");
+  }
   const fRef = useRef(f);
   fRef.current = f;
   const saveRef = useRef(save);
@@ -673,13 +680,29 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
 
   function handleVoicePhrase(text: string, interim = false) {
     if (professor) return;
+    const pendingConfirm = pendingVoiceConfirmRef.current;
+    if (pendingConfirm && !interim) {
+      const said = text.trim().toLowerCase();
+      if (/^(confirma|confirmar|pode|sim)$/.test(said) && Date.now() < pendingConfirm.expires) {
+        pendingVoiceConfirmRef.current = null;
+        pendingConfirm.run();
+        voiceStatus("Excluído. Confira na tela.");
+        return;
+      }
+      if (/^(cancela|cancelar)$/.test(said)) {
+        pendingVoiceConfirmRef.current = null;
+        voiceStatus("Exclusão cancelada.");
+        return;
+      }
+      if (Date.now() >= pendingConfirm.expires) pendingVoiceConfirmRef.current = null;
+    }
     // O comando que abriu a tela não é dado do aluno.
     if (isStudentRegistrationCommand(text) && !parseVoiceFieldFocus(text)) return;
     const command = parseVoiceFormCommand(text);
 
     // Comandos executam NA HORA, já na fala parcial, uma vez só por fala
     // (a frase final igual, logo depois, não repete a ação).
-    const instantKinds = ["salvar", "cancelar", "fechar", "apagar-atual", "voltar-inicio", "voltar", "proximo-campo", "campo-anterior", "clicar-botao", "apagar-campo"];
+    const instantKinds = ["salvar", "cancelar", "fechar", "apagar-atual", "voltar-inicio", "voltar", "proximo-campo", "campo-anterior", "clicar-botao", "apagar-campo", "excluir"];
     if (command && instantKinds.includes(command.kind)) {
       const key = `${command.kind}:${command.kind === "clicar-botao" ? command.label : command.kind === "apagar-campo" ? command.field : voiceFieldRef.current}`;
       const now = Date.now();
@@ -710,8 +733,11 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
         return;
       }
       if (command.kind === "voltar") {
-        window.dispatchEvent(new CustomEvent("alt-voice-student-form-result", { detail: { status: "cancelled" } }));
-        onClose();
+        // "Volta" é o par do "próximo": campo anterior, sem fechar nem
+        // perder o que já foi ditado. Fechar é "cancela"/"fecha".
+        const idx = VOICE_FIELD_ORDER.indexOf(voiceFieldRef.current);
+        const prev = VOICE_FIELD_ORDER[(idx - 1 + VOICE_FIELD_ORDER.length) % VOICE_FIELD_ORDER.length];
+        focusVoiceField(prev);
         return;
       }
       if (command.kind === "apagar-atual") {
@@ -728,6 +754,15 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
         const idx = VOICE_FIELD_ORDER.indexOf(voiceFieldRef.current);
         const next = VOICE_FIELD_ORDER[(idx + (command.kind === "proximo-campo" ? 1 : -1) + VOICE_FIELD_ORDER.length) % VOICE_FIELD_ORDER.length];
         focusVoiceField(next);
+        return;
+      }
+      if (command.kind === "excluir") {
+        // Botão Excluir que está na tela (mensalidade, aluno): a própria
+        // tela pede a confirmação, e "confirma" por voz confirma nela.
+        void handleVoiceOnScreen(text).then((result) => {
+          voiceStatus(result.status ?? "Não achei o botão Excluir nesta tela.");
+          if (result.confirm) armVoiceConfirm(result.confirm.run);
+        });
         return;
       }
       if (command.kind === "clicar-botao") {
@@ -774,6 +809,19 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
     const draft = parseVoiceStudentRegistration(text);
     if (Object.keys(draft).length) {
       applyVoiceDraft(draft);
+      return;
+    }
+
+    // O que ele está vendo manda: aba ("matrícula", "pagamentos"), botão
+    // ("lançar", "alterar", "renovar") e campo fora do cadastro
+    // ("modalidade", "plano", "valor") obedecem pelo nome falado.
+    if (!interim && voiceScreenMatches(text, { skipStudentFields: true })) {
+      void handleVoiceOnScreen(text, { skipStudentFields: true, allowFocusedValue: false }).then((result) => {
+        if (result.handled) {
+          voiceStatus(result.status ?? "Feito. Confira na tela.");
+          if (result.confirm) armVoiceConfirm(result.confirm.run);
+        }
+      });
       return;
     }
 
