@@ -97,6 +97,9 @@ function Registrar([string]$msg) {
  try { Add-Content -LiteralPath $LogPath -Value ("["+(Get-Date -Format "dd/MM/yyyy, HH:mm:ss")+"] "+$msg) } catch {}
 }
 # Leitura simples, como a que ja funcionava: abre UMA porta so por vez.
+# ATENCAO: este script vive num template literal do TypeScript; barra
+# invertida de regex (\d, \D) some na geracao e quebra o PowerShell
+# (foi o erro "converter COM3" da versao 31/32). Use [0-9] e [^0-9].
 # 1) Porta ja identificada pela digitacao fisica (sko12-porta.txt), a
 #    preferida (COM11) ou a unica USB-serial clara: usa direto, como antes.
 # 2) Se a COM11 sumiu e restaram portas sem identificacao clara (ex.:
@@ -110,15 +113,15 @@ $nomes = @([System.IO.Ports.SerialPort]::GetPortNames())
 $descricoes = @{}
 try {
  Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Ports'" -ErrorAction SilentlyContinue | ForEach-Object {
-  if ($_.Name -match '\((COM\d+)\)') {
-   $descricoes[$Matches[1]] = (($_.Name,$_.Description,$_.Manufacturer,$_.PNPDeviceID) -join " ")
+  if ($_.Name -match 'COM[0-9]+') {
+   $descricoes[$Matches[0]] = (($_.Name,$_.Description,$_.Manufacturer,$_.PNPDeviceID) -join " ")
   }
  }
 } catch {}
 $arquivoPorta = Join-Path $PSScriptRoot "sko12-porta.txt"
 $portaSalva = ""
 try { $portaSalva = (Get-Content -LiteralPath $arquivoPorta -Raw -ErrorAction SilentlyContinue).Trim().ToUpper() } catch {}
-$semBluetooth = @($nomes | Where-Object { [string]$descricoes[$_] -notmatch 'Bluetooth' } | Sort-Object { [int]($_ -replace '\D','') })
+$semBluetooth = @($nomes | Where-Object { [string]$descricoes[$_] -notmatch 'Bluetooth' } | Sort-Object { [int]($_ -replace '[^0-9]','') })
 $usb = @($semBluetooth | Where-Object { [string]$descricoes[$_] -match 'USB|CH340|CH341|CP210|FTDI|Prolific|Silicon Labs' })
 $direta = $null
 if ($portaSalva -and ($nomes -contains $portaSalva)) { $direta = $portaSalva }
@@ -421,7 +424,7 @@ Abra no navegador deste computador:  http://localhost:${c.porta_local}/status
 }
 
 /** Versao do agente que abre o scaTeclado.exe do SCA; igual ao AGENT_BUILD do agente-henry.js. */
-export const AGENT_BUILD = "sko12-serial-32";
+export const AGENT_BUILD = "sko12-serial-33";
 
 function agentBuildNumber(build: unknown): number | null {
   if (typeof build !== "string") return null;

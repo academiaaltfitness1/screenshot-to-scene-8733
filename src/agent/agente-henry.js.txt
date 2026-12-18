@@ -30,7 +30,7 @@ var QR_REPLAY_FILE = path.join(DIR, "qr-ultimos-usos.json");
 var ACCESS_DAY_FILE = path.join(DIR, "acessos-dia.json");
 var ACCESS_CONFIG_FILE = path.join(DIR, "acessos-config.json");
 // Identifica a versao do agente para a tela Catraca avisar quando uma copia antiga ainda esta aberta.
-var AGENT_BUILD = "sko12-serial-32";
+var AGENT_BUILD = "sko12-serial-33";
 
 var cache = { settings: null, students: [] };
 var queue = [];
@@ -41,7 +41,9 @@ var online = false;
 function log() {
   var line = "[" + new Date().toLocaleString("pt-BR") + "] " + Array.prototype.slice.call(arguments).join(" ");
   console.log(line);
-  try { fs.appendFileSync(LOG_FILE, line + "\r\n"); } catch (e) {}
+  // Log assincrono: gravar sincrono segurava o clique de liberar catraca,
+  // ainda mais com o agente.log grande apos os loops de erro do teclado.
+  try { fs.appendFile(LOG_FILE, line + "\r\n", function () {}); } catch (e) {}
 }
 function readJson(file, fallback) { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { return fallback; } }
 function writeJson(file, data) { try { fs.writeFileSync(file, JSON.stringify(data)); } catch (e) { log("Erro ao gravar", file, e.message); } }
@@ -305,8 +307,9 @@ function frame(text) {
 }
 function send(text) {
   if (!socket || socket.destroyed) { log("Catraca desconectada - comando nao enviado:", text); return false; }
-  log(">> catraca:", text);
+  // Comando na rede PRIMEIRO, log depois: liberar tem que ser instantaneo.
   socket.write(frame(text));
+  log(">> catraca:", text);
   return true;
 }
 function clean(msg) {
