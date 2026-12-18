@@ -634,6 +634,8 @@ function StudentPaymentsTab({
   const today = todayISO();
   const [action, setAction] = useState<PaymentAction>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Caixinhas para marcar varias mensalidades e excluir de uma vez.
+  const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(new Set());
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["student-receivables", studentId],
     queryFn: async () => {
@@ -643,6 +645,24 @@ function StudentPaymentsTab({
         .eq("student_id", studentId)
         .order("due_date", { ascending: true })
         .limit(240);
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  // Matricula ativa para mostrar ate quando vai o plano, sem o cliente
+  // precisar perguntar: validade e data de bloqueio sem renovar.
+  const { data: activeEnrollment } = useQuery({
+    queryKey: ["student-active-enrollment", studentId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("enrollments")
+        .select("*")
+        .eq("student_id", studentId)
+        .eq("status", "ativa")
+        .order("end_date", { ascending: false })
+        .limit(1)
+        .maybeSingle();
       if (error) throw error;
       return data;
     },
@@ -662,6 +682,18 @@ function StudentPaymentsTab({
   // as ações ficam nas Operações embaixo, sobre a linha selecionada.
   const nextOpen = useMemo(() => rows.find((r) => !r.paid_at) ?? null, [rows]);
   const selected = rows.find((r) => r.id === selectedId) ?? nextOpen ?? rows[rows.length - 1] ?? null;
+  const checkedRows = rows.filter((r) => checkedIds.has(r.id));
+  const allChecked = rows.length > 0 && checkedRows.length === rows.length;
+  const toggleChecked = (id: string) =>
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAllChecked = () =>
+    setCheckedIds(allChecked ? new Set() : new Set(rows.map((r) => r.id)));
+  const isAnnualPlan = !!activeEnrollment && /anual/i.test(activeEnrollment.plan_name);
 
   useEffect(() => {
     if (selected) {
@@ -687,19 +719,32 @@ function StudentPaymentsTab({
   // Excluir igual ao padrão do Contas a Receber/Pagar: confirmação mostrando
   // aluno, conta, data e valor; só para quem tem permissão financeira.
   const remove = async () => {
-    if (!selected || !canFinance) return;
+    if (!canFinance) return;
+    // Com caixinhas marcadas, exclui todas de uma vez; sem nenhuma marcada,
+    // exclui a linha selecionada, como antes.
+    const targets = checkedRows.length > 0 ? checkedRows : selected ? [selected] : [];
+    if (targets.length === 0) return;
+    const list = targets
+      .map((r) => `• ${r.description} — ${fmtDate(r.due_date)} (${brl(r.amount)})${r.paid_at ? " — PAGA" : ""}`)
+      .join("\n");
     if (
       !confirm(
-        `Excluir a conta "${studentName} — ${selected.description}" de ${fmtDate(selected.due_date)} (${brl(selected.amount)})?`,
+        targets.length === 1
+          ? `Excluir a conta "${studentName} — ${targets[0].description}" de ${fmtDate(targets[0].due_date)} (${brl(targets[0].amount)})?`
+          : `Excluir ${targets.length} mensalidades de ${studentName} de uma vez?\n\n${list}`,
       )
     )
       return;
-    const { error } = await supabase.from("receivables").delete().eq("id", selected.id);
+    const { error } = await supabase
+      .from("receivables")
+      .delete()
+      .in("id", targets.map((r) => r.id));
     if (error) {
       toast.error(errMsg(error));
       return;
     }
-    toast.success("Conta excluída");
+    toast.success(targets.length === 1 ? "Conta excluída" : `${targets.length} mensalidades excluídas`);
+    setCheckedIds(new Set());
     setSelectedId(null);
     setAction(null);
     invalidateStudentFinance(qc, studentId);
@@ -737,7 +782,32 @@ function StudentPaymentsTab({
             Próxima em aberto: <strong className="text-foreground">{fmtDate(nextOpen.due_date)}</strong>
           </span>
         )}
+        {checkedRows.length > 0 && (
+          <span>
+            <strong>{checkedRows.length}</strong> marcada(s) para excluir{" "}
+            <button type="button" className="underline" onClick={() => setCheckedIds(new Set())}>
+              limpar
+            </button>
+          </span>
+        )}
       </div>
+      {activeEnrollment && (
+        <div className="rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-[13px] leading-snug">
+          <strong>{activeEnrollment.plan_name}</strong> — plano válido até{" "}
+          <strong>{fmtDate(activeEnrollment.end_date)}</strong>: treina até essa data.
+          {isAnnualPlan ? (
+            <>
+              {" "}Sem renovar, fica bloqueado a partir de{" "}
+              <strong>{fmtDate(addMonthsSameDayISO(activeEnrollment.end_date, 1))}</strong> e precisa renovar o plano.
+            </>
+          ) : nextOpen ? (
+            <>
+              {" "}Próxima mensalidade em aberto: <strong>{fmtDate(nextOpen.due_date)}</strong> ({brl(nextOpen.amount)}),
+              pronta para dar baixa quando pagar.
+            </>
+          ) : null}
+        </div>
+      )}
 
       {action && (
         <StudentPaymentForm
@@ -754,6 +824,14 @@ function StudentPaymentsTab({
         <table className={`${grid.table} min-w-[820px] text-[13px] leading-tight [&_td]:px-2.5 [&_td]:py-1 [&_th]:px-2.5 [&_th]:py-1.5`}>
           <thead className={grid.thead}>
             <tr>
+              <th className={`${grid.th} w-10 text-center`}>
+                <Checkbox
+                  checked={allChecked}
+                  onCheckedChange={toggleAllChecked}
+                  aria-label="Marcar todas as mensalidades"
+                  title="Marcar todas"
+                />
+              </th>
               <th className={grid.th}>Histórico</th>
               <th className={`${grid.th} whitespace-nowrap`}>Vencimento</th>
               <th className={`${grid.th} text-right`}>Valor</th>
@@ -765,9 +843,9 @@ function StudentPaymentsTab({
             </tr>
           </thead>
           <tbody>
-            {isLoading && <EmptyRow cols={8} text="Carregando…" />}
+            {isLoading && <EmptyRow cols={9} text="Carregando…" />}
             {!isLoading && rows.length === 0 && (
-              <EmptyRow cols={8} text="Nenhuma mensalidade lançada para este aluno. Use Lançar nas Operações." />
+              <EmptyRow cols={9} text="Nenhuma mensalidade lançada para este aluno. Use Lançar nas Operações." />
             )}
             {rows.map((r) => {
               const overdue = !r.paid_at && r.due_date < today;
@@ -781,6 +859,14 @@ function StudentPaymentsTab({
                   title="Clique para selecionar; dois cliques para alterar"
                   className={`${grid.tr} cursor-pointer ${isSel ? "bg-primary/15" : ""} ${overdue ? "font-semibold text-destructive" : ""}`}
                 >
+                  <td className={`${grid.td} text-center`} onClick={(e) => e.stopPropagation()}>
+                    <Checkbox
+                      checked={checkedIds.has(r.id)}
+                      onCheckedChange={() => toggleChecked(r.id)}
+                      aria-label={`Marcar mensalidade de ${fmtDate(r.due_date)} para excluir`}
+                      className="h-5 w-5"
+                    />
+                  </td>
                   <td className={grid.td}>{r.description}</td>
                   <td className={`${grid.td} whitespace-nowrap`}>{fmtDate(r.due_date)}</td>
                   <td className={`${grid.td} whitespace-nowrap text-right`}>{brl(r.amount)}</td>
@@ -806,8 +892,14 @@ function StudentPaymentsTab({
         <Button size="sm" variant="outline" disabled={!selected} onClick={() => selected && setAction({ type: "edit", r: selected })}>
           <Pencil /> Alterar
         </Button>
-        <Button size="sm" variant="outline" disabled={!selected || !canFinance} onClick={() => void remove()}>
-          <Trash2 className="text-destructive" /> Excluir
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={(!selected && checkedRows.length === 0) || !canFinance}
+          onClick={() => void remove()}
+        >
+          <Trash2 className="text-destructive" />{" "}
+          {checkedRows.length > 1 ? `Excluir ${checkedRows.length} marcadas` : "Excluir"}
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -835,8 +927,9 @@ function StudentPaymentsTab({
       </div>
       <p className="text-[11px] leading-tight text-muted-foreground">
         A próxima mensalidade em aberto já vem selecionada: em Mais opções, Baixar pagamento confirma o recebimento,
-        lança no caixa aberto e deixa a do mês seguinte pronta. Lançar é manual, uma por vez; repetir todo mês só se
-        marcar no lançamento. Vencida fica em vermelho.
+        lança no caixa aberto e deixa a do mês seguinte lançada em aberto, pronta para a próxima baixa. Para excluir
+        várias de uma vez, marque as caixinhas (ou a do topo, para todas) e clique em Excluir. Plano anual lança os
+        12 meses de uma vez, podendo já constar todos pagos. Vencida fica em vermelho.
       </p>
     </div>
   );
@@ -863,6 +956,8 @@ function StudentPaymentForm({
   const [due, setDue] = useState(existing?.due_date ?? suggestion.due);
   const [repeatMonthly, setRepeatMonthly] = useState(false);
   const [repeatMonths, setRepeatMonths] = useState("12");
+  const [annualPlan, setAnnualPlan] = useState(false);
+  const [allPaid, setAllPaid] = useState(false);
   const [isPaid, setIsPaid] = useState(isReceive || !!existing?.paid_at);
   const [paidDate, setPaidDate] = useState(existing?.paid_at ? existing.paid_at.slice(0, 10) : todayISO());
   const [paidValue, setPaidValue] = useState(
@@ -920,19 +1015,47 @@ function StudentPaymentForm({
         }
         return { n: 1, inCash, nextDue };
       }
-      const n = repeatMonthly ? Math.max(2, Math.min(36, Number(repeatMonths) || 12)) : 1;
+      const n = annualPlan ? 12 : repeatMonthly ? Math.max(2, Math.min(36, Number(repeatMonths) || 12)) : 1;
       const rows = Array.from({ length: n }, (_, i) => ({
         ...base,
         due_date: addMonthsSameDayISO(due, i),
-        // Só a primeira nasce recebida; as repetições ficam em aberto.
-        paid_at: i === 0 ? base.paid_at : null,
-        paid_amount: i === 0 ? base.paid_amount : null,
-        payment_method: i === 0 ? base.payment_method : null,
+        // Plano anual/repetido: todas pagas se marcar; senao so a primeira
+        // nasce recebida e as demais ficam em aberto.
+        paid_at: i === 0 || (allPaid && isPaid) ? base.paid_at : null,
+        paid_amount: i === 0 || (allPaid && isPaid) ? base.paid_amount : null,
+        payment_method: i === 0 || (allPaid && isPaid) ? base.payment_method : null,
       }));
       const { error } = await supabase.from("receivables").insert(rows);
       if (error) throw error;
-      const inCash = isPaid ? await recordCash("entrada", paid!, method, cashDesc) : null;
-      return { n, inCash, nextDue: null as string | null };
+      // Mensalista: baixou a deste mes, a do mes seguinte ja fica lancada
+      // em aberto, pronta para dar baixa quando o Pix chegar.
+      let nextDue: string | null = null;
+      if (n === 1 && isPaid && leaveNext) {
+        const candidate = addMonthsSameDayISO(due, 1);
+        const { data: exists, error: existsErr } = await supabase
+          .from("receivables")
+          .select("id")
+          .eq("student_id", studentId)
+          .eq("due_date", candidate)
+          .limit(1);
+        if (existsErr) throw existsErr;
+        if (!exists?.length) {
+          nextDue = candidate;
+          const { error: nextErr } = await supabase.from("receivables").insert({
+            student_id: studentId,
+            description: base.description,
+            amount: value,
+            due_date: nextDue,
+            paid_at: null,
+            paid_amount: null,
+            payment_method: null,
+          });
+          if (nextErr) throw nextErr;
+        }
+      }
+      const cashTotal = allPaid && isPaid && n > 1 ? value * n : paid!;
+      const inCash = isPaid ? await recordCash("entrada", cashTotal, method, cashDesc) : null;
+      return { n, inCash, nextDue };
     },
     onSuccess: ({ n, inCash, nextDue }) => {
       toast.success(
@@ -941,7 +1064,7 @@ function StudentPaymentForm({
             ? "Pagamento baixado e lançado no caixa"
             : "Pagamento baixado (caixa fechado)"
           : n > 1
-            ? `Mensalidade lançada e repetida por ${n} meses`
+            ? `Lançadas ${n} mensalidades${allPaid && isPaid ? ", todas pagas" : ""}`
             : "Mensalidade salva") +
           (nextDue ? `. Próxima mensalidade pronta para baixar: ${fmtDate(nextDue)}` : ""),
       );
@@ -968,21 +1091,62 @@ function StudentPaymentForm({
         </Field>
       </div>
       {!existing && (
-        <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-background/60 px-3 py-2">
-          <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-            <Checkbox checked={repeatMonthly} onCheckedChange={(v) => setRepeatMonthly(v === true)} />
-            Repetir todo mês (lança vários meses de uma vez)
-          </label>
-          {repeatMonthly ? (
-            <label className="flex items-center gap-2 text-sm">
-              por
-              <Input type="number" min={2} max={36} className="h-8 w-20" value={repeatMonths} onChange={(e) => setRepeatMonths(e.target.value)} />
-              meses
+        <div className="grid gap-2 rounded-md border border-border bg-background/60 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+              <Checkbox
+                checked={annualPlan}
+                onCheckedChange={(v) => {
+                  const on = v === true;
+                  setAnnualPlan(on);
+                  if (on) {
+                    setRepeatMonthly(true);
+                    setRepeatMonths("12");
+                    if (desc.trim() === "Mensalidade") setDesc("Plano anual");
+                  }
+                }}
+              />
+              Plano anual (lança os 12 meses)
             </label>
-          ) : (
-            <span className="text-sm text-muted-foreground">
-              Sem marcar, lança uma só neste vencimento; a próxima você lança manualmente ou ela fica pronta ao baixar.
-            </span>
+            <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+              <Checkbox
+                checked={repeatMonthly && !annualPlan}
+                disabled={annualPlan}
+                onCheckedChange={(v) => setRepeatMonthly(v === true)}
+              />
+              Repetir todo mês
+            </label>
+            {repeatMonthly && !annualPlan && (
+              <label className="flex items-center gap-2 text-sm">
+                por
+                <Input type="number" min={2} max={36} className="h-8 w-20" value={repeatMonths} onChange={(e) => setRepeatMonths(e.target.value)} />
+                meses
+              </label>
+            )}
+            {!repeatMonthly && (
+              <span className="text-sm text-muted-foreground">
+                Sem marcar, lança uma só neste vencimento; a próxima fica lançada em aberto ao baixar.
+              </span>
+            )}
+          </div>
+          {(annualPlan || repeatMonthly) && due && (
+            <p className="text-[13px] leading-snug text-muted-foreground">
+              Lança {annualPlan ? 12 : Math.max(2, Math.min(36, Number(repeatMonths) || 12))} mensalidades de{" "}
+              <strong className="text-foreground">{fmtDate(due)}</strong> até{" "}
+              <strong className="text-foreground">
+                {fmtDate(addMonthsSameDayISO(due, (annualPlan ? 12 : Math.max(2, Math.min(36, Number(repeatMonths) || 12))) - 1))}
+              </strong>
+              . Plano válido até{" "}
+              <strong className="text-foreground">
+                {fmtDate(addMonthsSameDayISO(due, annualPlan ? 12 : Math.max(2, Math.min(36, Number(repeatMonths) || 12))))}
+              </strong>
+              {annualPlan && (
+                <>
+                  {" "}(treina até essa data); sem renovar, fica bloqueado a partir de{" "}
+                  <strong className="text-foreground">{fmtDate(addMonthsSameDayISO(due, 13))}</strong>.
+                </>
+              )}
+            </p>
           )}
         </div>
       )}
@@ -1007,13 +1171,19 @@ function StudentPaymentForm({
                 ))}
               </SelectContent>
             </Select>
+            {!existing && (annualPlan || repeatMonthly) && (
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                <Checkbox checked={allPaid} onCheckedChange={(v) => setAllPaid(v === true)} />
+                Todas já pagas ({annualPlan ? "os 12 meses" : "todos os meses"})
+              </label>
+            )}
           </>
         )}
       </div>
-      {existing && !existing.paid_at && (
+      {((existing && !existing.paid_at) || (!existing && !annualPlan && !repeatMonthly)) && (
         <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
           <Checkbox checked={leaveNext} onCheckedChange={(v) => setLeaveNext(v === true)} disabled={!isPaid} />
-          Deixar a próxima mensalidade pronta para baixar (mês seguinte, em aberto)
+          Deixar a próxima mensalidade lançada em aberto (mês seguinte, pronta para dar baixa)
         </label>
       )}
       <div className="flex flex-wrap justify-end gap-2">
@@ -1075,7 +1245,9 @@ function StudentEnrollmentTab({ studentId, onEnroll }: { studentId: string; onEn
         <span>
           Situação:{" "}
           <strong className={active ? "text-success" : "text-destructive"}>
-            {active ? `Ativa — ${active.modality}, vence ${fmtDate(active.end_date)}` : "Sem matrícula ativa"}
+            {active
+              ? `Ativa — ${active.modality} · ${active.plan_name} válido até ${fmtDate(active.end_date)}${/anual/i.test(active.plan_name) ? ` · sem renovar, bloqueia a partir de ${fmtDate(addMonthsSameDayISO(active.end_date, 1))}` : ""}`
+              : "Sem matrícula ativa"}
           </strong>
         </span>
         <Button size="sm" variant="accent" className="ml-auto" onClick={onEnroll}>

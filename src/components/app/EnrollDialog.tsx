@@ -21,6 +21,7 @@ export interface Draft {
   enrollmentFee: string;
   createBill: boolean;
   paidNow: boolean;
+  paidAll?: boolean;
   method: string;
   replaceEnrollmentId?: string;
 }
@@ -63,7 +64,7 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
             description: `${plan.name} — parcela ${i + 1}/${plan.months}${i === 0 && enrollmentFee ? " (com taxa de matrícula)" : ""}`,
             amount,
             due_date: addMonthsSameDayISO(draft.start_date, i),
-            ...(draft.paidNow && i === 0
+            ...(draft.paidNow && (i === 0 || draft.paidAll)
               ? { paid_at: new Date().toISOString(), paid_amount: amount, payment_method: draft.method }
               : {}),
           };
@@ -150,7 +151,20 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
             </p>
           </div>
           <div className="grid gap-2 rounded-md border border-border p-3">
-            <p className="text-sm font-semibold">Situação do pagamento da 1ª parcela</p>
+            <p className="text-sm font-semibold">
+              Situação do pagamento{plan && plan.months > 1 ? ` (${plan.months} parcelas lançadas)` : " da 1ª parcela"}
+            </p>
+            {plan && end && (
+              <p className="text-[13px] leading-snug text-muted-foreground">
+                Plano válido até <strong className="text-foreground">{fmtDate(end)}</strong>: treina até essa data.
+                {plan.months >= 12 && (
+                  <>
+                    {" "}Sem renovar, fica bloqueado a partir de{" "}
+                    <strong className="text-foreground">{fmtDate(addMonthsSameDayISO(end, 1))}</strong> e precisa renovar.
+                  </>
+                )}
+              </p>
+            )}
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <input
                 type="radio"
@@ -159,14 +173,25 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
                 onChange={() => upd({ createBill: true, paidNow: true })}
                 className="h-4 w-4 accent-primary"
               />
-              Já foi pago
+              Já foi pago{plan && plan.months > 1 ? " (1ª parcela)" : ""}
             </label>
+            {draft.paidNow && plan && plan.months > 1 && (
+              <label className="flex cursor-pointer items-center gap-2 pl-6 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={!!draft.paidAll}
+                  onChange={(e) => upd({ paidAll: e.target.checked })}
+                  className="h-4 w-4 accent-primary"
+                />
+                Todas as {plan.months} parcelas já pagas{plan.months >= 12 ? " (plano anual pago)" : ""}
+              </label>
+            )}
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <input
                 type="radio"
                 name="enrollment-payment-status"
                 checked={!draft.paidNow}
-                onChange={() => upd({ createBill: true, paidNow: false })}
+                onChange={() => upd({ createBill: true, paidNow: false, paidAll: false })}
                 className="h-4 w-4 accent-primary"
               />
               Lançar em Contas a Receber (pagamento posterior)
