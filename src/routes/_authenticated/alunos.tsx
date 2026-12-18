@@ -32,6 +32,7 @@ import { EnrollDialog, type Draft } from "@/components/app/EnrollDialog";
 import { fmtDate, fmtDateTime, brl, addMonthsSameDayISO, errMsg } from "@/lib/format";
 import { todayISO } from "@/lib/access";
 import { PAYMENT_METHODS, recordCash } from "@/lib/cash";
+import { isProfessorStaff } from "@/lib/professor";
 
 export const Route = createFileRoute("/_authenticated/alunos")({
   validateSearch: z.object({ id: z.string().optional(), enroll: z.boolean().optional() }),
@@ -87,6 +88,10 @@ function AlunosPage() {
   const [editing, setEditing] = useState<Partial<Student> | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [enrollDraft, setEnrollDraft] = useState<Draft | null>(null);
+  const { staff } = useStaff();
+  // Professor (nao administrador): nao ve contato pessoal de aluno, nao
+  // cadastra/exclui/cancela e nao lanca pagamento nem na recepcao.
+  const professor = isProfessorStaff(staff);
   const { data: settings } = useQuery(settingsQuery);
   const { data: plans = [] } = usePlans();
   const tolerance = settings?.tolerance_days ?? 5;
@@ -105,6 +110,7 @@ function AlunosPage() {
   // (mensal +1 mes, anual +12 meses). Aluno sem matricula anterior abre
   // como matricula nova, a partir de hoje.
   async function openEnroll(studentId: string | null) {
+    if (professor) { toast.error("Professor não lança matrícula nem pagamento. Fale com a recepção."); return; }
     const fallback = plans.find((x) => x.active);
     const base: Draft = {
       student_id: studentId,
@@ -214,12 +220,12 @@ function AlunosPage() {
       return (
         r.name?.toLowerCase().includes(t) ||
         String(r.matricula).includes(t) ||
-        (r.cpf ?? "").includes(t) ||
-        (r.whatsapp ?? "").includes(t) ||
+        (!professor && (r.cpf ?? "").includes(t)) ||
+        (!professor && (r.whatsapp ?? "").includes(t)) ||
         (r.address ?? "").toLowerCase().includes(t)
       );
     });
-  }, [classifiedRows, q, statusFilter]);
+  }, [classifiedRows, q, statusFilter, professor]);
 
   const selected = classifiedRows.find((r) => r.id === selectedId) ?? filtered[0] ?? null;
 
@@ -270,11 +276,11 @@ function AlunosPage() {
       module="alunos"
       overlay
       actions={
-        <>
+        professor ? null : (
           <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}>
             <Plus /> Cadastrar aluno
           </Button>
-        </>
+        )
       }
     >
       <div className="flex h-full min-h-0 flex-col md:flex-row">
@@ -305,7 +311,7 @@ function AlunosPage() {
                   <td className={`${grid.td} font-mono font-semibold text-primary-deep`}>{r.matricula}</td>
                   <td className={`${grid.td} font-semibold`}>{r.name}{r.accessSituation === "professor" && <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-bold text-primary-deep">PROFESSOR</span>}</td>
                   <td className={`${grid.td} hidden uppercase lg:table-cell`} title={bairroOf(r.address)}>{bairroOf(r.address)}</td>
-                  <td className={`${grid.td} hidden md:table-cell`}>{r.whatsapp ?? "—"}</td>
+                  <td className={`${grid.td} hidden md:table-cell`}>{professor ? "•••" : (r.whatsapp ?? "—")}</td>
                   <td className={`${grid.td} hidden sm:table-cell`}>{fmtDate(r.valid_until)}</td>
                   <td className={`${grid.td} whitespace-nowrap`}>
                     {r.accessSituation === "professor" ? <span className="text-xs font-semibold text-emerald-600">Professor — ilimitado</span> : <SituationBadge
@@ -326,7 +332,7 @@ function AlunosPage() {
             {selected && <p className="w-full truncate text-center text-[11px] uppercase text-muted-foreground">{bairroOf(selected.address)}</p>}
           </div>
           <Field label="Procurar aluno">
-            <SearchBox value={q} onChange={setQ} placeholder="Nome, matrícula, CPF, WhatsApp ou bairro" />
+            <SearchBox value={q} onChange={setQ} placeholder={professor ? "Nome ou matrícula" : "Nome, matrícula, CPF, WhatsApp ou bairro"} />
           </Field>
           <Field label="Listar">
             <Select value={statusFilter} onValueChange={setStatusFilter}>
@@ -349,14 +355,14 @@ function AlunosPage() {
             <p className="mt-1.5 text-center text-[11px] text-muted-foreground">{filtered.length} aluno(s) na lista</p>
           </div>
           <div className="grid grid-cols-2 gap-1.5 [&_button]:h-9 [&_button]:text-[13px]">
-            <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}><Plus /> Cadastrar</Button>
+            {!professor && <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}><Plus /> Cadastrar</Button>}
             <Button size="sm" variant="outline" disabled={!selected} onClick={() => selected && setEditing(selected as Student)}><Pencil /> Alterar</Button>
-            <Button size="sm" variant="outline" disabled={!selected || selected.status === "inativo"} onClick={() => selected?.id && confirm(`Excluir ${selected.name} da lista ativa? O cadastro fica inativo e o histórico é preservado.`) && excluir.mutate(selected.id)}><Trash2 /> Excluir</Button>
+            {!professor && <Button size="sm" variant="outline" disabled={!selected || selected.status === "inativo"} onClick={() => selected?.id && confirm(`Excluir ${selected.name} da lista ativa? O cadastro fica inativo e o histórico é preservado.`) && excluir.mutate(selected.id)}><Trash2 /> Excluir</Button>}
             <Button size="sm" variant="outline" onClick={() => navigate({ to: "/painel" })}>Fechar</Button>
-            {activeEnrollment && (
+            {!professor && activeEnrollment && (
               <Button size="sm" variant="ghost" className="col-span-2" onClick={() => confirm("Cancelar a matrícula ativa deste aluno?") && cancelEnrollment.mutate(activeEnrollment.id)}><Ban className="text-destructive" /> Cancelar matrícula</Button>
             )}
-            {!activeEnrollment && cancelledEnrollment && (
+            {!professor && !activeEnrollment && cancelledEnrollment && (
               <Button size="sm" variant="ghost" className="col-span-2" onClick={() => confirm("Reativar a matrícula deste aluno?") && restoreEnrollment.mutate(cancelledEnrollment)}><RefreshCw className="text-emerald-600" /> Reativar matrícula</Button>
             )}
           </div>
@@ -371,8 +377,10 @@ function AlunosPage() {
 
 function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Partial<Student> | Overview; onClose: () => void; onEnroll: (id: string) => void; onWorkout: (id: string) => void }) {
   const qc = useQueryClient();
-  const { can } = useStaff();
-  const canFinance = can("receber");
+  const { staff, can } = useStaff();
+  const professor = isProfessorStaff(staff);
+  // Professor nunca lanca pagamento, mesmo se o modulo estiver marcado.
+  const canFinance = can("receber") && !professor;
   const [f, setF] = useState<Partial<Student>>(student as Partial<Student>);
   const [tipo, setTipo] = useState<"aluno" | "professor">(isProfessorNotes((student as Partial<Student>).notes) ? "professor" : "aluno");
   const isProfessor = tipo === "professor";
@@ -388,6 +396,16 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       }
       if (!f.name?.trim()) throw new Error(isProfessor ? "Informe o nome do professor." : "Informe o nome do aluno.");
       if (isProfessor && (f.access_password ?? "").replace(/\D/g, "").length < 4) throw new Error("Informe a senha da catraca do professor (mínimo 4 números), na aba Acesso / Catraca.");
+      if (professor) {
+        if (isNew) throw new Error("Professor não cadastra aluno. Fale com a recepção.");
+        const { data, error } = await supabase.from("students").update({
+          medical_notes: f.medical_notes || null,
+          notes: f.notes || null,
+          photo_url: f.photo_url || null,
+        }).eq("id", f.id!).select().single();
+        if (error) throw error;
+        return data;
+      }
       const payload = {
         name: f.name.trim(),
         cpf: f.cpf || null,
@@ -449,10 +467,10 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
           <TabsList className="flex h-auto w-full justify-start gap-1 overflow-x-auto p-1 [&>button]:shrink-0 [&>button]:px-2.5 [&>button]:text-[13px]">
             <TabsTrigger value="dados">Dados pessoais</TabsTrigger>
             {!isNew && canFinance && <TabsTrigger value="pagamentos">Pagamentos</TabsTrigger>}
-            {!isNew && <TabsTrigger value="matricula">Matrícula</TabsTrigger>}
+            {!isNew && !professor && <TabsTrigger value="matricula">Matrícula</TabsTrigger>}
             {!isNew && <TabsTrigger value="horario">Horário</TabsTrigger>}
             {!isNew && <TabsTrigger value="frequencia">Frequência</TabsTrigger>}
-            {!isNew && <TabsTrigger value="contato">Contato</TabsTrigger>}
+            {!isNew && !professor && <TabsTrigger value="contato">Contato</TabsTrigger>}
             <TabsTrigger value="adicionais">Adicionais</TabsTrigger>
             <TabsTrigger value="acesso">Acesso / Catraca</TabsTrigger>
             {!isNew && <TabsTrigger value="facial">Facial</TabsTrigger>}
@@ -468,7 +486,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
               </div>
               <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field label="Tipo de cadastro" className="sm:col-span-2">
-                  <Select value={tipo} onValueChange={(v) => setTipo(v as "aluno" | "professor")}>
+                  <Select value={tipo} onValueChange={(v) => setTipo(v as "aluno" | "professor")} disabled={professor}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="aluno">Aluno</SelectItem>
@@ -478,20 +496,20 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                   {isProfessor && <p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">Professor novo é cadastrado em Funcionários (uma senha só para sistema e catraca). Este cadastro antigo continua passando ilimitado com a matrícula gerada ou a senha dele.</p>}
                 </Field>
                 <Field label="Nome completo" className="sm:col-span-2">
-                  <Input value={f.name ?? ""} onChange={(e) => set("name", e.target.value)} autoFocus />
+                  <Input value={f.name ?? ""} onChange={(e) => set("name", e.target.value)} autoFocus disabled={professor} />
                 </Field>
-                <Field label="CPF">
+                {!professor && (<Field label="CPF">
                   <Input value={f.cpf ?? ""} onChange={(e) => set("cpf", e.target.value)} />
-                </Field>
+                </Field>)}
                 <Field label="Data de nascimento">
                   <Input type="date" value={f.birth_date ?? ""} onChange={(e) => set("birth_date", e.target.value)} />
                 </Field>
-                <Field label="WhatsApp">
+                {!professor && (<Field label="WhatsApp">
                   <Input value={f.whatsapp ?? ""} onChange={(e) => set("whatsapp", e.target.value)} placeholder="(00) 00000-0000" />
-                </Field>
-                <Field label="E-mail">
+                </Field>)}
+                {!professor && (<Field label="E-mail">
                   <Input type="email" value={f.email ?? ""} onChange={(e) => set("email", e.target.value)} />
-                </Field>
+                </Field>)}
                 <Field label="Sexo">
                   <Select value={f.gender ?? ""} onValueChange={(v) => set("gender", v)}>
                     <SelectTrigger>
@@ -505,7 +523,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                   </Select>
                 </Field>
                 <Field label="Status">
-                  <Select value={f.status ?? "ativo"} onValueChange={(v) => set("status", v)}>
+                  <Select value={f.status ?? "ativo"} onValueChange={(v) => set("status", v)} disabled={professor}>
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
@@ -516,9 +534,9 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field label="Endereço (rua, número - bairro)" className="sm:col-span-2">
+                {!professor && (<Field label="Endereço (rua, número - bairro)" className="sm:col-span-2">
                   <Input value={f.address ?? ""} onChange={(e) => set("address", e.target.value)} />
-                </Field>
+                </Field>)}
               </div>
             </div>
           </TabsContent>
@@ -612,8 +630,8 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
               Para preservar matrícula, treinos e histórico, altere a situação do aluno para “Inativo” em vez de excluí-lo.
             </p>
           )}
-          {!isNew && f.id && <Button variant="outline" onClick={() => onEnroll(f.id!)}>Nova matrícula / Renovar</Button>}
-          {!isNew && f.whatsapp && (
+          {!isNew && f.id && !professor && <Button variant="outline" onClick={() => onEnroll(f.id!)}>Nova matrícula / Renovar</Button>}
+          {!isNew && !professor && f.whatsapp && (
             <Button variant="outline" onClick={() => {
               const digits = f.whatsapp!.replace(/\D/g, "");
               const phone = digits.length <= 11 ? `55${digits}` : digits;
@@ -623,7 +641,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
               <MessageCircle /> Boas-vindas
             </Button>
           )}
-          {!isNew && f.email && (
+          {!isNew && !professor && f.email && (
             <Button variant="outline" onClick={() => {
               const subject = "Boas-vindas à Academia ALT FITNESS";
               const body = `Olá ${(f.name ?? "").split(" ")[0]}!\n\nSeja bem-vindo(a) à Academia ALT FITNESS! Estamos felizes em ter você conosco.\n\nConte com nossa equipe!`;

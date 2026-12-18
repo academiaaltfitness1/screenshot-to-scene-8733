@@ -5,6 +5,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { buildPixPayload } from "@/lib/pix";
+import { announcementVisibleToStudent, parseAltMessage } from "@/lib/professor";
 
 type Bill = { id: string; description: string; amount: number; due_date: string; paid_at: string | null };
 
@@ -114,6 +115,18 @@ export function StudentFinanceAnnouncements({ studentId, bills }: { studentId: s
     } finally { setUploading(null); }
   }
 
+  const { data: myClassIds = [] } = useQuery({
+    queryKey: ["student-class-ids", studentId],
+    queryFn: async () => {
+      const { data } = await supabase.from("class_students").select("class_id").eq("student_id", studentId);
+      return (data ?? []).map((r) => r.class_id);
+    },
+  });
+  // Mensagem do professor direcionada: só aparece para o aluno/turma dela,
+  // sem expor contato pessoal de ninguém.
+  const visibleAnnouncements = announcements.filter(
+    (a) => (!a.ends_at || new Date(a.ends_at) > new Date()) && announcementVisibleToStudent(a.body, studentId, myClassIds),
+  );
   const openBills = bills.filter(b => !b.paid_at);
   return <div className="space-y-5">
     <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
@@ -146,9 +159,9 @@ export function StudentFinanceAnnouncements({ studentId, bills }: { studentId: s
     </section>
     <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
       <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Megaphone className="text-[#facc15]"/> Avisos da academia</h2>
-      {announcements.filter(a=>!a.ends_at||new Date(a.ends_at)>new Date()).length ? announcements.filter(a=>!a.ends_at||new Date(a.ends_at)>new Date()).map(a=><article key={a.id} className="mb-2 rounded-lg bg-black p-3">
+      {visibleAnnouncements.length ? visibleAnnouncements.map(a=><article key={a.id} className="mb-2 rounded-lg bg-black p-3">
         <div className="flex items-center gap-2"><h3 className="font-bold">{a.title}</h3>{a.pinned&&<span className="rounded bg-[#facc15] px-2 py-0.5 text-[10px] font-black text-black">IMPORTANTE</span>}</div>
-        <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-300">{a.body}</p>{a.media_url&&a.media_type==="image"&&<img src={a.media_url} alt={a.title} loading="lazy" className="mt-3 max-h-96 w-full rounded-lg object-contain"/>}{a.media_url&&a.media_type==="video"&&<video src={a.media_url} controls playsInline preload="metadata" className="mt-3 max-h-96 w-full rounded-lg"/>}
+        <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>{a.media_url&&a.media_type==="image"&&<img src={a.media_url} alt={a.title} loading="lazy" className="mt-3 max-h-96 w-full rounded-lg object-contain"/>}{a.media_url&&a.media_type==="video"&&<video src={a.media_url} controls playsInline preload="metadata" className="mt-3 max-h-96 w-full rounded-lg"/>}
         {reads.some(r=>r.announcement_id===a.id) ? <p className="mt-2 text-xs font-semibold text-emerald-400">✓ Lido</p> : <button type="button" onClick={()=>void markRead(a.id)} className="mt-2 rounded border border-white/20 px-3 py-1.5 text-xs font-semibold text-zinc-200">Marcar como lido</button>}
       </article>) : <p className="text-sm text-zinc-400">Nenhum comunicado no momento.</p>}
     </section>

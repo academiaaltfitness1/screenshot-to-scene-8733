@@ -10,6 +10,7 @@ import { StudentGoalProgress } from "@/components/aluno/StudentGoalProgress";
 import { StudentAttendanceHistory } from "@/components/aluno/StudentAttendanceHistory";
 import { StudentMembershipQr } from "@/components/aluno/StudentMembershipQr";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
+import { stripWorkoutMarkers, workoutValidity } from "@/lib/professor";
 const shark = sharkAsset.url;
 
 export const Route = createFileRoute("/aluno")({
@@ -189,7 +190,8 @@ function StudentPortal() {
                   <h3 className="font-bold">{w.name}</h3>
                   <span className="ml-auto text-xs text-zinc-400">{(w.workout_exercises ?? []).length} exercícios</span>
                 </div>
-                {w.notes && <p className="mt-2 text-sm text-zinc-400">{w.notes}</p>}
+                {stripWorkoutMarkers(w.notes) && <p className="mt-2 text-sm text-zinc-400">{stripWorkoutMarkers(w.notes)}</p>}
+                {workoutValidity(w.notes) && <p className="mt-1 text-xs font-bold text-amber-300">Ficha válida até {new Date(workoutValidity(w.notes)! + "T12:00:00").toLocaleDateString("pt-BR")}</p>}
                 <ul className="mt-3 space-y-2">{[...(w.workout_exercises ?? [])].sort((a, b) => a.sort_order - b.sort_order).map((ex) => (
                   <li key={ex.id} className="border-b border-white/5 pb-2 text-sm">
                     <div className="flex justify-between gap-3">

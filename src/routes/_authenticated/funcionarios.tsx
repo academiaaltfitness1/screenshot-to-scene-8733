@@ -42,8 +42,8 @@ interface Emp {
 
 const PRESETS: Record<string, ModuleKey[]> = {
   Recepção: ["alunos", "matriculas", "frequencia", "turmas", "vendas", "receber", "caixa", "catraca"],
-  Instrutor: ["alunos", "frequencia", "turmas", "avaliacao", "treinos"],
-  Professor: ["alunos", "frequencia", "turmas", "avaliacao", "treinos"],
+  Instrutor: ["alunos", "frequencia", "turmas", "avaliacao", "treinos", "parceiros"],
+  Professor: ["alunos", "frequencia", "turmas", "avaliacao", "treinos", "parceiros"],
 };
 
 function FuncionariosPage() {

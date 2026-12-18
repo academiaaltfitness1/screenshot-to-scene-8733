@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AlunoRouteImport } from './routes/aluno'
 import { Route as AuthRouteImport } from './routes/auth'
+import { Route as ProfessorRouteImport } from './routes/professor'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAdminMobileRouteImport } from './routes/_authenticated/admin-mobile'
 import { Route as AuthenticatedAlunosRouteImport } from './routes/_authenticated/alunos'
@@ -55,6 +56,11 @@ const AlunoRoute = AlunoRouteImport.update({
 const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProfessorRoute = ProfessorRouteImport.update({
+  id: '/professor',
+  path: '/professor',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
@@ -185,6 +191,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/aluno': typeof AlunoRoute
   '/auth': typeof AuthRoute
+  '/professor': typeof ProfessorRoute
   '/reset-password': typeof ResetPasswordRoute
   '/admin-mobile': typeof AuthenticatedAdminMobileRoute
   '/alunos': typeof AuthenticatedAlunosRoute
@@ -214,6 +221,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/aluno': typeof AlunoRoute
   '/auth': typeof AuthRoute
+  '/professor': typeof ProfessorRoute
   '/reset-password': typeof ResetPasswordRoute
   '/admin-mobile': typeof AuthenticatedAdminMobileRoute
   '/alunos': typeof AuthenticatedAlunosRoute
@@ -245,6 +253,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/aluno': typeof AlunoRoute
   '/auth': typeof AuthRoute
+  '/professor': typeof ProfessorRoute
   '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/admin-mobile': typeof AuthenticatedAdminMobileRoute
   '/_authenticated/alunos': typeof AuthenticatedAlunosRoute
@@ -276,6 +285,7 @@ export interface FileRouteTypes {
     | '/'
     | '/aluno'
     | '/auth'
+    | '/professor'
     | '/reset-password'
     | '/admin-mobile'
     | '/alunos'
@@ -305,6 +315,7 @@ export interface FileRouteTypes {
     | '/'
     | '/aluno'
     | '/auth'
+    | '/professor'
     | '/reset-password'
     | '/admin-mobile'
     | '/alunos'
@@ -335,6 +346,7 @@ export interface FileRouteTypes {
     | '/_authenticated'
     | '/aluno'
     | '/auth'
+    | '/professor'
     | '/reset-password'
     | '/_authenticated/admin-mobile'
     | '/_authenticated/alunos'
@@ -366,6 +378,7 @@ export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AlunoRoute: typeof AlunoRoute
   AuthRoute: typeof AuthRoute
+  ProfessorRoute: typeof ProfessorRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   ApiPublicAgentCommandsRoute: typeof ApiPublicAgentCommandsRoute
   ApiPublicAgentEventsRoute: typeof ApiPublicAgentEventsRoute
@@ -400,6 +413,13 @@ declare module '@tanstack/react-router' {
       path: '/auth'
       fullPath: '/auth'
       preLoaderRoute: typeof AuthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/professor': {
+      id: '/professor'
+      path: '/professor'
+      fullPath: '/professor'
+      preLoaderRoute: typeof ProfessorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -627,6 +647,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AlunoRoute: AlunoRoute,
   AuthRoute: AuthRoute,
+  ProfessorRoute: ProfessorRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   ApiPublicAgentCommandsRoute: ApiPublicAgentCommandsRoute,
   ApiPublicAgentEventsRoute: ApiPublicAgentEventsRoute,
