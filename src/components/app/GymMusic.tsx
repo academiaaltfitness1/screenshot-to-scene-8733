@@ -249,7 +249,7 @@ export function GymMusicHost() {
       const track = queue[index];
       if (!track) return;
       applyState({
-        ...stateRef.current, ...extra, enabled: true, queue, index, playing: true, updatedBy: by,
+        ...stateRef.current, ...extra, enabled: true, queue, index, playing: true, blocked: false, updatedBy: by,
       });
       const player = playerRef.current;
       if (player && playerReadyRef.current) {
@@ -319,15 +319,24 @@ export function GymMusicHost() {
           if (cmd.tracks.length) playAt(cmd.tracks, 0, cmd.by, { activePlaylistId: "" });
           break;
         case "play-playlist": {
-          const playlist = current.playlists.find((p) => p.id === cmd.playlistId);
-          if (!playlist) return;
+          const found = current.playlists.find((p) => p.id === cmd.playlistId);
+          // Playlist montada pelo celular que a recepção ainda não tem na
+          // lista dela: toca a fila que veio no comando mesmo assim, em
+          // vez de ignorar em silêncio e não tocar nada na academia.
+          const playlist = found ?? {
+            id: cmd.playlistId,
+            name: "Playlist",
+            tracks: cmd.tracks ?? cmd.queueTracks ?? [],
+            updatedBy: cmd.by,
+          };
+          const basePlaylists = found ? current.playlists : [...current.playlists, playlist];
           if (cmd.opId) markOpsApplied([cmd.opId]);
           // Primeira vez: a busca enche a playlist e ela fica guardada.
           const tracks = playlist.tracks.length ? playlist.tracks : (cmd.tracks ?? []);
           if (!tracks.length) return;
           const playlists = playlist.tracks.length
-            ? current.playlists
-            : current.playlists.map((p) =>
+            ? basePlaylists
+            : basePlaylists.map((p) =>
                 p.id === playlist.id ? { ...p, tracks, updatedBy: cmd.by } : p,
               );
           // queueTracks é a ordem escolhida (na sequência ou aleatório);
@@ -603,14 +612,23 @@ export function GymMusicHost() {
         width: "160",
         height: "90",
         videoId: track?.id ?? "",
-        playerVars: { autoplay: 0, controls: 0, rel: 0, playsinline: 1 },
+        playerVars: { autoplay: 1, controls: 0, rel: 0, playsinline: 1 },
         events: {
           onReady: (event: any) => {
             playerReadyRef.current = true;
             try { event.target.setVolume(stateRef.current.volume); } catch { /* ignore */ }
             if (stateRef.current.playing && stateRef.current.queue[stateRef.current.index]) {
-              try { event.target.loadVideoById(stateRef.current.queue[stateRef.current.index].id); } catch { /* ignore */ }
+              try {
+                event.target.loadVideoById(stateRef.current.queue[stateRef.current.index].id);
+                event.target.playVideo();
+              } catch { /* ignore */ }
             }
+          },
+          onError: () => {
+            // Vídeo bloqueado/indisponível ou som barrado pelo navegador:
+            // avisa todo mundo em vez de fingir que está tocando.
+            const s = stateRef.current;
+            if (s.playing) applyState({ ...s, playing: false, blocked: true });
           },
           onStateChange: (event: any) => {
             const s = stateRef.current;
@@ -816,6 +834,78 @@ export function GymMusicRemote({ byName }: { byName: string }) {
     }
     const confirmed = confirmedRef.current;
     return Boolean(confirmed && predicate(confirmed));
+  };
+
+  /** Comando para tocar NA ACADEMIA: sem recepção conectada, avisa na
+   *  hora em vez de mandar para o vazio e fingir que tocou. */
+  const sendAcademia = (command: MusicCommand) => {
+    if (!hasReception && !isReception) {
+      warnPlayOffline();
+      return;
+    }
+    void send(command);
+  };
+
+  /**
+   * Comando que manda de verdade no que toca na academia (professor,
+   * celular do administrador e recepção iguais): só considera feito
+   * quando a recepção confirma no estado que volta dela. Se não
+   * confirmar, avisa — nada de trocar só o nome na tela.
+   */
+  const sendAcademiaConfirmed = async (
+    command: MusicCommand,
+    predicate: (confirmed: MusicState) => boolean,
+    errorMessage: string,
+  ) => {
+    if (!hasReception && !isReception) {
+      warnPlayOffline();
+      return;
+    }
+    await send(command);
+    const ok = await waitConfirmed(predicate, 5_000);
+    if (!ok) toast.error(errorMessage, { duration: 6000 });
+  };
+
+  const toggleAcademia = () => {
+    const target = !state?.playing;
+    if (target && !track) {
+      toast.error("Nenhuma música na fila da academia. Abra uma playlist e toque em Na academia.", { duration: 6000 });
+      return;
+    }
+    void sendAcademiaConfirmed(
+      { action: target ? "play" : "pause", by: byName },
+      (c) => c.playing === target,
+      target
+        ? "A recepção não confirmou tocar. Confira o ALT aberto lá, com a música ligada naquele computador."
+        : "A recepção não confirmou pausar. Confira o ALT aberto lá.",
+    );
+  };
+
+  const stepAcademia = (direction: "next" | "prev") => {
+    const before = confirmedRef.current;
+    if (!before?.queue.length) {
+      toast.error("Nenhuma música na fila da academia. Abra uma playlist e toque em Na academia.", { duration: 6000 });
+      return;
+    }
+    const targetIndex = before.index + (direction === "next" ? 1 : -1);
+    if (targetIndex < 0 || targetIndex >= before.queue.length) {
+      toast.error(direction === "next" ? "É a última música da fila." : "É a primeira música da fila.");
+      return;
+    }
+    void sendAcademiaConfirmed(
+      { action: direction, by: byName },
+      (c) => c.index === targetIndex && c.playing,
+      "A recepção não confirmou trocar de música. Confira o ALT aberto lá.",
+    );
+  };
+
+  const volumeAcademia = (volume: number) => {
+    const target = Math.min(100, Math.max(0, volume));
+    void sendAcademiaConfirmed(
+      { action: "volume", volume: target, by: byName },
+      (c) => c.volume === target,
+      "A recepção não confirmou o volume. Confira o ALT aberto lá.",
+    );
   };
 
   const warnPlayOffline = () => {
@@ -1339,7 +1429,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             <button aria-label="Música anterior"
               onClick={() => destino === "celular"
                 ? playLocalAt(localQueue, Math.max(0, localIndex - 1), localName)
-                : void send({ action: "prev", by: byName })}
+                : stepAcademia("prev")}
               disabled={destino === "celular" && !localQueue.length}
               className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-3 text-sm font-bold disabled:opacity-40">
               <SkipBack size={18} /> Anterior
@@ -1347,7 +1437,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             <button aria-label={(destino === "celular" ? localPlaying : state?.playing) ? "Pausar" : "Tocar"}
               onClick={() => destino === "celular"
                 ? toggleLocal()
-                : void send({ action: state?.playing ? "pause" : "play", by: byName })}
+                : toggleAcademia()}
               disabled={destino === "celular" && !localQueue.length}
               className="flex items-center justify-center gap-1 rounded-lg bg-[#facc15] p-3 text-sm font-black text-black disabled:opacity-40">
               {(destino === "celular" ? localPlaying : state?.playing) ? <Pause size={20} /> : <Play size={20} />}
@@ -1356,7 +1446,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             <button aria-label="Próxima música"
               onClick={() => destino === "celular"
                 ? (localIndex + 1 < localQueue.length && playLocalAt(localQueue, localIndex + 1, localName))
-                : void send({ action: "next", by: byName })}
+                : stepAcademia("next")}
               disabled={destino === "celular" && !localQueue.length}
               className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-3 text-sm font-bold disabled:opacity-40">
               Próxima <SkipForward size={18} />
@@ -1370,7 +1460,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             <button aria-label="Diminuir volume"
               onClick={() => destino === "celular"
                 ? changeLocalVolume(Math.max(0, localVolume - 10))
-                : void send({ action: "volume", volume: Math.max(0, (state?.volume ?? 70) - 10), by: byName })}
+                : volumeAcademia((state?.volume ?? 70) - 10)}
               className="rounded-lg border border-white/20 p-2.5">
               <Minus size={16} />
             </button>
@@ -1379,12 +1469,12 @@ export function GymMusicRemote({ byName }: { byName: string }) {
               value={destino === "celular" ? localVolume : (state?.volume ?? 70)}
               onChange={(e) => destino === "celular"
                 ? changeLocalVolume(Number(e.target.value))
-                : void send({ action: "volume", volume: Number(e.target.value), by: byName })}
+                : volumeAcademia(Number(e.target.value))}
               className="min-w-0 flex-1 accent-[#facc15]" />
             <button aria-label="Aumentar volume"
               onClick={() => destino === "celular"
                 ? changeLocalVolume(Math.min(100, localVolume + 10))
-                : void send({ action: "volume", volume: Math.min(100, (state?.volume ?? 70) + 10), by: byName })}
+                : volumeAcademia((state?.volume ?? 70) + 10)}
               className="rounded-lg border border-white/20 p-2.5">
               <Plus size={16} />
             </button>
@@ -1398,6 +1488,12 @@ export function GymMusicRemote({ byName }: { byName: string }) {
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-2.5 text-sm font-black text-black">
               <Play size={16} /> Ligar a música neste computador
             </button>
+          )}
+          {destino === "academia" && state?.blocked && (
+            <p className="rounded-lg bg-amber-400/10 p-2 text-xs font-bold text-amber-300">
+              A recepção está ligada, mas o navegador de lá barrou o som. Na recepção, toque
+              em MÚSICA e em “Ligar a música neste computador” uma vez; depois tudo pelo celular.
+            </p>
           )}
           {destino === "academia" && !hasReception && !isReception && (
             <p className="text-xs text-amber-300">
@@ -1595,7 +1691,11 @@ export function GymMusicRemote({ byName }: { byName: string }) {
                   </span>
                   <button
                     aria-label={`Tocar na academia: ${music.title}`}
-                    onClick={() => void send({ action: "play-track", track: music, by: byName })}
+                    onClick={() => void sendAcademiaConfirmed(
+                      { action: "play-track", track: music, by: byName },
+                      (c) => c.playing && c.queue[c.index]?.id === music.id,
+                      "A recepção não confirmou tocar essa música na academia. Confira o ALT aberto lá.",
+                    )}
                     className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2 py-1.5 text-xs font-black text-black"
                   >
                     <Play size={14} /> Academia
@@ -1752,7 +1852,11 @@ export function GymMusicRemote({ byName }: { byName: string }) {
                     <button
                       aria-label={`Tocar na academia: ${result.title}`}
                       onClick={() => {
-                        void send({ action: "play-track", track: result, by: byName });
+                        void sendAcademiaConfirmed(
+                        { action: "play-track", track: result, by: byName },
+                        (c) => c.playing && c.queue[c.index]?.id === result.id,
+                        "A recepção não confirmou tocar essa música na academia. Confira o ALT aberto lá.",
+                      );
                         setTab("tocando");
                       }}
                       className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2 py-1.5 text-xs font-black text-black"
@@ -1769,7 +1873,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
                     <button
                       aria-label={`Colocar na fila: ${result.title}`}
                       onClick={() => {
-                        void send({ action: "queue-track", track: result, by: byName });
+                        sendAcademia({ action: "queue-track", track: result, by: byName });
                         toast.success("Colocada na fila da academia.");
                       }}
                       className="flex items-center gap-1 rounded-lg border border-white/20 px-2 py-1.5 text-xs font-bold"

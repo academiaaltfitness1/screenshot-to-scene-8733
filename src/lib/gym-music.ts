@@ -46,6 +46,10 @@ export interface MusicState {
    * na próxima abertura — lista vazia de propósito tem que ser respeitada.
    */
   playlistsInitialized?: boolean;
+  /** true quando o navegador da recepção bloqueou o som (autoplay):
+   *  a tela avisa para tocar em "Ligar a música neste computador" lá,
+   *  em vez de fingir que está tocando na academia. */
+  blocked?: boolean;
 }
 
 /** As playlists que já existiam como atalhos, agora de verdade. */

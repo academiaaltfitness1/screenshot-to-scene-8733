@@ -5,8 +5,11 @@ import { z } from "zod";
  *  feminina, calma, suave e acolhedora. As prontas são gravações dessa
  *  voz; a mensagem avulsa (e texto editado/novo) é gerada na hora nesta
  *  mesma voz feminina calma pt-BR (neural), nunca na voz robótica antiga
- *  do tradutor. Se a geração neural falhar, cai para a antiga só para a
- *  mensagem não ficar muda. */
+ *  do tradutor. Ademar ouviu a avulsa diferente e mandou corrigir: a
+ *  causa era a reserva silenciosa — quando a geração neural falhava, a
+ *  mensagem saía na voz antiga sem avisar. Agora tenta de novo e, se
+ *  mesmo assim não gerar, devolve erro para a tela avisar. Outra voz,
+ *  nunca. */
 
 const VOZ1_NEURAL = "pt-BR-FranciscaNeural";
 const EDGE_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
@@ -31,7 +34,7 @@ async function edgeUrl() {
   let ticks = (Date.now() / 1000 + 11644473600) * 1e7;
   ticks -= ticks % (300 * 1e7);
   const gec = await sha256Hex(`${ticks.toFixed(0)}${EDGE_TOKEN}`);
-  return `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${EDGE_TOKEN}&Sec-MS-GEC=${gec}&Sec-MS-GEC-Version=1-143.0.3650.75`;
+  return `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${EDGE_TOKEN}&Sec-MS-GEC=${gec}&Sec-MS-GEC-Version=1-143.0.3650.75&ConnectionId=${crypto.randomUUID().replace(/-/g, "")}`;
 }
 
 interface VoiceSocket {
@@ -140,29 +143,22 @@ async function synthesizeVoz1(text: string): Promise<string> {
   return btoa(binary);
 }
 
-async function synthesizeFallback(text: string): Promise<string[]> {
-  const chunks = text.match(/[^.!?]+[.!?]+|\S[^.!?]*$/g)?.map((c) => c.trim()).filter(Boolean) ?? [text];
-  const parts: string[] = [];
-  for (const chunk of chunks) {
-    const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=pt-BR&q=${encodeURIComponent(chunk.slice(0, 190))}`;
-    const response = await fetch(url, {
-      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36" },
-    });
-    if (!response.ok) throw new Error("Não foi possível gerar a voz agora.");
-    const buffer = Buffer.from(await response.arrayBuffer());
-    parts.push(buffer.toString("base64"));
-  }
-  return parts;
-}
-
 export const synthesizeSpeech = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => z.object({ text: z.string().min(1).max(600) }).parse(input))
   .handler(async ({ data }) => {
-    try {
-      // Avulsa, prévia no celular, texto editado e mensagem nova: tudo na
-      // mesma voz 1 feminina calma das mensagens prontas.
-      return { audios: [await synthesizeVoz1(data.text)] };
-    } catch {
-      return { audios: await synthesizeFallback(data.text) };
+    // Avulsa, prévia no celular, texto editado e mensagem nova: tudo na
+    // mesma voz 1 feminina calma das mensagens prontas. Tenta até 3
+    // vezes; se não gerar, erro claro na tela — nunca outra voz.
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return { audios: [await synthesizeVoz1(data.text)] };
+      } catch (error) {
+        lastError = error;
+      }
     }
+    throw new Error(
+      "Não consegui gerar a mensagem na voz 1 agora. Confira a internet e tente de novo — não mandei em outra voz.",
+      { cause: lastError },
+    );
   });

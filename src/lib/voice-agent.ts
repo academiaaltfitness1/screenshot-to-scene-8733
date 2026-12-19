@@ -709,7 +709,7 @@ const FIELD_FOCUS_LABELS: { field: VoiceStudentField; part?: VoiceAddressPart; p
   { field: "address", part: "city", phrases: ["cidade"] },
   { field: "address", part: "state", phrases: ["estado", "uf"] },
   { field: "address", part: "zip", phrases: ["cep"] },
-  { field: "email", phrases: ["e-mail", "email"] },
+  { field: "email", phrases: ["e-mail", "e mail", "email", "imeio", "correio eletronico"] },
   { field: "gender", phrases: ["sexo"] },
   { field: "status", phrases: ["status", "situacao"] },
   { field: "cpf", phrases: ["cpf"] },
@@ -730,7 +730,7 @@ export interface VoiceFieldFocus {
 export function parseVoiceFieldFocus(raw: string): VoiceFieldFocus | null {
   const text = raw.replace(/\s+/g, " ").trim();
   if (!text) return null;
-  const plain = stripAccents(text.toLowerCase()).replace(/[.,;:!?]/g, " ").replace(/\s+/g, " ").trim();
+  const plain = stripAccents(text.toLowerCase()).replace(/[.,;:!?-]/g, " ").replace(/\s+/g, " ").trim();
   let stripped = plain;
   for (let i = 0; i < 3; i++) {
     const next = stripped.replace(
@@ -742,7 +742,8 @@ export function parseVoiceFieldFocus(raw: string): VoiceFieldFocus | null {
   }
   const offset = plain.length - stripped.length;
   for (const entry of FIELD_FOCUS_LABELS) {
-    for (const phrase of entry.phrases) {
+    for (const rawPhrase of entry.phrases) {
+      const phrase = rawPhrase.replace(/-/g, " ");
       if (stripped === phrase || stripped.startsWith(`${phrase} `)) {
         // Valor no texto original, depois do rótulo (mesma posição aprox.).
         const valueStart = offset + phrase.length;
@@ -752,6 +753,75 @@ export function parseVoiceFieldFocus(raw: string): VoiceFieldFocus | null {
     }
   }
   return null;
+}
+
+
+export interface VoiceFieldSegment {
+  field: VoiceStudentField;
+  part?: VoiceAddressPart;
+  label: string;
+  value: string;
+  /** Texto falado antes do primeiro rótulo (valor do campo anterior). */
+  prefix?: string;
+}
+
+// Rótulos fortes que trocam de campo mesmo no meio da frase: ele vai
+// falando "nome..., endereço..., WhatsApp..., e-mail..., data de
+// nascimento..." numa fala só (ou o reconhecimento junta duas falas) e
+// cada pedaço entra no campo dele, sem misturar com o anterior. Era a
+// confusão WhatsApp -> e-mail: o rótulo no meio era ignorado e o valor
+// novo caía no campo antigo.
+const SEGMENT_LABELS: { field: VoiceStudentField; part?: VoiceAddressPart; re: RegExp }[] = [
+  { field: "birth_date", re: /\bdata de nascimento\b|\bnascimento\b/gi },
+  { field: "reference", re: /\bponto de refer[êe]ncia\b/gi },
+  { field: "medical_notes", re: /\bobserva[çc][õo]es m[ée]dicas\b/gi },
+  { field: "notes", re: /\bobserva[çc][õo]es(?: gerais)?\b/gi },
+  { field: "whatsapp", re: /\bwhats\s?app\b|\btelefone\b|\bcelular\b/gi },
+  { field: "email", re: /\be[-\s]?mail\b|\bimeio\b|\bcorreio eletr[ôo]nico\b/gi },
+  { field: "cpf", re: /\bcpf\b/gi },
+  { field: "rg", re: /\brg\b/gi },
+  { field: "address", part: "district", re: /\bbairro\b/gi },
+  { field: "address", part: "city", re: /\bcidade\b/gi },
+  { field: "address", part: "zip", re: /\bcep\b/gi },
+  { field: "address", re: /\bendere[çc]o\b/gi },
+  { field: "gender", re: /\bsexo\b/gi },
+];
+
+/** Quebra a fala nos rótulos de campo, na ordem falada. Só devolve
+ *  segmentos quando há troca de campo de verdade (rótulo no meio da
+ *  frase ou mais de um rótulo); um rótulo só no começo é o
+ *  parseVoiceFieldFocus de sempre. */
+export function parseVoiceFieldSegments(raw: string): VoiceFieldSegment[] {
+  const text = raw.replace(/\s+/g, " ").trim();
+  if (!text) return [];
+  type Hit = { field: VoiceStudentField; part?: VoiceAddressPart; start: number; end: number };
+  const hits: Hit[] = [];
+  for (const entry of SEGMENT_LABELS) {
+    entry.re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = entry.re.exec(text)) !== null) {
+      hits.push({ field: entry.field, part: entry.part, start: m.index, end: m.index + m[0].length });
+    }
+  }
+  hits.sort((a, b) => a.start - b.start);
+  const kept: Hit[] = [];
+  for (const hit of hits) {
+    if (kept.length && hit.start < kept[kept.length - 1].end) continue;
+    // Mesmo campo repetido em seguida ("whatsapp ... whatsapp ...") é a
+    // fala parcial crescendo, não troca: fica o primeiro.
+    if (kept.length && kept[kept.length - 1].field === hit.field && kept[kept.length - 1].part === hit.part) continue;
+    kept.push(hit);
+  }
+  if (!kept.length) return [];
+  if (kept.length === 1 && kept[0].start <= 2) return [];
+  const prefix = cleanValue(text.slice(0, kept[0].start));
+  return kept.map((hit, i) => ({
+    field: hit.field,
+    part: hit.part,
+    label: VOICE_FIELD_LABELS[hit.field],
+    value: cleanValue(text.slice(hit.end, i + 1 < kept.length ? kept[i + 1].start : text.length)),
+    ...(i === 0 && prefix ? { prefix } : {}),
+  }));
 }
 
 /** Valor falado para o campo atual, já formatado como a tela espera. */

@@ -35,7 +35,7 @@ import { PAYMENT_METHODS, recordCash } from "@/lib/cash";
 import { isProfessorStaff } from "@/lib/professor";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
 import {
-  composeVoiceAddress, isStudentRegistrationCommand, parseVoiceFieldFocus, parseVoiceFormCommand,
+  composeVoiceAddress, isStudentRegistrationCommand, parseVoiceFieldFocus, parseVoiceFieldSegments, parseVoiceFormCommand,
   parseVoiceStudentRegistration, voiceDraftFields, voiceValueForField,
   VOICE_FIELD_LABELS, type VoiceAddressPart, type VoiceStudentDraft,
   type VoiceStudentField,
@@ -781,6 +781,35 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       return;
     }
 
+    // Troca de campo no meio da fala ("...WhatsApp onze..., e-mail
+    // theo@..., data de nascimento dezoito..."): cada pedaço entra no
+    // campo dele, na ordem, sem misturar com o anterior. O texto antes
+    // do primeiro rótulo é o resto do valor do campo em que ele estava.
+    const segments = parseVoiceFieldSegments(text);
+    if (segments.length) {
+      const prefix = segments[0].prefix;
+      if (prefix && !/^(agora|entao|e|ai)$/i.test(prefix)) {
+        const current = voiceFieldRef.current;
+        const prefixDraft = voiceValueForField(current, prefix, voicePartRef.current);
+        if (Object.keys(prefixDraft).length) applyVoiceDraft(prefixDraft);
+      }
+      for (const segment of segments) {
+        focusVoiceField(segment.field, segment.part, false);
+        if (segment.value) {
+          const draft = voiceValueForField(segment.field, segment.value, segment.part);
+          if (Object.keys(draft).length) applyVoiceDraft(draft);
+          else if (segment.field === "birth_date" && !interim) {
+            pendingBirthRef.current = segment.value;
+          }
+        }
+      }
+      const last = segments[segments.length - 1];
+      if (!interim) {
+        voiceStatus(`${VOICE_FIELD_LABELS[last.field]}${last.value ? " escrito" : ""}. Fale o próximo campo, ou diga “salva”.`);
+      }
+      return;
+    }
+
     // Falou o nome do campo: foco muda na hora e o resto da frase já entra.
     const focus = parseVoiceFieldFocus(text);
     if (focus) {
@@ -899,7 +928,21 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="h-[100dvh] max-h-[100dvh] w-[100dvw] max-w-none overflow-auto rounded-none p-3 pb-28 sm:h-auto sm:pb-5 sm:max-h-[96dvh] sm:w-[96vw] sm:max-w-6xl sm:rounded-lg sm:p-5">
+      <DialogContent
+        onFocusCapture={(e) => {
+          // Clicou/tocou num campo: ele vira o campo atual do agente, e a
+          // fala seguinte entra nele. A troca sozinha pelo nome falado
+          // continua valendo — as duas opções juntas.
+          const el = (e.target as HTMLElement).closest?.("[data-voice-field]") as HTMLElement | null;
+          const field = el?.getAttribute("data-voice-field") as VoiceStudentField | null;
+          if (field && field !== voiceFieldRef.current) {
+            voiceFieldRef.current = field;
+            voicePartRef.current = undefined;
+            explicitFieldRef.current = true;
+            setVoiceField(field);
+          }
+        }}
+        className="h-[100dvh] max-h-[100dvh] w-[100dvw] max-w-none overflow-auto rounded-none p-3 pb-28 sm:h-auto sm:pb-5 sm:max-h-[96dvh] sm:w-[96vw] sm:max-w-6xl sm:rounded-lg sm:p-5">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <DialogTitle>{isNew ? "Novo aluno" : `${isProfessor ? "Professor" : "Aluno"} ${f.matricula} — ${f.name}`}</DialogTitle>

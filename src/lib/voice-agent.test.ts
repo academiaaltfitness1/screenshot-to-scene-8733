@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseVoiceIntent, parseVoiceStudentRegistration, spokenDigits } from "./voice-agent";
+import { parseVoiceFieldFocus, parseVoiceFieldSegments, parseVoiceIntent, parseVoiceStudentRegistration, spokenDigits, voiceValueForField } from "./voice-agent";
 
 describe("cadastro de aluno por voz", () => {
   it("preenche nome, endereço, referência, WhatsApp, CPF e RG ditados", () => {
@@ -232,5 +232,22 @@ describe("menu e tela pelo nome falado, com ou sem abre", () => {
     expect(parseVoiceIntent("valor setenta").kind).toBe("desconhecido");
     expect(parseVoiceIntent("nome do aluno Theo Gomes").kind).toBe("desconhecido");
     expect(parseVoiceIntent("modalidade musculação").kind).toBe("desconhecido");
+  });
+
+  it("troca de campo no meio da fala sem misturar WhatsApp, e-mail e nascimento", () => {
+    const segments = parseVoiceFieldSegments(
+      "WhatsApp onze nove oito dois quatro sete dois cinco oito sete, " +
+        "e-mail theo arroba gmail ponto com, data de nascimento dezoito de dezembro de dois mil e seis",
+    );
+    expect(segments.map((x) => x.field)).toEqual(["whatsapp", "email", "birth_date"]);
+    expect(voiceValueForField("whatsapp", segments[0].value).whatsapp).toBe("(11) 98247-2587");
+    expect(voiceValueForField("email", segments[1].value).email).toBe("theo@gmail.com");
+    expect(voiceValueForField("birth_date", segments[2].value).birth_date).toBe("2006-12-18");
+  });
+
+  it("e-mail falado sozinho foca o campo e-mail", () => {
+    expect(parseVoiceFieldFocus("e-mail")?.field).toBe("email");
+    expect(parseVoiceFieldFocus("e mail theo arroba gmail ponto com")?.field).toBe("email");
+    expect(parseVoiceFieldFocus("email")?.field).toBe("email");
   });
 });

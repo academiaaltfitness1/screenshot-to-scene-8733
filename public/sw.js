@@ -1,4 +1,4 @@
-const CACHE = "alt-fitness-v4";
+const CACHE = "alt-fitness-v5";
 self.addEventListener("install", (e) => { self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
   // Apaga caches de versões antigas: aplicativo instalado no celular não

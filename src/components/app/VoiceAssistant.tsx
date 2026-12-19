@@ -11,6 +11,8 @@ import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { clickVoiceButton, closeOpenVoiceScreens, handleVoiceOnScreen, type VoiceScreenResult } from "@/lib/voice-dom";
 import { openStudentScreen } from "@/lib/tela-aluno";
 import { applyGymVoiceVolumeCommand } from "@/components/app/GymMessages";
+import { onSyncEvent, sendSyncEvent, startAdminSync } from "@/lib/admin-sync";
+import { useStaff } from "@/hooks/use-staff";
 
 // Agente de voz do administrador, SEM tela preta: uma barrinha flutuante
 // sobre o sistema, ouvindo e mostrando a fala ao vivo. O comando abre a
@@ -62,6 +64,9 @@ const EXAMPLES = [
 ];
 
 export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { staff } = useStaff();
+  const isAdminRef = useRef(false);
+  isAdminRef.current = !!staff?.isAdmin;
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [heard, setHeard] = useState("");
@@ -80,6 +85,49 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
   // condicional muda a contagem de hooks ao abrir e o React quebra a tela
   // (era por isso que clicar em VOZ não carregava o agente).
   const interimDoneRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
+  // Espelho celular <-> recepção: o comando de voz do administrador num
+  // aparelho abre/preenche a mesma tela no outro ao mesmo tempo.
+  const mirroringRef = useRef(false);
+  const seenMirrorRef = useRef<Set<string>>(new Set());
+  const handleRef = useRef<(text: string, fromInterim?: boolean, mirror?: boolean) => Promise<void>>(
+    async () => undefined,
+  );
+  const handleInterimRef = useRef<(text: string, mirror?: boolean) => void>(() => undefined);
+
+  function broadcastVoiceMirror(text: string, interim: boolean) {
+    if (mirroringRef.current || !isAdminRef.current) return;
+    try {
+      if (sessionStorage.getItem("alt-monitor-aluno") === "1") return;
+    } catch { /* segue */ }
+    startAdminSync();
+    sendSyncEvent("voice-screen", {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      text,
+      interim,
+    });
+  }
+
+  useEffect(() => {
+    startAdminSync();
+    const off = onSyncEvent("voice-screen", (payload) => {
+      if (!isAdminRef.current) return;
+      try {
+        if (sessionStorage.getItem("alt-monitor-aluno") === "1") return;
+      } catch { /* segue */ }
+      const id = String(payload["id"] ?? "");
+      const text = String(payload["text"] ?? "");
+      if (!id || !text || seenMirrorRef.current.has(id)) return;
+      seenMirrorRef.current.add(id);
+      if (seenMirrorRef.current.size > 200) {
+        seenMirrorRef.current = new Set([...seenMirrorRef.current].slice(-100));
+      }
+      // Executa igual aqui, sem reenviar (sem eco) e sem ação em dobro:
+      // salvar/catraca/anúncio/excluir são barrados dentro do handle.
+      if (payload["interim"]) handleInterimRef.current(text, true);
+      else void handleRef.current(text, false, true);
+    });
+    return off;
+  }, []);
 
   // Cadastro salvo/cancelado na tela: o agente volta ao modo geral.
   useEffect(() => {
@@ -159,7 +207,18 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     await closeOpenVoiceScreens(keep);
   };
 
-  function handleInterim(text: string) {
+  function handleInterim(text: string, mirror = false) {
+    mirroringRef.current = mirror;
+    try {
+      handleInterimInner(text, mirror);
+    } finally {
+      mirroringRef.current = false;
+    }
+  }
+  handleInterimRef.current = handleInterim;
+
+  function handleInterimInner(text: string, mirror = false) {
+    if (!mirror) broadcastVoiceMirror(text, true);
     setHeard(text);
     // "Fecha a tela/mensagem/cadastro": fecha o que está aberto e volta,
     // sem fechar o cadastro atrás da mensagem nem empilhar tela.
@@ -167,13 +226,13 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       const key = `interim:fechar:${text.trim().toLowerCase()}`;
       if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
       interimDoneRef.current = { key, at: Date.now() };
-      void handle(text, true);
+      void handle(text, true, mirror);
       return;
     }
     // Autonomia instantânea: assim que ele fala, já troca de tela, já
     // escreve, já salva — sem esperar terminar a frase.
     if (confirmRef.current && /^(pode|sim|confirma|confirmar|isso)$/i.test(text.trim())) {
-      void handle(text, true);
+      void handle(text, true, mirror);
       return;
     }
     // Volume da voz vale em qualquer modo, sem sair do cadastro/treino:
@@ -182,7 +241,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       const key = `interim:volume-voz:${text.trim().toLowerCase()}`;
       if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
       interimDoneRef.current = { key, at: Date.now() };
-      void handle(text, true);
+      void handle(text, true, mirror);
       return;
     }
     if (modeRef.current === "cadastro") {
@@ -194,7 +253,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
         if (interimDoneRef.current.key !== key) {
           interimDoneRef.current = { key, at: Date.now() };
           setMode("geral");
-          void handle(text, true);
+          void handle(text, true, mirror);
         }
         return;
       }
@@ -212,7 +271,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
       interimDoneRef.current = { key, at: Date.now() };
       void applyScreenVoice(text, true).then((handled) => {
-        if (!handled && (plainInterim === "volta" || plainInterim === "voltar")) void handle(text, true);
+        if (!handled && (plainInterim === "volta" || plainInterim === "voltar")) void handle(text, true, mirror);
       });
       return;
     }
@@ -232,11 +291,22 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       const key = `interim:${intent.kind}:${text.trim().toLowerCase()}`;
       if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
       interimDoneRef.current = { key, at: Date.now() };
-      void handle(text, true);
+      void handle(text, true, mirror);
     }
   }
 
-  async function handle(text: string, fromInterim = false) {
+  async function handle(text: string, fromInterim = false, mirror = false) {
+    mirroringRef.current = mirror;
+    try {
+      await handleInner(text, fromInterim, mirror);
+    } finally {
+      mirroringRef.current = false;
+    }
+  }
+  handleRef.current = handle;
+
+  async function handleInner(text: string, fromInterim = false, mirror = false) {
+    if (!mirror && !fromInterim) broadcastVoiceMirror(text, false);
     setHeard(text);
     const formCommand = parseVoiceFormCommand(text);
     // Frase final igual ao comando que já executou na fala parcial: não repete.
@@ -274,6 +344,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     // (sincroniza celular/recepção), confirma o valor na tela e não sai
     // do cadastro/treino aberto.
     if (intentEarly.kind === "volume-voz") {
+      if (mirror) return; // configuração já sincroniza entre aparelhos
       const { volume, previous } = applyGymVoiceVolumeCommand(intentEarly);
       const message = volume === previous
         ? `Volume da voz já está em ${volume}%${volume >= 600 ? " (máximo)" : volume <= 0 ? " (mínimo)" : ""}.`
@@ -307,6 +378,15 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       const intent = parseVoiceIntent(text);
       const explicitOther = !formCommand && ["abrir", "abrir-menu", "clicar-botao", "inicio", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind);
       if (!explicitOther) {
+        if (mirror && formCommand?.kind === "salvar") {
+          // Quem falou já salvou de verdade; aqui o espelho só fecha o
+          // formulário, para não cadastrar o aluno duas vezes.
+          dispatchForm("cancela");
+          setMode("geral");
+          setStatus("Cadastro salvo no outro aparelho.");
+          return;
+        }
+        if (mirror && formCommand?.kind === "excluir") return;
         dispatchForm(text);
         if (!formCommand) {
           setStatus("Escrevendo no cadastro… fale o campo.");
@@ -324,6 +404,10 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
         if (formCommand?.kind === "cancelar" || formCommand?.kind === "fechar") {
           setMode("geral");
           setStatus("Treino por voz parado. Confira a ficha.");
+          return;
+        }
+        if (mirror && formCommand?.kind === "salvar") {
+          setStatus("Treino salvo no outro aparelho.");
           return;
         }
         window.dispatchEvent(new CustomEvent("alt-voice-workout", {
@@ -345,6 +429,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     ) {
       const key = `interim:tela:${text.trim().toLowerCase()}`;
       if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
+      if (mirror && formCommand.kind === "excluir") return;
       if (await applyScreenVoice(text)) return;
       if (formCommand.kind === "apagar-atual") {
         clearPanel();
@@ -360,6 +445,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     }
 
     const intent = parseVoiceIntent(text);
+    if (mirror && ["liberar-catraca", "anuncio"].includes(intent.kind)) return;
     setBusy(true);
     try {
       switch (intent.kind) {

@@ -20,6 +20,10 @@ import { supabase } from "@/integrations/supabase/client";
 //   academia toca no computador da recepção e qualquer aparelho da equipe
 //   (professor ou administrador) controla pelo celular — quem clicar muda,
 //   e ao abrir já vê a música que está tocando;
+// - "voice-screen": comando de voz do administrador espelhado entre o
+//   celular dele e a recepção — a tela que ele abre/preenche por voz num
+//   aparelho aparece igual no outro ao mesmo tempo (sem salvar duas
+//   vezes, sem liberar catraca nem anunciar em dobro);
 // - "checkin-validated": alguém validou um check-in de parceiro
 //   (Wellhub/TotalPass/Gurupass); os outros aparelhos atualizam o registro.
 //
@@ -38,7 +42,8 @@ export type SyncEvent =
   | "music-command"
   | "music-state"
   | "music-state-request"
-  | "checkin-validated";
+  | "checkin-validated"
+  | "voice-screen";
 
 const EVENTS: SyncEvent[] = [
   "voice",
@@ -52,6 +57,7 @@ const EVENTS: SyncEvent[] = [
   "music-state",
   "music-state-request",
   "checkin-validated",
+  "voice-screen",
 ];
 
 const CHANNEL_NAME = "alt-admin-sync-v1";
