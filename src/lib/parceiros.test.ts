@@ -15,10 +15,12 @@ describe("parceiros de check-in", () => {
     expect(PARTNERS.map((p) => p.id)).toEqual(["wellhub", "totalpass", "gurupass"]);
     for (const p of PARTNERS) expect(p.validationUrl).toMatch(/^https:\/\//);
     // Endereços exatos das fotos da recepção (19/12/2026), igual ao Wellhub.
-    expect(PARTNERS.find((p) => p.id === "totalpass")?.validationUrl)
-      .toBe("https://booking.totalpass.com/br/check-ins");
-    expect(PARTNERS.find((p) => p.id === "gurupass")?.validationUrl)
-      .toBe("https://parceiros.gurupass.com.br/");
+    expect(PARTNERS.find((p) => p.id === "totalpass")?.validationUrl).toBe(
+      "https://booking.totalpass.com/br/check-ins",
+    );
+    expect(PARTNERS.find((p) => p.id === "gurupass")?.validationUrl).toBe(
+      "https://parceiros.gurupass.com.br/",
+    );
   });
 
   it("registro de validação nunca vai para o aluno (destino admin)", () => {
@@ -33,15 +35,23 @@ describe("parceiros de check-in", () => {
     expect(parsed?.text).toBe("Maria validou um check-in Wellhub (Gympass).");
   });
 
-  it("endereço exato colado da recepção só vale se for do próprio parceiro", () => {
+  it("endereço colado só vale se for do próprio parceiro e vira rota direta de check-in", () => {
     expect(
       normalizePartnerValidationUrl("totalpass", "https://booking.totalpass.com/br/checkins"),
-    ).toBe("https://booking.totalpass.com/br/checkins");
+    ).toBe("https://booking.totalpass.com/br/check-ins");
+    expect(
+      normalizePartnerValidationUrl("totalpass", "https://booking.totalpass.com/br/login?next=/br"),
+    ).toBe("https://booking.totalpass.com/br/check-ins");
     expect(
       normalizePartnerValidationUrl("gurupass", "https://parceiros.gurupass.com.br/agenda"),
-    ).toBe("https://parceiros.gurupass.com.br/agenda");
+    ).toBe("https://parceiros.gurupass.com.br/");
+    expect(
+      normalizePartnerValidationUrl("gurupass", "https://parceiros.gurupass.com.br/login"),
+    ).toBe("https://parceiros.gurupass.com.br/");
     expect(normalizePartnerValidationUrl("totalpass", "https://exemplo.com/br")).toBeNull();
-    expect(normalizePartnerValidationUrl("gurupass", "http://parceiros.gurupass.com.br")).toBeNull();
+    expect(
+      normalizePartnerValidationUrl("gurupass", "http://parceiros.gurupass.com.br"),
+    ).toBeNull();
     expect(
       normalizePartnerValidationUrl("totalpass", "https://usuario:senha@booking.totalpass.com/br"),
     ).toBeNull();
@@ -52,21 +62,21 @@ describe("parceiros de check-in", () => {
     expect(body).toContain("[[ALT_MSG:admin]]");
     expect(parsePartnerLink(body)).toEqual({
       partnerId: "totalpass",
-      url: "https://booking.totalpass.com/br/checkins",
+      url: "https://booking.totalpass.com/br/check-ins",
     });
     const links = latestPartnerLinks([
       { body: partnerLinkBody("gurupass", "https://parceiros.gurupass.com.br/agenda") },
       { body: partnerLinkBody("gurupass", "https://parceiros.gurupass.com.br") },
       { body: "aviso comum" },
     ]);
-    expect(links.gurupass).toBe("https://parceiros.gurupass.com.br/agenda");
+    expect(links.gurupass).toBe("https://parceiros.gurupass.com.br/");
   });
 
-  it("endereço genérico antigo do TotalPass não volta para a tela de login", () => {
+  it("endereço genérico antigo do TotalPass vira direto para check-ins", () => {
     const links = latestPartnerLinks([
       { body: partnerLinkBody("totalpass", "https://booking.totalpass.com/br") },
     ]);
-    expect(links.totalpass).toBeUndefined();
+    expect(links.totalpass).toBe("https://booking.totalpass.com/br/check-ins");
   });
 
   it("comunicado comum não vira registro de check-in", () => {

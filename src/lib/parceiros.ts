@@ -23,13 +23,18 @@
 // registro visível para a equipe em todos os aparelhos. O registro NÃO
 // substitui a validação no parceiro; ele é o controle interno da academia.
 //
-// Endereço exato: o endereço genérico do portal cai na tela de login em
-// aparelho que ainda não entrou (o Gympass não pede porque o endereço já é
-// o da validação da academia). Por isso o administrador pode colar, uma
-// vez, o endereço exato da página de check-in aberta e logada na recepção;
-// ele fica guardado no ALT (comunicado interno, aluno nunca vê) e passa a
-// valer na recepção, no celular do administrador e no app do professor,
-// sempre abrindo na mesma aba fixa de cada parceiro.
+// Endereço direto: TotalPass sempre abre em /br/check-ins e Gurupass na
+// agenda da raiz do portal, igual ao Wellhub abre na validação da academia.
+// Link antigo/genérico ou de login guardado no ALT é convertido para essa
+// rota direta, sem query nem fragmento de uma sessão antiga.
+//
+// Limite do parceiro, sem contorno inventado: a sessão logada mora no
+// navegador de cada aparelho. O login concluído na recepção não se transfere
+// para o celular do professor, e o ALT não pode ler nem copiar essa sessão.
+// Num celular que nunca concluiu o acesso daquele parceiro, TotalPass e
+// Gurupass podem pedir o primeiro acesso naquele próprio celular; depois
+// disso, a mesma aba fixa reaproveita a sessão salva ali. Só a integração
+// oficial aprovada elimina esse primeiro acesso e valida dentro do ALT.
 
 export type PartnerId = "wellhub" | "totalpass" | "gurupass";
 
@@ -125,7 +130,10 @@ export function parseCheckinLog(
   if (m) {
     return {
       partnerId: m[1] as PartnerId,
-      text: (body ?? "").replace(/\[\[ALT_MSG:admin\]\]\s*/, "").replace(CHECKIN_RE, "").trim(),
+      text: (body ?? "")
+        .replace(/\[\[ALT_MSG:admin\]\]\s*/, "")
+        .replace(CHECKIN_RE, "")
+        .trim(),
     };
   }
   if ((title ?? "").startsWith("Check-in ")) {
@@ -136,8 +144,8 @@ export function parseCheckinLog(
 }
 
 // ---------------------------------------------------------------------------
-// Endereço exato de validação de cada parceiro, colado da aba aberta e
-// logada na recepção e compartilhado com todos os aparelhos da equipe.
+// Endereço de validação de cada parceiro, compartilhado com a equipe e
+// sempre convertido para a rota direta de check-in ao ser lido.
 // Guardado nos comunicados com marcador interno e destino "admin".
 // Ex.: [[ALT_MSG:admin]] [[ALT_CHECKIN_LINK:totalpass]] https://...
 const CHECKIN_LINK_RE = /\[\[ALT_CHECKIN_LINK:(wellhub|totalpass|gurupass)\]\]\s*(\S+)/;
@@ -167,7 +175,15 @@ export function normalizePartnerValidationUrl(
   const allowed = PARTNER_HOSTS[partnerId].some(
     (domain) => host === domain || host.endsWith(`.${domain}`),
   );
-  return allowed ? url.href : null;
+  if (!allowed) return null;
+
+  // Nunca deixar link salvo antigo mandar para login, raiz genérica ou uma
+  // rota de sessão vencida. O botão sempre mira a tela de check-in conhecida
+  // de cada parceiro; query/fragmento de link copiado não são reaproveitados.
+  if (partnerId === "totalpass") return "https://booking.totalpass.com/br/check-ins";
+  if (partnerId === "gurupass") return "https://parceiros.gurupass.com.br/";
+  if (url.pathname.startsWith("/validation/")) return `${url.origin}${url.pathname}`;
+  return partnerById(partnerId)?.validationUrl ?? null;
 }
 
 export function partnerLinkTitle(partnerId: PartnerId): string {
@@ -188,22 +204,14 @@ export function parsePartnerLink(
   return url ? { partnerId, url } : null;
 }
 
-// Endereço genérico antigo guardado antes da foto da página exata não
-// pode mandar de volta para a tela de login: ele é ignorado e vale o
-// endereço exato padrão (TotalPass /br/check-ins, da foto da recepção).
-const OBSOLETE_GENERIC_LINKS = new Set([
-  "https://booking.totalpass.com/br",
-  "https://booking.totalpass.com/br/",
-]);
-
-/** Endereço guardado mais recente de cada parceiro (linhas já da mais nova). */
+/** Endereço direto mais recente de cada parceiro (linhas já da mais nova). */
 export function latestPartnerLinks(
   rows: Array<{ body: string | null }>,
 ): Partial<Record<PartnerId, string>> {
   const links: Partial<Record<PartnerId, string>> = {};
   for (const row of rows) {
     const parsed = parsePartnerLink(row.body);
-    if (parsed && !OBSOLETE_GENERIC_LINKS.has(parsed.url) && !links[parsed.partnerId]) links[parsed.partnerId] = parsed.url;
+    if (parsed && !links[parsed.partnerId]) links[parsed.partnerId] = parsed.url;
   }
   return links;
 }
