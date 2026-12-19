@@ -82,6 +82,21 @@ export function parseWorkoutChangeNote(note: string | null | undefined): {
   return { professorId: m[1], professorName: m[2], text: raw.slice(m[0].length) };
 }
 
+// Regra do pedido de troca (decisão do administrador em 2026-12-19):
+// o aluno escolhe o professor e o pedido chega para ele montar — professor
+// comum não repassa o trabalho para outro. Só o administrador vê todos os
+// pedidos (inclusive o antigo sem professor escolhido) e pode encaminhar
+// para o professor do horário. Pedido sem professor não aparece para
+// professor comum: quem dispara é o administrador.
+export function canSeeWorkoutChangeRequest(
+  me: { id: string; isAdmin: boolean }, chosenProfessorId: string | null,
+): boolean {
+  return me.isAdmin || chosenProfessorId === me.id;
+}
+export function canForwardWorkoutChangeRequest(me: { isAdmin: boolean }): boolean {
+  return me.isAdmin;
+}
+
 // Diálogo do pedido de troca, sem expor contato e sem migração:
 // - comentários do aluno vão na observação da meta dele (student_goals.note),
 //   campo que o aluno pode escrever e a equipe pode ler, com marcador por

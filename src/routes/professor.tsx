@@ -14,7 +14,7 @@ import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { todayISO } from "@/lib/access";
 import { errMsg } from "@/lib/format";
 import {
-  altMessageBody, parseAltMessage, parseStudentThread, parseVoiceWorkoutBatch, parseWorkoutChangeNote, stripWorkoutMarkers, workoutReplyBody,
+  altMessageBody, canForwardWorkoutChangeRequest, canSeeWorkoutChangeRequest, parseAltMessage, parseStudentThread, parseVoiceWorkoutBatch, parseWorkoutChangeNote, stripWorkoutMarkers, workoutReplyBody,
   withWorkoutValidity, workoutChangeNote, workoutSavedAnnouncement, workoutValidity, type VoiceExercise,
 } from "@/lib/professor";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
@@ -288,12 +288,11 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
     },
     refetchInterval: 30000,
   });
-  // Pedido chega para o professor escolhido; administrador vê todos e pode
-  // encaminhar. Pedido antigo sem professor escolhido aparece para todos.
-  const myChangeRequests = changeRequests.filter((r: any) => {
-    const chosen = parseWorkoutChangeNote(r.note).professorId;
-    return me.isAdmin || !chosen || chosen === me.id;
-  });
+  // Pedido chega para o professor escolhido montar. Só o administrador vê
+  // todos (inclusive sem professor escolhido) e pode encaminhar para o
+  // professor do horário; professor comum não repassa para outro.
+  const myChangeRequests = changeRequests.filter((r: any) =>
+    canSeeWorkoutChangeRequest(me, parseWorkoutChangeNote(r.note).professorId));
 
   const newRecados = recados.filter((r: any) => !seenRecados.includes(r.id));
   const hojeBadge = myChangeRequests.length + newRecados.length;
@@ -523,13 +522,15 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
   const qc = useQueryClient();
   const { data: team = [] } = useQuery({
     queryKey: ["professor-login-team"],
-    enabled: !!me.isAdmin && changeRequests.length > 0,
+    enabled: canForwardWorkoutChangeRequest(me) && changeRequests.length > 0,
     queryFn: async () => {
       const { data } = await supabase.rpc("login_staff_list");
       return (data ?? []).filter((t) => /professor|instrutor|admin/i.test(t.cargo ?? ""));
     },
   });
   async function forward(request: any, professor: { id: string; full_name: string }) {
+    // Só o administrador dispara o pedido para outro professor.
+    if (!canForwardWorkoutChangeRequest(me)) return;
     const parsed = parseWorkoutChangeNote(request.note);
     const { error } = await (supabase as any).from("student_workout_review_requests")
       .update({ note: workoutChangeNote(professor.id, professor.full_name, parsed.text) })
@@ -596,21 +597,21 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
 
       {changeRequests.length > 0 && (
         <Card title={`Pedidos de troca de treino (${changeRequests.length})`} icon={Dumbbell}>
-          <p className="mb-2 text-xs text-zinc-400">Alunos que pediram troca de treino pelo aplicativo{me.isAdmin ? ". Você pode montar ou encaminhar para outro professor" : " para você"}. Responder mantém o pedido pendente (e o número vermelho na casinha) até o treino novo ser montado.</p>
+          <p className="mb-2 text-xs text-zinc-400">Alunos que pediram troca de treino pelo aplicativo{me.isAdmin ? ". Você pode montar ou encaminhar para o professor do horário" : " para você montar"}. Responder mantém o pedido pendente (e o número vermelho na casinha) até o treino novo ser montado.</p>
           <div className="space-y-2">{changeRequests.map((r: any) => {
             const parsed = parseWorkoutChangeNote(r.note);
             const student = { id: r.student_id, name: r.students?.name ?? "Aluno", matricula: r.students?.matricula ?? "—", photo_url: r.students?.photo_url ?? null };
             return (
               <div key={r.id} className="rounded-lg bg-black p-3">
                 <StudentRow s={student as Student}
-                  hint={`pediu em ${new Date(r.created_at).toLocaleDateString("pt-BR")}${parsed.professorName ? ` · para ${parsed.professorName.split(" ")[0]}` : ""}`}
+                  hint={`pediu em ${new Date(r.created_at).toLocaleDateString("pt-BR")}${parsed.professorName ? ` · para ${parsed.professorName.split(" ")[0]}` : " · sem professor escolhido"}`}
                   onClick={() => onOpenStudent(student, "treino")} />
                 {parsed.text && <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-300">“{parsed.text}”</p>}
                 <ChangeRequestConversation me={me} request={r} studentName={student.name} />
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <button onClick={() => onOpenStudent(student, "treino")}
                     className="rounded-lg bg-[#facc15] px-3 py-2 text-sm font-black text-black">Montar treino</button>
-                  {me.isAdmin && team.filter((t: any) => t.id !== parsed.professorId).length > 0 && (
+                  {canForwardWorkoutChangeRequest(me) && team.filter((t: any) => t.id !== parsed.professorId).length > 0 && (
                     <select defaultValue="" aria-label="Encaminhar para outro professor"
                       onChange={(e) => { const t = team.find((x: any) => x.id === e.target.value); if (t) void forward(r, t); e.currentTarget.value = ""; }}
                       className="rounded-lg border border-white/20 bg-[#151515] px-3 py-2 text-sm font-bold">

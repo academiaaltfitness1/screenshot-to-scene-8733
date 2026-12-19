@@ -6,6 +6,8 @@ import {
   parseVoiceWorkout,
   parseVoiceWorkoutBatch,
   parseWorkoutChangeNote,
+  canSeeWorkoutChangeRequest,
+  canForwardWorkoutChangeRequest,
   workoutChangeNote,
   appendStudentThread,
   parseStudentThread,
@@ -140,6 +142,28 @@ describe("pedido de troca de treino com professor escolhido", () => {
     expect(parseWorkoutChangeNote("revisar meu treino")).toEqual({
       professorId: null, professorName: null, text: "revisar meu treino",
     });
+  });
+});
+
+describe("quem vê e quem encaminha pedido de troca", () => {
+  const admin = { id: "admin-1", isAdmin: true };
+  const profA = { id: "prof-a", isAdmin: false };
+  const profB = { id: "prof-b", isAdmin: false };
+  it("professor comum só vê o pedido que chegou para ele", () => {
+    expect(canSeeWorkoutChangeRequest(profA, "prof-a")).toBe(true);
+    expect(canSeeWorkoutChangeRequest(profA, "prof-b")).toBe(false);
+    expect(canSeeWorkoutChangeRequest(profB, "prof-a")).toBe(false);
+  });
+  it("pedido sem professor escolhido não aparece para professor comum", () => {
+    expect(canSeeWorkoutChangeRequest(profA, null)).toBe(false);
+  });
+  it("administrador vê todos, inclusive sem professor escolhido", () => {
+    expect(canSeeWorkoutChangeRequest(admin, "prof-a")).toBe(true);
+    expect(canSeeWorkoutChangeRequest(admin, null)).toBe(true);
+  });
+  it("só administrador encaminha; professor que recebeu monta", () => {
+    expect(canForwardWorkoutChangeRequest(admin)).toBe(true);
+    expect(canForwardWorkoutChangeRequest(profA)).toBe(false);
   });
 });
 
