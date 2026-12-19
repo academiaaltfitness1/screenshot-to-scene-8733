@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Dumbbell, Wallet, LogOut, ShieldCheck, Home, ClipboardList, LayoutGrid, QrCode, Trophy } from "lucide-react";
+import { Dumbbell, Wallet, LogOut, ShieldCheck, Home, ClipboardList, LayoutGrid, QrCode, Trophy, History, Lock } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { StudentLogin } from "@/components/aluno/StudentLogin";
 import { ExerciseIllustration, StudentWorkoutExecution } from "@/components/aluno/StudentWorkoutExecution";
@@ -11,6 +11,7 @@ import { StudentAttendanceHistory } from "@/components/aluno/StudentAttendanceHi
 import { StudentMembershipQr } from "@/components/aluno/StudentMembershipQr";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { stripWorkoutMarkers, workoutValidity } from "@/lib/professor";
+import { checkAccess, todayISO } from "@/lib/access";
 const shark = sharkAsset.url;
 
 export const Route = createFileRoute("/aluno")({
@@ -35,7 +36,7 @@ function StudentPortal() {
   const [showQr, setShowQr] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
   useEffect(() => { try { setPhoto(localStorage.getItem("alt-aluno-foto")); } catch {} }, []);
-  const { data: profile } = useQuery({
+  const { data: profile, isLoading: profileLoading, isError: profileError } = useQuery({
     queryKey: ["student-portal-profile"],
     enabled: signedIn,
     queryFn: async () => {
@@ -45,9 +46,29 @@ function StudentPortal() {
     },
     refetchInterval: 50000,
   });
+  const { data: pix, isLoading: pixLoading } = useQuery({
+    queryKey: ["student-pix-details"],
+    enabled: signedIn,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("aluno_pix");
+      if (error) throw error;
+      return Array.isArray(data) ? data[0] ?? null : data;
+    },
+  });
+  // Matrícula em dia libera o aplicativo; irregular só acessa pagamento.
+  const access = profile && !pixLoading
+    ? checkAccess(
+        { status: profile.status ?? "", valid_until: profile.valid_until ?? null, overdue_since: profile.overdue_since ?? null },
+        todayISO(),
+        Number(pix?.tolerance_days ?? 0),
+      )
+    : null;
+  const regular = access?.allowed === true;
+  const blocked = !!access && !access.allowed;
+  useEffect(() => { if (blocked) setTab("pagamentos"); }, [blocked]);
   const { data: workouts = [] } = useQuery({
     queryKey: ["student-portal-workouts", profile?.id],
-    enabled: signedIn && !!profile?.id,
+    enabled: signedIn && regular && !!profile?.id,
     queryFn: async () => {
       const { data, error } = await supabase.from("workouts")
         .select("id,letter,name,notes,workout_exercises(id,exercise,sets,reps,load,rest,sort_order,video_url,notes)")
@@ -70,11 +91,23 @@ function StudentPortal() {
 
   const { data: doneSessions = [] } = useQuery({
     queryKey: ["student-done-sessions", profile?.id],
-    enabled: signedIn && !!profile?.id,
+    enabled: signedIn && regular && !!profile?.id,
     queryFn: async () => {
       const { data, error } = await supabase.from("workout_sessions")
         .select("id,letter,status,finished_at").eq("status", "concluido")
         .order("finished_at", { ascending: false }).limit(60);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const { data: previousWorkouts = [] } = useQuery({
+    queryKey: ["student-previous-workouts", profile?.id],
+    enabled: signedIn && regular && tab === "treino" && !!profile?.id,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("workouts")
+        .select("id,letter,name,notes,created_at,workout_exercises(id,exercise,sets,reps,load,rest,sort_order,notes)")
+        .eq("student_id", profile!.id).eq("active", false)
+        .order("created_at", { ascending: false }).limit(24);
       if (error) throw error;
       return data ?? [];
     },
@@ -116,6 +149,24 @@ function StudentPortal() {
     </main>
   );
 
+  if (profileLoading || pixLoading) return (
+    <main className="flex min-h-screen items-center justify-center bg-[#080808] px-6 text-center text-white">
+      <div>
+        <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-24 w-24 object-contain" />
+        <p className="mt-3 font-bold text-zinc-300">Carregando seu aplicativo…</p>
+      </div>
+    </main>
+  );
+  if (!profile || profileError) return (
+    <main className="flex min-h-screen items-center justify-center bg-[#080808] px-6 text-center text-white">
+      <div>
+        <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-24 w-24 object-contain" />
+        <p className="mt-3 font-bold text-zinc-300">Não foi possível carregar seu cadastro. Feche e abra o aplicativo ou procure a recepção.</p>
+        <button onClick={logout} className="mt-4 rounded-lg bg-[#facc15] px-4 py-2 font-black text-black">Deslogar</button>
+      </div>
+    </main>
+  );
+
   const tabs = [
     { id: "home" as const, label: "Home", icon: Home },
     { id: "pagamentos" as const, label: "Pagamentos", icon: Wallet },
@@ -123,6 +174,36 @@ function StudentPortal() {
     { id: "avaliacao" as const, label: "Avaliação", icon: ClipboardList },
     { id: "mais" as const, label: "Mais", icon: LayoutGrid },
   ];
+
+  const renderWorkout = (w: any, featured = false) => (
+    <article key={w.id} className={"rounded-lg border bg-black p-3 " + (featured ? "border-[#facc15]/50" : "border-white/10")}>
+      <div className="flex items-center gap-2">
+        <span className="rounded bg-[#facc15] px-2 py-1 font-black text-black">{w.letter}</span>
+        <h3 className="font-bold">{w.name}</h3>
+        <span className="ml-auto text-xs text-zinc-400">{(w.workout_exercises ?? []).length} exercícios</span>
+      </div>
+      {featured && <p className="mt-1 text-xs font-black uppercase tracking-wide text-[#facc15]">Treino ativo para realizar agora</p>}
+      {stripWorkoutMarkers(w.notes) && <p className="mt-2 text-sm text-zinc-400">{stripWorkoutMarkers(w.notes)}</p>}
+      {workoutValidity(w.notes) && <p className="mt-1 text-xs font-bold text-amber-300">Ficha válida até {new Date(workoutValidity(w.notes)! + "T12:00:00").toLocaleDateString("pt-BR")}</p>}
+      <ul className="mt-3 space-y-2">{[...(w.workout_exercises ?? [])].sort((a: any, b: any) => a.sort_order - b.sort_order).map((ex: any) => {
+        const tech = ex.notes?.match(/^\[\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\]\]/);
+        const partners = tech ? (w.workout_exercises ?? []).filter((x: any) => x.notes?.includes(`:${tech[2]}]]`)) : [];
+        const combined = !!tech && partners.length > 1 && ["bi-set", "tri-set", "super-set"].includes(tech[1]);
+        return (
+        <li key={ex.id} className={"border-b border-white/5 pb-2 text-sm " + (combined ? "rounded-lg border border-[#facc15]/40 bg-[#facc15]/5 px-2 pt-2" : "")}>
+          {combined && (
+            <p className="mb-1 text-xs font-black text-[#facc15]">
+              {tech![1].toUpperCase()} — combinação de {partners.length} exercícios juntos: {partners.map((x: any) => x.exercise).join(" + ")}. Faça um atrás do outro, sem descanso entre eles.
+            </p>
+          )}
+          <div className="flex justify-between gap-3">
+            <span className="min-w-0 flex-1 font-semibold">{ex.exercise}</span>
+            <span className="shrink-0 text-zinc-400">{ex.sets} × {ex.reps}</span>
+          </div>
+          <details className="mt-1"><summary className="cursor-pointer text-xs font-bold text-[#facc15]">Ver demonstração</summary><ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} compact /></details>
+        </li>); })}</ul>
+    </article>
+  );
 
   return (
     <main className="min-h-screen bg-[#080808] pb-24 text-white">
@@ -145,28 +226,39 @@ function StudentPortal() {
       </header>
 
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-4">
-        {tab === "home" && (<>
+        {regular && tab === "home" && (<>
           <button onClick={() => setShowQr((v) => !v)} className="flex w-full items-center justify-between rounded-xl bg-[#facc15] p-4 font-black text-black">
             <span>✓ Liberar Acesso por QR Code</span><QrCode />
           </button>
           {showQr && <StudentMembershipQr />}
-          <section className="overflow-hidden rounded-xl border border-white/10 bg-[#151515] text-center">
-            <img src={shark} alt="ALT FITNESS" className="mx-auto h-44 object-contain py-3" />
-            <p className="bg-[#facc15] py-2 font-black text-black">Seja bem-vindo, {profile?.name?.split(" ")[0] ?? "aluno"}!</p>
-          </section>
+          {/* Mensagens e vídeo da academia logo no começo: abriu, já vê. */}
+          {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} mode="avisos" />}
           <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
             <p className="flex items-center gap-2 font-bold"><Trophy className="text-[#facc15]" size={18} /> Sessões realizadas</p>
             <p className="mt-1 text-3xl font-black text-[#facc15]">{doneSessions.length}<span className="text-lg text-zinc-400">/30</span></p>
-            <button onClick={() => setTab("treino")} className="mt-3 w-full rounded-lg border border-white/15 p-3 font-bold">
-              Próximo treino <span className="text-xl font-black text-[#facc15]">{nextWorkout?.letter ?? "—"}</span>
+            <button onClick={() => setTab("treino")} className="mt-3 w-full rounded-lg border border-[#facc15]/40 p-3 font-bold">
+              Treino ativo para realizar agora <span className="text-xl font-black text-[#facc15]">{nextWorkout?.letter ?? "—"}</span>
               {nextWorkout?.name ? " · " + nextWorkout.name : ""}
             </button>
             {openBills[0] && <p className="mt-3 text-sm text-amber-300">Próximo vencimento: {new Date(openBills[openBills.length - 1].due_date + "T12:00:00").toLocaleDateString("pt-BR")}</p>}
           </section>
-          {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} />}
+          <section className="overflow-hidden rounded-xl border border-white/10 bg-[#151515] text-center">
+            <img src={shark} alt="ALT FITNESS" className="mx-auto h-28 object-contain py-2" />
+            <p className="bg-[#facc15] py-2 font-black text-black">Seja bem-vindo, {profile?.name?.split(" ")[0] ?? "aluno"}!</p>
+          </section>
         </>)}
 
         {tab === "pagamentos" && (<>
+          {blocked && (
+            <section className="rounded-xl border border-red-400/40 bg-red-500/10 p-4 text-center">
+              <Lock className="mx-auto text-red-300" size={28} />
+              <h2 className="mt-2 text-lg font-black">Matrícula irregular</h2>
+              <p className="mt-1 text-sm text-zinc-300">
+                {access?.message}. Para voltar a ver seu treino e usar o aplicativo, regularize o pagamento abaixo
+                e envie o comprovante pelo aplicativo ou pelo WhatsApp da academia.
+              </p>
+            </section>
+          )}
           <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
             <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Wallet className="text-[#facc15]" /> Pagamentos</h2>
             {bills.length ? <div className="space-y-2">{bills.map((b) => (
@@ -177,42 +269,57 @@ function StudentPortal() {
               </div>))}</div>
             : <p className="text-sm text-zinc-400">Nenhum pagamento em aberto.</p>}
           </section>
-          {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} />}
+          {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} mode="pagamentos" />}
+          {blocked && (
+            <button onClick={logout} className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#151515] p-4 font-bold text-zinc-200">
+              <LogOut size={18} /> Deslogar
+            </button>
+          )}
         </>)}
 
-        {tab === "treino" && (<>
+        {regular && tab === "treino" && (<>
           <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
-            <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Dumbbell className="text-[#facc15]" /> Treinos</h2>
-            {workouts.length ? <div className="space-y-3">{workouts.map((w) => (
-              <article key={w.id} className="rounded-lg border border-white/10 bg-black p-3">
-                <div className="flex items-center gap-2">
-                  <span className="rounded bg-[#facc15] px-2 py-1 font-black text-black">{w.letter}</span>
-                  <h3 className="font-bold">{w.name}</h3>
-                  <span className="ml-auto text-xs text-zinc-400">{(w.workout_exercises ?? []).length} exercícios</span>
+            <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Dumbbell className="text-[#facc15]" /> Seu treino</h2>
+            {nextWorkout ? renderWorkout(nextWorkout, true)
+              : <p className="text-sm text-zinc-400">Nenhuma ficha ativa cadastrada ainda.</p>}
+            {workouts.filter((w) => w.id !== nextWorkout?.id).length > 0 && (
+              <details className="mt-3 rounded-lg border border-white/10 bg-black/40 p-3">
+                <summary className="cursor-pointer font-bold text-[#facc15]">Outros treinos da ficha atual</summary>
+                <div className="mt-3 space-y-3">
+                  {workouts.filter((w) => w.id !== nextWorkout?.id).map((w) => renderWorkout(w))}
                 </div>
-                {stripWorkoutMarkers(w.notes) && <p className="mt-2 text-sm text-zinc-400">{stripWorkoutMarkers(w.notes)}</p>}
-                {workoutValidity(w.notes) && <p className="mt-1 text-xs font-bold text-amber-300">Ficha válida até {new Date(workoutValidity(w.notes)! + "T12:00:00").toLocaleDateString("pt-BR")}</p>}
-                <ul className="mt-3 space-y-2">{[...(w.workout_exercises ?? [])].sort((a, b) => a.sort_order - b.sort_order).map((ex) => {
-                  const tech = ex.notes?.match(/^\[\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\]\]/);
-                  const partners = tech ? (w.workout_exercises ?? []).filter((x: any) => x.notes?.includes(`:${tech[2]}]]`)) : [];
-                  const combined = !!tech && partners.length > 1 && ["bi-set", "tri-set", "super-set"].includes(tech[1]);
-                  return (
-                  <li key={ex.id} className={"border-b border-white/5 pb-2 text-sm " + (combined ? "rounded-lg border border-[#facc15]/40 bg-[#facc15]/5 px-2 pt-2" : "")}>
-                    {combined && (
-                      <p className="mb-1 text-xs font-black text-[#facc15]">
-                        {tech![1].toUpperCase()} — combinação de {partners.length} exercícios juntos: {partners.map((x: any) => x.exercise).join(" + ")}. Faça um atrás do outro, sem descanso entre eles.
-                      </p>
-                    )}
-                    <div className="flex justify-between gap-3">
-                      <span className="min-w-0 flex-1 font-semibold">{ex.exercise}</span>
-                      <span className="shrink-0 text-zinc-400">{ex.sets} × {ex.reps}</span>
-                    </div>
-                    <details className="mt-1"><summary className="cursor-pointer text-xs font-bold text-[#facc15]">Ver demonstração</summary><ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} compact /></details>
-                  </li>); })}</ul>
-              </article>))}</div>
-            : <p className="text-sm text-zinc-400">Nenhuma ficha ativa cadastrada ainda.</p>}
+              </details>
+            )}
           </section>
           <StudentWorkoutExecution workouts={workouts as any} />
+          <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
+            <details>
+              <summary className="flex cursor-pointer items-center gap-2 text-lg font-extrabold">
+                <History className="text-[#facc15]" /> Histórico de treinos anteriores
+              </summary>
+              <p className="mt-2 text-sm text-zinc-400">Toque numa ficha antiga para ver o treino que você fazia antes.</p>
+              <div className="mt-3 space-y-2">
+                {previousWorkouts.length ? previousWorkouts.map((w: any) => (
+                  <details key={w.id} className="rounded-lg border border-white/10 bg-black p-3">
+                    <summary className="cursor-pointer font-bold">
+                      Treino {w.letter} · {w.name}
+                      <small className="block font-normal text-zinc-500">
+                        {w.created_at ? new Date(w.created_at).toLocaleDateString("pt-BR") : ""} · {(w.workout_exercises ?? []).length} exercícios
+                      </small>
+                    </summary>
+                    <ul className="mt-3 space-y-1.5 text-sm">
+                      {[...(w.workout_exercises ?? [])].sort((a: any, b: any) => a.sort_order - b.sort_order).map((ex: any) => (
+                        <li key={ex.id} className="flex justify-between gap-3 border-b border-white/5 pb-1.5">
+                          <span className="font-semibold">{ex.exercise}</span>
+                          <span className="shrink-0 text-zinc-400">{ex.sets} × {ex.reps}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )) : <p className="text-sm text-zinc-400">Nenhuma ficha anterior ainda.</p>}
+              </div>
+            </details>
+          </section>
         </>)}
 
         {tab === "avaliacao" && (<>
@@ -220,7 +327,7 @@ function StudentPortal() {
           <StudentAttendanceHistory />
         </>)}
 
-        {tab === "mais" && (
+        {regular && tab === "mais" && (
           <section className="space-y-2">
             <div className="rounded-xl border border-white/10 bg-[#151515] p-4 text-center">
               {photo ? <img src={photo} alt="Sua foto" className="mx-auto h-24 w-24 rounded-full object-cover" /> : <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-zinc-700 text-3xl font-black">{(profile?.name ?? "A").slice(0,1)}</div>}
@@ -249,8 +356,8 @@ function StudentPortal() {
       </div>
 
       <nav className="fixed inset-x-0 bottom-0 border-t border-white/10 bg-[#111]">
-        <div className="mx-auto grid max-w-3xl grid-cols-5">
-          {tabs.map(({ id, label, icon: Icon }) => (
+        <div className={"mx-auto grid max-w-3xl " + (blocked ? "grid-cols-1" : "grid-cols-5")}>
+          {(blocked ? tabs.filter((t) => t.id === "pagamentos") : tabs).map(({ id, label, icon: Icon }) => (
             <button key={id} onClick={() => setTab(id)}
               className={"flex flex-col items-center gap-1 py-3 text-[11px] font-bold " + (tab === id ? "text-[#facc15]" : "text-zinc-400")}>
               <Icon size={21} />{label}

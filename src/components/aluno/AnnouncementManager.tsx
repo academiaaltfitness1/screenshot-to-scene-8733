@@ -29,7 +29,7 @@ export function AnnouncementManager() {
   });
   return <section className="grid gap-3 rounded-lg border border-border p-4 sm:col-span-2">
     <h3 className="flex items-center gap-2 text-lg font-bold"><Megaphone className="text-primary"/> Comunicados do ALT ALUNO</h3>
-    <p className="text-sm text-muted-foreground">Publique avisos e promoções que aparecem na área do aluno. O acesso é controlado pela permissão de comunicados do sistema.</p>
+    <p className="text-sm text-muted-foreground">Publique avisos e promoções que aparecem no topo dos avisos do ALT Aluno. Anexando um vídeo, ele vira o player da promoção/mensagem na tela do aluno.</p>
     <Input placeholder="Título do comunicado" value={title} onChange={e=>setTitle(e.target.value)} maxLength={120}/>
     <Textarea placeholder="Digite o aviso ou promoção..." value={body} onChange={e=>setBody(e.target.value)} rows={4} maxLength={3000}/>
     <div className="flex flex-wrap items-center gap-3"><label className="inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium"><ImagePlus size={16}/> Anexar imagem ou vídeo<input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" onChange={e=>setMedia(e.target.files?.[0]??null)}/></label>{media&&<span className="flex items-center gap-2 text-sm text-muted-foreground">{media.name}<button type="button" aria-label="Remover anexo" onClick={()=>setMedia(null)}><X size={15}/></button></span>}<span className="text-xs text-muted-foreground">Até 50 MB · JPG, PNG, WEBP, GIF, MP4 ou WEBM</span></div>

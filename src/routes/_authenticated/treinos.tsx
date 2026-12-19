@@ -18,7 +18,7 @@ import { ExerciseIllustration } from "@/components/aluno/StudentWorkoutExecution
 import { useServerFn } from "@tanstack/react-start";
 import { searchYoutubeVideos } from "@/lib/youtube.functions";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
-import { parseVoiceWorkoutBatch } from "@/lib/professor";
+import { parseVoiceWorkoutBatch, workoutSavedAnnouncement } from "@/lib/professor";
 
 export const Route = createFileRoute("/_authenticated/treinos")({
   validateSearch: z.object({ studentId: z.string().optional() }),
@@ -498,7 +498,22 @@ function TreinosPage() {
         if (error) throw error;
       }
 
-      toast.success("Nova versão da ficha salva. O histórico anterior foi preservado.");
+      // Única mensagem de quem monta o treino para o aluno: ao salvar a
+      // nova periodização, ele recebe o aviso com o nome de quem montou.
+      let messageSent = false;
+      if (u.user?.id) {
+        const [{ data: profile }, { data: studentRow }] = await Promise.all([
+          supabase.from("profiles").select("full_name").eq("id", u.user.id).maybeSingle(),
+          supabase.from("students").select("name").eq("id", student).maybeSingle(),
+        ]);
+        const { error: messageError } = await supabase.from("announcements").insert(
+          workoutSavedAnnouncement(student, studentRow?.name ?? "aluno", profile?.full_name ?? "equipe ALT FITNESS", u.user.id),
+        );
+        messageSent = !messageError;
+      }
+      toast.success(messageSent
+        ? "Nova periodização salva. O aluno recebeu o aviso com seu nome no aplicativo."
+        : "Nova versão da ficha salva. O histórico anterior foi preservado.");
       qc.invalidateQueries({ queryKey: ["workouts", student] });
     } catch (e) {
       // Se houver falha no meio, a versão anterior continua ativa e a nova

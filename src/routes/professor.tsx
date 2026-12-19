@@ -15,7 +15,7 @@ import { todayISO } from "@/lib/access";
 import { errMsg } from "@/lib/format";
 import {
   altMessageBody, parseAltMessage, parseVoiceWorkoutBatch, stripWorkoutMarkers,
-  withWorkoutValidity, workoutValidity, type VoiceExercise,
+  withWorkoutValidity, workoutSavedAnnouncement, workoutValidity, type VoiceExercise,
 } from "@/lib/professor";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
@@ -272,8 +272,6 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
     const list: { student: Student; text: string }[] = [];
     const scope = onlyMine && myStudentIds.length ? students.filter((s) => myStudentIds.includes(s.id)) : students;
     for (const s of scope) {
-      const seen = lastSeen.get(s.id);
-      if (seen && daysAgo(seen) >= 7) list.push({ student: s, text: `Sem treinar há ${daysAgo(seen)} dias` });
       const w = workoutsMeta.filter((x) => x.student_id === s.id);
       const validity = w.map((x) => workoutValidity(x.notes)).filter(Boolean).sort()[0];
       if (validity && daysAgo(validity) >= -7) list.push({ student: s, text: `Treino vencendo em ${fmtDate(validity)}` });
@@ -283,7 +281,7 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
       if (s.birth_date && s.birth_date.slice(5) === today.slice(5)) list.push({ student: s, text: "Aniversariante de hoje 🎂" });
     }
     return list.slice(0, 40);
-  }, [students, myStudentIds, onlyMine, lastSeen, workoutsMeta, assessmentsMeta, today]);
+  }, [students, myStudentIds, onlyMine, workoutsMeta, assessmentsMeta, today]);
 
   const tabs = [
     { id: "hoje" as const, label: "Hoje", icon: Home },
@@ -390,44 +388,6 @@ async function sendAltMessage(target: Parameters<typeof altMessageBody>[0], titl
   if (error) throw error;
 }
 
-function MessageStudentButton({ me, student, hint }: { me: any; student: Student; hint?: string }) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const firstName = student.name.split(" ")[0];
-  async function send() {
-    if (!text.trim()) return;
-    setSending(true);
-    try {
-      await sendAltMessage({ kind: "aluno", studentId: student.id },
-        `Mensagem do professor ${me.name.split(" ")[0]}`, text.trim(), me.id);
-      toast.success(`Mensagem enviada para o aplicativo de ${firstName}.`);
-      setText("");
-      setOpen(false);
-    } catch (e) { toast.error(errMsg(e)); } finally { setSending(false); }
-  }
-  if (!open) return (
-    <button onClick={() => { setOpen(true); setText(`Oi, ${firstName}! Sentimos sua falta na academia. ${hint ? hint + ". " : ""}Volta a treinar com a gente — qualquer dúvida, me chama aqui pelo aplicativo.`); }}
-      className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-2.5 text-sm font-black text-black">
-      <MessageCircle size={16} /> Mandar mensagem para {firstName} no app
-    </button>
-  );
-  return (
-    <div className="rounded-lg border border-[#facc15]/40 bg-black p-3">
-      <p className="mb-2 text-sm font-bold">Mensagem para {student.name} <span className="font-normal text-zinc-400">(vai para o app do aluno, sem WhatsApp)</span></p>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} autoFocus
-        className="w-full rounded-lg border border-white/15 bg-[#151515] p-3 outline-none" />
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        <button onClick={() => setOpen(false)} className="rounded-lg border border-white/20 p-3 font-bold">Cancelar</button>
-        <button onClick={() => void send()} disabled={sending || !text.trim()}
-          className="rounded-lg bg-[#facc15] p-3 font-black text-black disabled:opacity-50">
-          {sending ? "Enviando…" : "Enviar para o app do aluno"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, onOpenStudent, onGoAulas }: any) {
   const [releasing, setReleasing] = useState(false);
   async function release() {
@@ -488,14 +448,9 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
       <Card title={`Avisos (${avisos.length})`} icon={Bell}>
         {avisos.length ? (
           <div className="max-h-80 space-y-1.5 overflow-y-auto pr-0.5">{avisos.map((a: any, i: number) => (
-            <div key={i} className="space-y-2">
-              <StudentRow s={a.student} hint={a.text} onClick={() => onOpenStudent(a.student)} />
-              {a.text.startsWith("Sem treinar") && (
-                <MessageStudentButton me={me} student={a.student} hint={a.text} />
-              )}
-            </div>
+            <StudentRow key={i} s={a.student} hint={a.text} onClick={() => onOpenStudent(a.student)} />
           ))}</div>
-        ) : <p className="text-sm text-zinc-400">Nenhum aviso: treinos, avaliações e frequência em dia.</p>}
+        ) : <p className="text-sm text-zinc-400">Nenhum aviso: treinos e avaliações em dia.</p>}
       </Card>
       <p className="text-center text-xs text-zinc-500">Olá, {me.name.split(" ")[0]}. Você não vê contas nem valores aqui — só o trabalho com os alunos.</p>
     </>
@@ -530,7 +485,7 @@ function AlunosTab({ me, students, allCount, myCount, onlyMine, setOnlyMine, sea
         {students.slice(0, 200).map((s: Student) => {
           const seen = lastSeen.get(s.id);
           return <StudentRow key={s.id} s={s}
-            hint={seen ? (daysAgo(seen) === 0 ? "treinou hoje" : `último treino há ${daysAgo(seen)} dia(s)`) : "sem frequência recente"}
+            hint={seen && daysAgo(seen) === 0 ? "treinou hoje" : undefined}
             onClick={() => onSelect(s)} />;
         })}
         {students.length === 0 && <p className="text-sm text-zinc-400">Nenhum aluno encontrado.</p>}
@@ -541,7 +496,6 @@ function AlunosTab({ me, students, allCount, myCount, onlyMine, setOnlyMine, sea
 
 function StudentProfile({ me, student, onBack, onGoTreino }: any) {
   const qc = useQueryClient();
-  const [message, setMessage] = useState("");
   const [attention, setAttention] = useState("");
   const [sending, setSending] = useState(false);
   const { data: enrollments = [] } = useQuery({
@@ -558,29 +512,17 @@ function StudentProfile({ me, student, onBack, onGoTreino }: any) {
   const { data: history = [] } = useQuery({
     queryKey: ["professor-student-history", student.id],
     queryFn: async () => {
-      const [sessions, assessments, attendance] = await Promise.all([
+      const [sessions, assessments] = await Promise.all([
         supabase.from("workout_sessions").select("id,letter,workout_name,status,started_at,finished_at")
           .eq("student_id", student.id).order("started_at", { ascending: false }).limit(10),
         supabase.from("assessments").select("id,assessed_at,weight,body_fat")
           .eq("student_id", student.id).order("assessed_at", { ascending: false }).limit(5),
-        supabase.from("attendance").select("id,occurred_at,direction,allowed,source,reason")
-          .eq("student_id", student.id).order("occurred_at", { ascending: false }).limit(15),
       ]);
-      return { sessions: sessions.data ?? [], assessments: assessments.data ?? [], attendance: attendance.data ?? [] };
+      return { sessions: sessions.data ?? [], assessments: assessments.data ?? [] };
     },
   });
   const active = enrollments.find((e: any) => e.status === "ativa") ?? enrollments[0];
 
-  async function sendMessage() {
-    if (!message.trim()) return;
-    setSending(true);
-    try {
-      await sendAltMessage({ kind: "aluno", studentId: student.id },
-        `Mensagem do professor ${me.name.split(" ")[0]}`, message.trim(), me.id);
-      toast.success("Mensagem enviada para o aplicativo do aluno.");
-      setMessage("");
-    } catch (e) { toast.error(errMsg(e)); } finally { setSending(false); }
-  }
   async function markAttention() {
     if (!attention.trim()) return;
     setSending(true);
@@ -615,22 +557,12 @@ function StudentProfile({ me, student, onBack, onGoTreino }: any) {
         <button onClick={onGoTreino} className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-3 font-black text-black">
           <Dumbbell size={18} /> Montar / ver treino
         </button>
-        <p className="mt-2 text-center text-xs text-zinc-500">Contato pessoal do aluno não é exibido aqui. Fale com ele pelo aplicativo.</p>
-      </Card>
-
-      <Card title="Mensagem para o aluno" icon={MessageCircle}>
-        <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={3}
-          placeholder="Ex.: Não esquece o treino de pernas hoje. Qualquer dúvida, me chama aqui no aplicativo."
-          className="w-full rounded-lg border border-white/15 bg-black p-3 outline-none" />
-        <button onClick={() => void sendMessage()} disabled={sending || !message.trim()}
-          className="mt-2 w-full rounded-lg bg-[#facc15] p-3 font-black text-black disabled:opacity-50">
-          Enviar para o app do aluno
-        </button>
+        <p className="mt-2 text-center text-xs text-zinc-500">Contato pessoal do aluno não é exibido aqui. Ao salvar a periodização, ele recebe o aviso no aplicativo.</p>
       </Card>
 
       <Card title="Precisa de atenção" icon={Bell}>
         <textarea value={attention} onChange={(e) => setAttention(e.target.value)} rows={2}
-          placeholder="Ex.: reclamando de dor no joelho, sumiu há 2 semanas…"
+          placeholder="Ex.: reclamando de dor no joelho durante o treino…"
           className="w-full rounded-lg border border-white/15 bg-black p-3 outline-none" />
         <button onClick={() => void markAttention()} disabled={sending || !attention.trim()}
           className="mt-2 w-full rounded-lg border border-amber-400/50 p-3 font-bold text-amber-300 disabled:opacity-50">
@@ -638,17 +570,12 @@ function StudentProfile({ me, student, onBack, onGoTreino }: any) {
         </button>
       </Card>
 
-      <Card title="Últimos treinos e frequência" icon={ClipboardList}>
+      <Card title="Últimos treinos" icon={ClipboardList}>
         <div className="space-y-1 text-sm">
           {(history as any).sessions?.map((s: any) => (
-            <p key={s.id} className="rounded bg-black p-2">Treino {s.letter} {s.workout_name} · {s.status} · {fmtDate(s.started_at)}</p>
+            <p key={s.id} className="rounded bg-black p-2">Treino {s.letter} {s.workout_name} · {s.status}</p>
           ))}
-          {(history as any).attendance?.slice(0, 8).map((a: any) => (
-            <p key={a.id} className="rounded bg-black p-2 text-zinc-300">
-              {new Date(a.occurred_at).toLocaleString("pt-BR")} · {a.direction} · {a.allowed ? "liberado" : "bloqueado"}{a.reason ? ` · ${a.reason}` : ""}
-            </p>
-          ))}
-          {!(history as any).sessions?.length && !(history as any).attendance?.length && (
+          {!(history as any).sessions?.length && (
             <p className="text-zinc-400">Sem registros recentes.</p>
           )}
         </div>
@@ -943,7 +870,13 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
         const { error } = await supabase.from("workouts").update({ active: false }).in("id", previousIds);
         if (error) throw error;
       }
-      toast.success("Treino salvo. O aluno já visualiza no aplicativo dele.");
+      const { error: messageError } = await supabase.from("announcements")
+        .insert(workoutSavedAnnouncement(selected.id, selected.name, me.name, me.id));
+      if (messageError) {
+        toast.warning("Treino salvo, mas o aviso para o aluno não foi enviado. Confira em Comunicados.");
+      } else {
+        toast.success(`Treino salvo. ${selected.name.split(" ")[0]} recebeu o aviso com seu nome no aplicativo.`);
+      }
       qc.invalidateQueries({ queryKey: ["professor-workouts", selected.id] });
       qc.invalidateQueries({ queryKey: ["professor-workouts-meta"] });
       qc.invalidateQueries({ queryKey: ["professor-my-students", me.id] });
@@ -1094,7 +1027,7 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
             className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-4 text-lg font-black text-black disabled:opacity-50">
             {saving ? <Loader2 className="animate-spin" /> : <Save />} Salvar treino
           </button>
-          <p className="mt-2 text-center text-xs text-zinc-500">Ao salvar, o aluno já visualiza no aplicativo dele. A ficha anterior fica no histórico.</p>
+          <p className="mt-2 text-center text-xs text-zinc-500">Ao salvar, o aluno recebe no aplicativo o aviso da nova periodização com seu nome. A ficha anterior fica no histórico.</p>
         </Card>
       )}
 
@@ -1117,7 +1050,6 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
 function AulasTab({ me, myClasses, allClasses, students, attendance }: any) {
   const qc = useQueryClient();
   const [openClass, setOpenClass] = useState<string | null>(null);
-  const [message, setMessage] = useState("");
   const today = todayISO();
   const studentById = new Map(students.map((s: Student) => [s.id, s]));
   const presentToday = (className: string) => new Set(
@@ -1142,16 +1074,6 @@ function AulasTab({ me, myClasses, allClasses, students, attendance }: any) {
       qc.invalidateQueries({ queryKey: ["professor-attendance"] });
     } catch (e) { toast.error(errMsg(e)); }
   }
-  async function messageClass(cls: any) {
-    if (!message.trim()) return;
-    try {
-      await sendAltMessage({ kind: "turma", classId: cls.id },
-        `Aviso da turma ${cls.name}`, message.trim(), me.id);
-      toast.success("Aviso enviado para o aplicativo dos alunos da turma.");
-      setMessage("");
-    } catch (e) { toast.error(errMsg(e)); }
-  }
-
   const list = myClasses.length ? myClasses : allClasses;
   return (
     <div className="space-y-4">
@@ -1188,13 +1110,6 @@ function AulasTab({ me, myClasses, allClasses, students, attendance }: any) {
                         );
                       })}
                       {members.length === 0 && <p className="text-sm text-zinc-400">Nenhum aluno vinculado a esta turma ainda (a recepção vincula em Turmas).</p>}
-                      <div className="flex gap-2 pt-1">
-                        <input value={message} onChange={(e) => setMessage(e.target.value)}
-                          placeholder="Aviso para a turma (cancelamento, troca de horário…)"
-                          className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#151515] p-3" />
-                        <button onClick={() => void messageClass(c)} disabled={!message.trim()}
-                          className="rounded-lg bg-[#facc15] px-4 font-black text-black disabled:opacity-50">Enviar</button>
-                      </div>
                     </div>
                   )}
                 </div>
@@ -1212,14 +1127,14 @@ function MaisTab({ me, students, selected, onSelect, myClasses, attendance, avis
   const [section, setSection] = useState<"menu" | "avaliacao" | "frequencia" | "mensagens" | "escala" | "pagamento">("menu");
   if (section === "avaliacao") return <AvaliacaoSection me={me} students={students} selected={selected} onSelect={onSelect} onBack={() => setSection("menu")} />;
   if (section === "frequencia") return <FrequenciaSection me={me} students={students} attendance={attendance} avisos={avisos} onBack={() => setSection("menu")} onOpenStudent={onOpenStudent} />;
-  if (section === "mensagens") return <MensagensSection me={me} students={students} recados={recados} onBack={() => setSection("menu")} />;
+  if (section === "mensagens") return <RecadosSection recados={recados} onBack={() => setSection("menu")} />;
   if (section === "escala") return <EscalaSection me={me} myClasses={myClasses} onBack={() => setSection("menu")} />;
   if (section === "pagamento") return <PagamentoSection me={me} attendance={attendance} onBack={() => setSection("menu")} />;
 
   const items = [
     { id: "avaliacao" as const, label: "Avaliação física", hint: "Medidas, fotos e evolução", icon: Ruler },
-    { id: "frequencia" as const, label: "Frequência e sumidos", hint: "Quem veio, faltou e sumiu", icon: ClipboardList },
-    { id: "mensagens" as const, label: "Mensagens", hint: "Para aluno ou todos os meus, pelo aplicativo", icon: MessageCircle },
+    { id: "frequencia" as const, label: "Frequência de hoje", hint: "Quem entrou na academia hoje", icon: ClipboardList },
+    { id: "mensagens" as const, label: "Recados da academia", hint: "Recados recebidos da recepção", icon: MessageCircle },
     { id: "escala" as const, label: "Minha escala e ponto", hint: "Horários, troca/folga e entrada/saída", icon: CalendarClock },
     { id: "pagamento" as const, label: "Meu pagamento", hint: "Aulas dadas e alunos presentes no mês", icon: BadgeCheck },
   ];
@@ -1236,13 +1151,13 @@ function MaisTab({ me, students, selected, onSelect, myClasses, attendance, avis
         if (!("Notification" in window)) { toast.error("Este navegador não suporta notificações."); return; }
         const permission = await Notification.requestPermission();
         if (permission === "granted") {
-          new Notification("ALT PROFESSOR", { body: `Você tem ${avisos.length} aviso(s) hoje: aulas, treinos vencendo e alunos sumidos.` });
+          new Notification("ALT PROFESSOR", { body: `Você tem ${avisos.length} aviso(s) hoje: aulas e treinos vencendo.` });
           toast.success("Notificações ativadas neste celular.");
         } else toast.error("Notificação não permitida neste celular.");
       }} className="flex w-full items-center gap-3 rounded-xl border border-white/10 bg-[#151515] p-4 text-left">
         <Bell className="text-[#facc15]" />
         <span><strong className="block">Notificações</strong>
-          <span className="text-xs text-zinc-400">Avisos de aluno novo, vencimentos, sumidos e recados ({avisos.length} hoje)</span></span>
+          <span className="text-xs text-zinc-400">Avisos de treinos vencendo, avaliações e recados ({avisos.length} hoje)</span></span>
       </button>
       <p className="pt-2 text-center text-xs text-zinc-500">
         Link do seu aplicativo: {typeof window !== "undefined" ? `${window.location.origin}/professor` : "/professor"} — adicione à tela inicial, sem Play Store.
@@ -1371,16 +1286,12 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
   );
 }
 
-function FrequenciaSection({ me, students, attendance, avisos, onBack, onOpenStudent }: any) {
+function FrequenciaSection({ students, attendance, avisos, onBack, onOpenStudent }: any) {
   const today = todayISO();
   const todayIds = [...new Set(attendance.filter((a: any) => a.occurred_at.slice(0, 10) === today && a.allowed).map((a: any) => a.student_id).filter(Boolean))];
-  const lastSeen = new Map<string, string>();
-  for (const a of attendance) if (a.student_id && a.allowed && !lastSeen.has(a.student_id)) lastSeen.set(a.student_id, a.occurred_at);
-  const sumidos = students.filter((s: Student) => { const seen = lastSeen.get(s.id); return seen && daysAgo(seen) >= 7; })
-    .sort((a: Student, b: Student) => daysAgo(lastSeen.get(b.id)) - daysAgo(lastSeen.get(a.id)));
   return (
     <div className="space-y-4">
-      <BackButton onBack={onBack} title="Frequência e sumidos" />
+      <BackButton onBack={onBack} title="Frequência de hoje" />
       <Card title={`Entraram hoje (${todayIds.length})`} icon={Users}>
         <div className="space-y-2">
           {students.filter((s: Student) => todayIds.includes(s.id)).slice(0, 40).map((s: Student) => (
@@ -1389,74 +1300,28 @@ function FrequenciaSection({ me, students, attendance, avisos, onBack, onOpenStu
           {todayIds.length === 0 && <p className="text-sm text-zinc-400">Ninguém ainda hoje.</p>}
         </div>
       </Card>
-      <Card title={`Sumidos há 7+ dias (${sumidos.length})`} icon={Bell}>
-        <p className="mb-3 text-sm text-zinc-400">O botão amarelo embaixo de cada aluno manda a mensagem direto para o aplicativo dele — sem expor WhatsApp nem contato pessoal.</p>
-        <div className="space-y-3">
-          {sumidos.slice(0, 40).map((s: Student) => (
-            <div key={s.id} className="space-y-2">
-              <StudentRow s={s} hint={`sem treinar há ${daysAgo(lastSeen.get(s.id))} dias`} onClick={() => onOpenStudent(s)} />
-              <MessageStudentButton me={me} student={s} hint={`Faz ${daysAgo(lastSeen.get(s.id))} dias que você não treina`} />
-            </div>
-          ))}
-          {sumidos.length === 0 && <p className="text-sm text-zinc-400">Nenhum aluno sumido. 🎉</p>}
-        </div>
-      </Card>
       {avisos.length > 0 && <p className="text-center text-xs text-zinc-500">{avisos.length} aviso(s) no total na tela Hoje.</p>}
     </div>
   );
 }
 
-function MensagensSection({ me, students, recados, onBack }: any) {
-  const [target, setTarget] = useState("todos");
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  async function send() {
-    if (!text.trim()) return;
-    setSending(true);
-    try {
-      if (target === "todos") {
-        // Uma mensagem direcionada por aluno: ninguém vê a do outro e
-        // nenhum contato pessoal é exposto.
-        for (const s of students.slice(0, 200)) {
-          await sendAltMessage({ kind: "aluno", studentId: s.id },
-            `Mensagem do professor ${me.name.split(" ")[0]}`, text.trim(), me.id);
-        }
-        toast.success(`Mensagem enviada para ${Math.min(students.length, 200)} aluno(s) no aplicativo.`);
-      } else {
-        await sendAltMessage({ kind: "aluno", studentId: target },
-          `Mensagem do professor ${me.name.split(" ")[0]}`, text.trim(), me.id);
-        toast.success("Mensagem enviada para o aplicativo do aluno.");
-      }
-      setText("");
-    } catch (e) { toast.error(errMsg(e)); } finally { setSending(false); }
-  }
+function RecadosSection({ recados, onBack }: any) {
   return (
     <div className="space-y-4">
-      <BackButton onBack={onBack} title="Mensagens" />
-      <Card title="Nova mensagem" icon={MessageCircle}>
-        <select value={target} onChange={(e) => setTarget(e.target.value)}
-          className="w-full rounded-lg border border-white/15 bg-black p-3">
-          <option value="todos">Todos os meus alunos ({students.length})</option>
-          {students.map((s: Student) => <option key={s.id} value={s.id}>{s.matricula} — {s.name}</option>)}
-        </select>
-        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4}
-          placeholder="Escreva a mensagem. Ela aparece no aplicativo do aluno, sem expor telefone de ninguém."
-          className="mt-3 w-full rounded-lg border border-white/15 bg-black p-3" />
-        <button onClick={() => void send()} disabled={sending || !text.trim()}
-          className="mt-3 w-full rounded-xl bg-[#facc15] p-4 font-black text-black disabled:opacity-50">
-          {sending ? "Enviando…" : "Enviar pelo aplicativo"}
-        </button>
-      </Card>
-      {recados.length > 0 && (
-        <Card title="Recados da academia para você" icon={Bell}>
-          <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5">{recados.map((r: any) => (
+      <BackButton onBack={onBack} title="Recados da academia" />
+      <Card title="Recados recebidos" icon={Bell}>
+        {recados.length ? (
+          <div className="max-h-96 space-y-1.5 overflow-y-auto pr-0.5">{recados.map((r: any) => (
             <article key={r.id} className="rounded-lg bg-black p-3">
               <p className="font-bold">{r.title}</p>
               <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{r.parsed.text}</p>
             </article>
           ))}</div>
-        </Card>
-      )}
+        ) : <p className="text-sm text-zinc-400">Nenhum recado da academia para você.</p>}
+      </Card>
+      <p className="text-center text-xs text-zinc-500">
+        Para o aluno, a mensagem é automática: ao salvar a nova periodização, ele recebe o aviso com seu nome no aplicativo.
+      </p>
     </div>
   );
 }

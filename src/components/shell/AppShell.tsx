@@ -15,6 +15,7 @@ import { BirthdayEntryPrompt, GymMessages, GymVoiceMiniControl } from "@/compone
 import { OfflineMode } from "@/components/app/OfflineMode";
 import { GymMusicHost, GymMusicRemote } from "@/components/app/GymMusic";
 import { VoiceAssistant } from "@/components/app/VoiceAssistant";
+import { AbsenceAutomation } from "@/components/app/AbsenceAutomation";
 import { broadcastRefresh, markRemoteRefresh, onSyncEvent, startAdminSync } from "@/lib/admin-sync";
 import { openStudentScreen, prefetchStudentScreen } from "@/lib/tela-aluno";
 import { releaseTurnstileSmart, warmAgentProbe } from "@/lib/turnstile-release";
@@ -125,7 +126,12 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKey);
   }, [can, navigate]);
 
-  if (pathname === "/admin-mobile") return <div className="min-h-screen bg-[#080808]"><Outlet /></div>;
+  if (pathname === "/admin-mobile") return (
+    <div className="min-h-screen bg-[#080808]">
+      {staff && <AbsenceAutomation userId={staff.userId} toleranceDays={Number(settings?.tolerance_days ?? 0)} />}
+      <Outlet />
+    </div>
+  );
 
   const agentOnline =
     settings?.agent_last_seen && Date.now() - new Date(settings.agent_last_seen).getTime() < 3 * 60_000;
@@ -214,6 +220,9 @@ export function AppShell() {
       )}
 
       <VoiceAssistant open={showVoice} onClose={() => setShowVoice(false)} />
+      {/* Ausência de 7 dias: o próprio ALT identifica e avisa o aluno no
+          aplicativo dele, sem campo para o professor. */}
+      {staff && <AbsenceAutomation userId={staff.userId} toleranceDays={Number(settings?.tolerance_days ?? 0)} />}
       <OfflineMode />
       {/* Música da academia: toca neste computador (recepção) e obedece ao celular de qualquer professor/administrador. */}
       <GymMusicHost />

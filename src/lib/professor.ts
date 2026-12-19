@@ -28,7 +28,7 @@ export function parseAltMessage(body: string | null | undefined): { target: AltM
   const raw = body ?? "";
   const m = raw.match(MARKER_RE);
   if (!m) return { target: { kind: "geral" }, text: raw };
-  const text = raw.slice(m[0].length);
+  const text = raw.slice(m[0].length).replace(/\[\[ALT_AUSENCIA:[^\]]+\]\]\s*/g, "");
   if (m[1] === "admin") return { target: { kind: "admin" }, text };
   if (m[1] === "aluno" && m[2]) return { target: { kind: "aluno", studentId: m[2] }, text };
   if (m[1] === "turma" && m[2]) return { target: { kind: "turma", classId: m[2] }, text };
@@ -47,6 +47,24 @@ export function announcementVisibleToStudent(
   if (target.kind === "aluno") return target.studentId === studentId;
   if (target.kind === "turma") return classIds.includes(target.classId);
   return false;
+}
+
+/**
+ * Única mensagem do professor para o aluno: ao trocar a periodização e
+ * salvar, o aluno recebe no aplicativo com o nome de quem montou.
+ */
+export function workoutSavedAnnouncement(studentId: string, studentName: string, professorName: string, createdBy: string) {
+  const firstName = studentName.trim().split(/\s+/)[0] || "aluno";
+  const professor = professorName.trim() || "professor";
+  return {
+    title: `Novo treino de ${professor.split(/\s+/)[0]}`,
+    body: altMessageBody(
+      { kind: "aluno", studentId },
+      `Olá, ${firstName}! Aqui é ${professor}, da equipe ALT FITNESS. Acabei de finalizar a sua nova periodização de treino. ` +
+        "Abra o seu aplicativo ALT Aluno para ver a ficha nova e começar. Bora treinar! 💪",
+    ),
+    created_by: createdBy,
+  };
 }
 
 // Validade do treino guardada nas observações da ficha (sem migração):
