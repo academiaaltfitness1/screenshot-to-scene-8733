@@ -51,9 +51,13 @@ export function StudentGoalProgress({ studentId }: { studentId: string }) {
  * que quer (ex.: tirar um exercício) e conversa com ele dentro dos
  * aplicativos, sem expor WhatsApp/contato. O professor responde pelo app
  * dele e a resposta aparece aqui e na Home do aluno. */
+const DEFAULT_REVIEW_NOTE = "Olá, professor! Gostaria de revisar e trocar meu treino. Pode montar um treino novo para mim?";
+
 export function RequestWorkoutChange({ studentId, bare = false }: { studentId: string; bare?: boolean }) {
   const client = useQueryClient();
-  const [note, setNote] = useState("Olá, professor! Gostaria de revisar e trocar meu treino. Pode montar um treino novo para mim?");
+  // Mensagem pré-definida sempre no campo ao abrir/voltar: o aluno edita,
+  // apaga e escreve do jeito que quiser.
+  const [note, setNote] = useState(DEFAULT_REVIEW_NOTE);
   const [professor, setProfessor] = useState<{ id: string; full_name: string } | null>(null);
   const [sending, setSending] = useState(false);
   const { data: team = [], isLoading: teamLoading } = useQuery({
@@ -100,8 +104,9 @@ export function RequestWorkoutChange({ studentId, bare = false }: { studentId: s
   const chosenId = professor?.id ?? pendingParsed?.professorId ?? null;
   const chosenName = professor?.full_name ?? pendingParsed?.professorName ?? null;
   const myComments = parseStudentThread(goal?.note).messages;
+  // Sem a bolha fixa com o texto do pedido pendente: a conversa mostra só
+  // os comentários e as respostas; o pedido continua existindo no banco.
   const thread = [
-    ...(pending && pendingParsed?.text ? [{ at: pending.created_at, who: "Você", text: pendingParsed.text }] : []),
     ...myComments.map((m) => ({ at: m.at, who: "Você", text: m.text })),
     ...replies
       .filter((a: any) => !pending || a.reply.requestId === pending.id)
@@ -139,7 +144,7 @@ export function RequestWorkoutChange({ studentId, bare = false }: { studentId: s
         if (error) throw error;
         toast.success(`Pedido enviado para ${professor!.full_name}. Ele responde aqui no aplicativo.`);
       }
-      setNote("");
+      setNote(DEFAULT_REVIEW_NOTE);
       await Promise.all([
         client.invalidateQueries({ queryKey: ["student-workout-review-requests"] }),
         client.invalidateQueries({ queryKey: ["student-goal-thread", studentId] }),

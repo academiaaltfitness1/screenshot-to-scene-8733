@@ -346,7 +346,9 @@ function StudentPortal() {
               </button>
             )}
           </div>
-          {regular && showQr && <div className="mt-3"><StudentMembershipQr /></div>}
+          {/* QR já gerado e renovando por trás desde a abertura: tocar no
+              botão só mostra na hora, sem esperar carregar. */}
+          {regular && <div className={showQr ? "mt-3" : "hidden"} aria-hidden={!showQr}><StudentMembershipQr /></div>}
         </div>
       </header>
 
