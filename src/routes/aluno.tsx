@@ -350,19 +350,22 @@ function StudentPortal() {
 
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-4">
         {regular && tab === "home" && (<>
-          {/* Player de promoções/informes e mensagens logo depois das boas-vindas. */}
-          {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} mode="avisos" />}
-          {/* Treino, sessões e QR num bloco compacto só, sem rolar tudo. */}
-          <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
+          {/* Player da promoção logo depois das boas-vindas. */}
+          {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} mode="promocao" />}
+          {/* Treino e sessões em destaque, logo depois da promoção — é o
+              mais importante da Home, não fica por último embaixo de tudo. */}
+          <section className="rounded-xl border border-[#facc15]/30 bg-[#151515] p-5">
             <div className="flex items-center justify-between gap-3">
-              <p className="flex items-center gap-2 font-bold"><Trophy className="text-[#facc15]" size={18} /> Sessões realizadas</p>
-              <p className="text-2xl font-black text-[#facc15]">{doneSessions.length}<span className="text-base text-zinc-400">/30</span></p>
+              <p className="flex items-center gap-2 text-lg font-extrabold"><Trophy className="text-[#facc15]" size={22} /> Sessões realizadas</p>
+              <p className="text-4xl font-black text-[#facc15]">{doneSessions.length}<span className="text-lg text-zinc-400">/30</span></p>
             </div>
-            <button onClick={() => setTab("treino")} className="mt-3 w-full rounded-lg bg-[#facc15] p-3 text-left font-black text-black">
+            <button onClick={() => setTab("treino")} className="mt-4 w-full rounded-lg bg-[#facc15] p-4 text-left text-lg font-black text-black">
               Treino ativo para realizar agora: {nextWorkout?.letter ?? "—"}{nextWorkout?.name ? " · " + nextWorkout.name : ""}
             </button>
             {openBills[0] && <p className="mt-3 text-sm text-amber-300">Próximo vencimento: {new Date(openBills[openBills.length - 1].due_date + "T12:00:00").toLocaleDateString("pt-BR")}</p>}
           </section>
+          {/* Caixa única de mensagens, fechada, com alerta piscando. */}
+          {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} mode="mensagens" />}
         </>)}
 
         {tab === "pagamentos" && (<>

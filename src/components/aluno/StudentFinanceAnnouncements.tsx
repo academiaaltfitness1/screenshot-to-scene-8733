@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Megaphone, MessageCircle, Upload, Wallet, X } from "lucide-react";
+import { ChevronDown, Copy, Megaphone, MessageCircle, Upload, Wallet, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase-app";
@@ -28,16 +28,22 @@ function dueReminder(date: string) {
 export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: {
   studentId: string;
   bills: Bill[];
-  /** "avisos" sobe mensagens/vídeo na Home; "pagamentos" é só Pix/comprovante. */
-  mode?: "all" | "avisos" | "pagamentos";
+  /** "promocao" é só o player/bloco da promoção; "mensagens" é só a caixa
+   * fechada de recados; "avisos" junta os dois; "pagamentos" é Pix/comprovante. */
+  mode?: "all" | "avisos" | "pagamentos" | "promocao" | "mensagens";
 }) {
-  const showPayments = mode !== "avisos";
+  const showPayments = mode === "all" || mode === "pagamentos";
   const showAnnouncements = mode !== "pagamentos";
+  const showPromotions = mode === "all" || mode === "avisos" || mode === "promocao";
+  const showMessages = mode === "all" || mode === "avisos" || mode === "mensagens";
   const qc = useQueryClient();
   const [uploading, setUploading] = useState<string | null>(null);
   // Descrição da promoção/aviso fica fechadinha para não ocupar a Home;
   // tocando, abre o texto completo no mesmo bloco.
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
+  // Caixa de mensagens fechada para não ocupar a Home: só a faixa com o
+  // alerta e a quantidade; tocando, abre os recados.
+  const [messagesOpen, setMessagesOpen] = useState(false);
   function toggleExpanded(announcementId: string) {
     setExpandedIds((current) => current.includes(announcementId)
       ? current.filter((id) => id !== announcementId)
@@ -119,7 +125,7 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
     const { error } = await supabase.from("announcement_reads").insert({
       announcement_id: announcementId, student_id: studentId,
     });
-    if (error) { toast.error("Não foi possível marcar como lido."); return; }
+    if (error) return;
     await qc.invalidateQueries({ queryKey: ["student-announcement-reads"] });
   }
   const { data: proofs = [] } = useQuery({
@@ -224,10 +230,11 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
       // descrição fechadinha que abre ao tocar. Ela não se repete na lista
       // de avisos embaixo; aviso sem mídia fica na lista compacta.
       const withMedia = visibleAnnouncements.filter((a) => a.media_url);
-      const messages = visibleAnnouncements.filter((a) => !a.media_url);
-      const readLine = (a: (typeof visibleAnnouncements)[number]) => readIds.has(a.id)
-        ? <p className="mt-1.5 text-xs font-semibold text-emerald-400">✓ Lido</p>
-        : <button type="button" onClick={() => void markRead(a.id)} className="mt-1.5 rounded border border-white/20 px-3 py-1 text-xs font-semibold text-zinc-200">Marcar como lido</button>;
+      // A promoção mora num bloco só: cópia dela sem mídia (mesmo título)
+      // não se repete no meio dos recados.
+      const promotionTitles = new Set(withMedia.map((a) => a.title?.trim().toLowerCase()));
+      const messages = visibleAnnouncements.filter((a) => !a.media_url && !promotionTitles.has(a.title?.trim().toLowerCase()));
+      const newMessages = messages.filter((a) => !readIds.has(a.id)).length;
       const titleRow = (a: (typeof visibleAnnouncements)[number], big = false) => (
         <div className="flex flex-wrap items-center gap-2">
           <h3 className={"min-w-0 flex-1 break-words font-black leading-snug " + (big ? "text-lg" : "text-sm font-bold")}>{a.title}</h3>
@@ -254,11 +261,10 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
         <article key={a.id} className={"py-2.5 " + (readIds.has(a.id) ? "" : "rounded-lg bg-[#facc15]/5 px-2 ring-1 ring-[#facc15]/40")}>
           {titleRow(a)}
           {bodyBlock(a, "Ler o aviso completo")}
-          {readLine(a)}
         </article>
       );
       return <>
-        {withMedia.map((a, mediaIndex) => {
+        {showPromotions && withMedia.map((a, mediaIndex) => {
           const isVideo = a.media_type === "video" || /\.(mp4|webm|mov)(\?|$)/i.test(a.media_url ?? "");
           return <section key={a.id} className={"overflow-hidden rounded-xl border bg-[#151515] " + (readIds.has(a.id) ? "border-white/10" : "border-[#facc15]/50")}>
             {isVideo
@@ -267,18 +273,23 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
             <div className="p-3">
               {titleRow(a, true)}
               {bodyBlock(a, "Ver descrição da promoção")}
-              {readLine(a)}
             </div>
           </section>;
         })}
-        {messages.length > 0 && <section className="rounded-xl border border-white/10 bg-[#151515] p-3">
-          <h2 className="mb-2 flex items-center gap-2 font-extrabold"><Megaphone className="text-[#facc15]" size={18} /> Avisos para você</h2>
-          <div className="divide-y divide-white/5">{messages.slice(0, 3).map(messageArticle)}</div>
-          {messages.length > 3 && (
-            <details className="mt-2">
-              <summary className="cursor-pointer text-sm font-bold text-[#facc15]">Ver todos os avisos ({messages.length})</summary>
-              <div className="divide-y divide-white/5">{messages.slice(3).map(messageArticle)}</div>
-            </details>
+        {showMessages && messages.length > 0 && <section className="overflow-hidden rounded-xl border border-white/10 bg-[#151515]">
+          <button type="button" onClick={() => setMessagesOpen((v) => !v)} aria-expanded={messagesOpen}
+            className="flex w-full items-center gap-2 p-3 text-left font-extrabold">
+            <Megaphone className="text-[#facc15]" size={18} />
+            <span>Mensagens para você</span>
+            {newMessages > 0
+              ? <span className="animate-pulse rounded-full bg-red-500 px-2.5 py-0.5 text-xs font-black text-white">
+                  {newMessages} {newMessages === 1 ? "nova" : "novas"}
+                </span>
+              : <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-black text-zinc-300">{messages.length}</span>}
+            <ChevronDown size={18} className={"ml-auto shrink-0 text-zinc-400 transition-transform " + (messagesOpen ? "rotate-180" : "")} />
+          </button>
+          {messagesOpen && (
+            <div className="divide-y divide-white/5 px-3 pb-2">{messages.map(messageArticle)}</div>
           )}
         </section>}
       </>;
