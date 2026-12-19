@@ -78,7 +78,8 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">Esta página não carregou</h1>
         <p className="mt-2 text-sm text-muted-foreground">{recovering ? "Atualizando o aplicativo para a versão nova…" : "Toque em Tentar novamente para limpar a cópia guardada e abrir a versão nova. Não precisa baixar nada de novo."}</p>
-        {!recovering && detail && <p className="mt-2 break-words text-xs text-muted-foreground">{detail.slice(0, 180)}</p>}
+        {detail && <p className="mt-2 break-words text-xs text-muted-foreground">{detail.slice(0, 180)}</p>}
+        <p className="mt-1 text-[11px] text-muted-foreground">ALT FITNESS · abertura v15</p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
@@ -147,19 +148,26 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 // ALT Aluno/Professor; na recepção não cobre a tela de trabalho.
 const BOOT_SCRIPT = `
 (function () {
-  var l = document.createElement("link");
-  l.rel = "stylesheet";
-  l.href = "https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700;800&display=swap";
-  document.head.appendChild(l);
   var path = location.pathname;
   if (path.indexOf("/aluno") !== 0 && path.indexOf("/professor") !== 0) return;
-  var boot = document.getElementById("alt-boot");
-  if (boot) boot.style.display = "flex";
-  var retry = document.getElementById("alt-boot-retry");
-  if (retry) retry.onclick = function () { location.reload(); };
+  if (document.getElementById("alt-boot")) return;
+  // Criada direto no documento, fora da arvore do React: mexer num
+  // pedaco que o React controla antes de ele montar pode derrubar a
+  // abertura na tela de erro, no celular e na recepcao.
+  var boot = document.createElement("div");
+  boot.id = "alt-boot";
+  boot.setAttribute("style", "position:fixed;inset:0;z-index:9999;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px;font-family:sans-serif");
+  boot.innerHTML = '<div style="font-size:34px;font-weight:900">ALT <span style="color:#facc15">FITNESS</span></div>'
+    + '<div style="color:#d4d4d8;font-weight:700">Carregando seu aplicativo\u2026</div>';
+  var retry = document.createElement("button");
+  retry.id = "alt-boot-retry";
+  retry.textContent = "Tentar novamente";
+  retry.setAttribute("style", "display:none;background:#facc15;color:#000;border:0;border-radius:8px;padding:12px 20px;font-weight:900;font-size:16px");
+  retry.onclick = function () { location.reload(); };
+  boot.appendChild(retry);
+  document.body.appendChild(boot);
   setTimeout(function () {
-    var btn = document.getElementById("alt-boot-retry");
-    if (btn && document.getElementById("alt-boot")) btn.style.display = "block";
+    if (document.getElementById("alt-boot")) retry.style.display = "block";
   }, 10000);
 })();
 `;
@@ -171,44 +179,6 @@ function RootShell({ children }: { children: ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <div
-          id="alt-boot"
-          style={{
-            display: "none",
-            position: "fixed",
-            inset: 0,
-            zIndex: 9999,
-            background: "#000",
-            color: "#fff",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 14,
-            textAlign: "center",
-            padding: 24,
-            fontFamily: "sans-serif",
-          }}
-        >
-          <div style={{ fontSize: 34, fontWeight: 900 }}>
-            ALT <span style={{ color: "#facc15" }}>FITNESS</span>
-          </div>
-          <div style={{ color: "#d4d4d8", fontWeight: 700 }}>Carregando seu aplicativo…</div>
-          <button
-            id="alt-boot-retry"
-            style={{
-              display: "none",
-              background: "#facc15",
-              color: "#000",
-              border: 0,
-              borderRadius: 8,
-              padding: "12px 20px",
-              fontWeight: 900,
-              fontSize: 16,
-            }}
-          >
-            Tentar novamente
-          </button>
-        </div>
         <script dangerouslySetInnerHTML={{ __html: BOOT_SCRIPT }} />
         {children}
         <Scripts />
@@ -221,6 +191,17 @@ function removeBootScreen() {
   try { document.getElementById("alt-boot")?.remove(); } catch { /* segue */ }
 }
 
+function loadFontInBackground() {
+  try {
+    if (document.querySelector('link[data-alt-font="1"]')) return;
+    const l = document.createElement("link");
+    l.rel = "stylesheet";
+    l.dataset.altFont = "1";
+    l.href = "https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700;800&display=swap";
+    document.head.appendChild(l);
+  } catch { /* fonte padrao segue */ }
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
@@ -229,7 +210,7 @@ function RootComponent() {
   const previousApp = useRef(app);
   // Procura versão nova já na abertura, antes da tela do aplicativo: se a
   // tela do aluno falhar ao carregar, a atualização não depende dela.
-  useEffect(() => { removeBootScreen(); registerAppServiceWorker(app); }, [app]);
+  useEffect(() => { removeBootScreen(); loadFontInBackground(); registerAppServiceWorker(app); }, [app]);
   useEffect(() => {
     if (previousApp.current !== app) {
       previousApp.current = app;

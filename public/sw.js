@@ -10,7 +10,7 @@
 // a cópia guardada deste aplicativo e atualiza por trás. Arquivo com
 // nome versionado (/assets/) vem da cópia guardada na hora.
 const APP = new URL(self.location.href).searchParams.get("app") || "principal";
-const VERSION = "v14";
+const VERSION = "v15";
 const CACHE = `alt-${APP}-${VERSION}`;
 const SHELL = APP === "principal" ? "/" : `/${APP}`;
 const NAV_NETWORK_WAIT_MS = 1800;
@@ -38,6 +38,25 @@ function offlinePage() {
   );
 }
 
+
+// Arquivo de programa/estilo NUNCA pode ser HTML: quando o servidor
+// responde a pagina no lugar de um pedaco antigo que nao existe mais,
+// guardar/servir esse HTML como script derruba a abertura em
+// "Esta pagina nao carregou" no celular e na recepcao, e a copia
+// envenenada era migrada para a versao nova. Aqui ela e descartada.
+function isHtml(res) {
+  return (res.headers.get("content-type") || "").includes("text/html");
+}
+function isCodeRequest(request, url) {
+  return ["script", "style", "worker"].includes(request.destination)
+    || /\.(?:js|css|webmanifest)$/.test(url.pathname);
+}
+function usableStatic(request, url, res) {
+  if (!res || !res.ok) return false;
+  if (isCodeRequest(request, url) && isHtml(res)) return false;
+  return true;
+}
+
 self.addEventListener("install", (e) => {
   self.skipWaiting();
   e.waitUntil(
@@ -59,9 +78,13 @@ self.addEventListener("activate", (e) => {
       try {
         const old = await caches.open(key);
         for (const req of await old.keys()) {
+          const reqUrl = new URL(req.url);
+          // Tela (HTML) da versao anterior nao migra: ela aponta para
+          // pedacos antigos que podem nao existir mais no servidor.
+          if (reqUrl.pathname === SHELL || reqUrl.pathname === "/") continue;
           if (!(await cache.match(req))) {
             const res = await old.match(req);
-            if (res) await cache.put(req, res);
+            if (res && usableStatic(req, reqUrl, res)) await cache.put(req, res);
           }
         }
       } catch { /* segue sem migrar esta cópia */ }
@@ -92,10 +115,10 @@ self.addEventListener("fetch", (e) => {
     const cache = await caches.open(CACHE);
 
     if (request.mode === "navigate") {
-      const cached = (await cache.match(request)) || (await cache.match(SHELL))
-        || (await caches.match(request)) || (await caches.match(SHELL));
+      const cachedRaw = (await cache.match(request)) || (await cache.match(SHELL));
+      const cached = cachedRaw && isHtml(cachedRaw) ? cachedRaw : null;
       const network = fetch(request).then(async (res) => {
-        if (res.ok) {
+        if (res.ok && isHtml(res)) {
           const copy = res.clone();
           await cache.put(request, copy.clone()).catch(() => undefined);
           await cache.put(SHELL, copy).catch(() => undefined);
@@ -115,13 +138,15 @@ self.addEventListener("fetch", (e) => {
         network.catch(() => null),
         new Promise((resolve) => setTimeout(() => resolve(null), NAV_NETWORK_WAIT_MS)),
       ]);
-      return fast && fast.ok ? fast : cached;
+      return fast && fast.ok && isHtml(fast) ? fast : cached;
     }
 
-    const hit = (await cache.match(request)) || (await caches.match(request));
+    const hitRaw = await cache.match(request);
+    const hit = usableStatic(request, url, hitRaw) ? hitRaw : null;
+    if (hitRaw && !hit) void cache.delete(request).catch(() => undefined);
     const network = fetch(request).then((res) => {
-      if (res.ok && res.type === "basic") void cache.put(request, res.clone()).catch(() => undefined);
-      if (!res.ok && url.pathname.startsWith("/assets/")) return new Response("", { status: 504 });
+      if (usableStatic(request, url, res) && res.type === "basic") void cache.put(request, res.clone()).catch(() => undefined);
+      if (!usableStatic(request, url, res) && url.pathname.startsWith("/assets/")) return new Response("", { status: 504 });
       return res;
     });
     if (hit) {
