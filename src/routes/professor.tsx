@@ -187,6 +187,7 @@ type Tab = "hoje" | "alunos" | "treino" | "aulas" | "mais";
 function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo: string; isAdmin: boolean }; onLogout: () => void }) {
   const qc = useQueryClient();
   const [tab, setTab] = useState<Tab>("hoje");
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [onlyMine, setOnlyMine] = useState(true);
   const [search, setSearch] = useState("");
@@ -426,17 +427,19 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
     <main className="flex h-dvh flex-col overflow-hidden bg-[#080808] text-white">
       <header className="shrink-0 bg-[#111] px-3 py-2">
         <div className="mx-auto flex max-w-3xl items-center gap-3">
-          <button aria-label={tab === "hoje" ? "Sair" : "Voltar para a tela Hoje"}
-            onClick={() => { if (tab !== "hoje") { setSelectedStudent(null); setTab("hoje"); } else onLogout(); }}
-            className="flex shrink-0 items-center gap-1 rounded-lg border border-white/15 px-2.5 py-2 text-sm font-bold text-[#facc15]">
-            <ArrowLeft size={18} /> {tab === "hoje" ? "Sair" : "Voltar"}
-          </button>
+          {tab !== "hoje" && (
+            <button aria-label="Voltar para a tela Hoje"
+              onClick={() => { setSelectedStudent(null); setTab("hoje"); }}
+              className="flex shrink-0 items-center gap-1 rounded-lg border border-white/15 px-2.5 py-2 text-sm font-bold text-[#facc15]">
+              <ArrowLeft size={18} /> Voltar
+            </button>
+          )}
           <img src={shark} alt="Mascote ALT FITNESS" className="h-9 w-9 object-contain" />
           <div className="min-w-0">
             <p className="truncate text-base font-black leading-tight">{me.name}</p>
             <p className="text-xs text-zinc-400">ALT PROFESSOR · {me.cargo || "Professor"}</p>
           </div>
-          <button onClick={onLogout} className="ml-auto flex items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1.5 text-sm font-bold">
+          <button onClick={() => setConfirmLogout(true)} className="ml-auto flex items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1.5 text-sm font-bold">
             <LogOut size={16} /> Sair
           </button>
         </div>
@@ -485,6 +488,20 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
           ))}
         </div>
       </nav>
+      {confirmLogout && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-xs rounded-2xl border border-white/15 bg-[#151515] p-4 text-center">
+            <p className="text-base font-black">Deseja sair mesmo?</p>
+            <p className="mt-1 text-sm text-zinc-400">Você vai precisar entrar de novo com sua senha.</p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button onClick={() => setConfirmLogout(false)}
+                className="rounded-xl border border-white/20 p-2.5 font-black">Cancelar</button>
+              <button onClick={() => { setConfirmLogout(false); onLogout(); }}
+                className="rounded-xl bg-red-500 p-2.5 font-black text-white">Sair</button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
@@ -1454,7 +1471,7 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
               hint="Ouvindo… fale exercício por exercício e veja entrando na ficha. Termine com “salvar o treino” e o aluno já visualiza."
               onInterim={previewVoice}
               onFinal={applyVoice}
-              className="mt-2 w-full p-3 text-base"
+              className="mt-2 w-full p-2 text-sm"
               heardClassName="text-sm text-zinc-300"
             />
             <details className="mt-1.5">
@@ -1468,8 +1485,8 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                 “apaga tudo” limpa a ficha e recomeça pelo 1.
               </p>
             </details>
-            <div className="mt-2 rounded-xl border border-[#facc15]/30 bg-black p-2.5">
-              <p className="text-sm font-black text-[#facc15]">Copiar treino ou usar modelo pré-definido</p>
+            <details className="mt-2 rounded-xl border border-[#facc15]/30 bg-black p-2.5">
+              <summary className="cursor-pointer text-sm font-black text-[#facc15]">Copiar treino ou usar modelo pré-definido</summary>
               <select defaultValue="" onChange={(e) => { void copyFrom(e.target.value); e.target.value = ""; }}
                 className="mt-2 w-full rounded-lg border border-white/15 bg-[#151515] p-2.5 text-sm font-semibold">
                 <option value="">Copiar treino de outro aluno…</option>
@@ -1511,7 +1528,7 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                   {savingTemplate ? "Salvando…" : "Salvar ficha como modelo"}
                 </button>
               </div>
-            </div>
+            </details>
           </>
         )}
       </Card>
@@ -1541,7 +1558,14 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                     className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black p-2 text-sm text-white" />
                 </label>
               </div>
-              <div className="mt-2 space-y-1.5">
+              <div className="mt-2 space-y-1">
+                {active.exercises.length > 0 && (
+                  <div className="grid grid-cols-[1.1rem_minmax(0,1fr)_2.1rem_2.6rem_2.8rem_2.8rem_1.7rem] items-end gap-1 px-1 text-[9px] font-bold uppercase leading-none text-zinc-500">
+                    <span /><span className="text-[#facc15]">Exercício</span><span className="text-center">Séries</span>
+                    <span className="text-center">Reps</span><span className="text-center">Carga</span>
+                    <span className="text-center">Desc.</span><span />
+                  </div>
+                )}
                 {active.exercises.map((e, k) => (
                   <div key={k} id={`alt-prof-ex-${k}`} className={"rounded-lg bg-black p-1.5 " + (k === lastAdded ? "ring-2 ring-[#facc15]" : "")}>
                     {(() => {
@@ -1568,23 +1592,20 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                         </>
                       );
                     })()}
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-5 shrink-0 text-center text-xs font-black text-zinc-500">{k + 1}</span>
+                    <div className="grid grid-cols-[1.1rem_minmax(0,1fr)_2.1rem_2.6rem_2.8rem_2.8rem_1.7rem] items-center gap-1">
+                      <span className="text-center text-xs font-black text-[#facc15]">{k + 1}</span>
                       <input list="alt-exercicios" value={e.exercise} onChange={(ev) => updEx(k, { exercise: ev.target.value })}
-                        placeholder="Exercício" className="min-w-0 flex-1 rounded border border-white/15 bg-[#151515] p-1.5 text-sm font-semibold" />
-                      <button aria-label="Remover exercício" onClick={() => updWorkout({ exercises: active.exercises.filter((_, j) => j !== k) })}
-                        className="rounded border border-white/15 px-1.5 py-1.5 text-red-400"><Trash2 size={15} /></button>
-                    </div>
-                    <div className="mt-1 grid grid-cols-4 gap-1.5 pl-6 text-center text-[10px] leading-tight text-zinc-500">
+                        placeholder="Exercício" className="min-w-0 rounded border border-[#facc15]/40 bg-[#151515] px-1.5 py-1 text-sm font-black text-[#facc15] placeholder:font-semibold placeholder:text-zinc-500" />
                       {(["sets", "reps", "load", "rest"] as const).map((field) => (
-                        <label key={field}>{field === "sets" ? "Séries" : field === "reps" ? "Reps" : field === "load" ? "Carga" : "Descanso"}
-                          <input value={e[field]} onChange={(ev) => updEx(k, { [field]: ev.target.value })}
-                            className="mt-0.5 w-full rounded border border-white/15 bg-[#151515] p-1 text-center text-sm font-semibold text-white" />
-                        </label>
+                        <input key={field} value={e[field]} onChange={(ev) => updEx(k, { [field]: ev.target.value })}
+                          aria-label={field === "sets" ? "Séries" : field === "reps" ? "Repetições" : field === "load" ? "Carga" : "Descanso"}
+                          className="min-w-0 rounded border border-white/15 bg-[#151515] px-0.5 py-1 text-center text-[13px] font-semibold text-white" />
                       ))}
+                      <button aria-label="Remover exercício" onClick={() => updWorkout({ exercises: active.exercises.filter((_, j) => j !== k) })}
+                        className="flex items-center justify-center rounded border border-white/15 py-1.5 text-red-400"><Trash2 size={14} /></button>
                     </div>
-                    <details className="mt-1 pl-6">
-                      <summary className="cursor-pointer text-[11px] font-bold text-zinc-500">
+                    <details className="pl-6 leading-none">
+                      <summary className="cursor-pointer py-0.5 text-[10px] font-bold leading-none text-zinc-500">
                         Observação{e.notes.replace(/^\[\[ALT_TECHNIQUE:[^\]]+\]\]\s*\|?\s*/, "") ? `: ${e.notes.replace(/^\[\[ALT_TECHNIQUE:[^\]]+\]\]\s*\|?\s*/, "")}` : ""}
                       </summary>
                       <input value={e.notes.replace(/^\[\[ALT_TECHNIQUE:[^\]]+\]\]\s*\|?\s*/, "")}
@@ -1601,7 +1622,7 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                   <div key={"voz" + k} ref={k === 0 ? previewRef : undefined}
                     className="rounded-lg border-2 border-dashed border-[#facc15] bg-[#facc15]/10 p-2">
                     <p className="text-xs font-black text-[#facc15]">OUVINDO — ENTRANDO NA FICHA</p>
-                    <p className="font-semibold">{(e.position ?? ((voiceCursor ?? active?.exercises.length ?? 0) + k)) + 1}º · {e.exercise}{e.technique ? ` · ${e.technique.toUpperCase()}` : ""}</p>
+                    <p className="font-black text-[#facc15]">{(e.position ?? ((voiceCursor ?? active?.exercises.length ?? 0) + k)) + 1}º · {e.exercise}{e.technique ? ` · ${e.technique.toUpperCase()}` : ""}</p>
                     <p className="text-sm text-zinc-300">{e.sets} séries × {e.reps} repetições{e.load ? ` · ${e.load}` : ""} · descanso {e.rest}</p>
                   </div>
                 ))}
@@ -1620,14 +1641,14 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
               {voicePreview.map((e, k) => (
                 <div key={"voz" + k} className="rounded-lg border-2 border-dashed border-[#facc15] bg-[#facc15]/10 p-2">
                   <p className="text-xs font-black text-[#facc15]">OUVINDO — ENTRANDO NA FICHA</p>
-                  <p className="font-semibold">{(e.position ?? ((voiceCursor ?? active?.exercises.length ?? 0) + k)) + 1}º · {e.exercise}{e.technique ? ` · ${e.technique.toUpperCase()}` : ""}</p>
+                  <p className="font-black text-[#facc15]">{(e.position ?? ((voiceCursor ?? active?.exercises.length ?? 0) + k)) + 1}º · {e.exercise}{e.technique ? ` · ${e.technique.toUpperCase()}` : ""}</p>
                   <p className="text-sm text-zinc-300">{e.sets} séries × {e.reps} repetições{e.load ? ` · ${e.load}` : ""} · descanso {e.rest}</p>
                 </div>
               ))}
             </div>
           ) : <p className="text-sm text-zinc-400">Sem ficha ainda. Use a voz, um modelo pronto ou “+ Treino”.</p>}
           <button onClick={() => void save()} disabled={saving}
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-3 text-base font-black text-black disabled:opacity-50">
+            className="sticky bottom-0 mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-2.5 text-base font-black text-black shadow-[0_-6px_16px_rgba(0,0,0,0.7)] disabled:opacity-50">
             {saving ? <Loader2 className="animate-spin" /> : <Save />} Salvar treino
           </button>
         </Card>
