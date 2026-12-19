@@ -14,7 +14,7 @@ import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { todayISO } from "@/lib/access";
 import { errMsg } from "@/lib/format";
 import {
-  altMessageBody, parseAltMessage, parseVoiceWorkoutBatch, parseWorkoutChangeNote, stripWorkoutMarkers,
+  altMessageBody, parseAltMessage, parseStudentThread, parseVoiceWorkoutBatch, parseWorkoutChangeNote, stripWorkoutMarkers, workoutReplyBody,
   withWorkoutValidity, workoutChangeNote, workoutSavedAnnouncement, workoutValidity, type VoiceExercise,
 } from "@/lib/professor";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
@@ -432,6 +432,60 @@ async function sendAltMessage(target: Parameters<typeof altMessageBody>[0], titl
   if (error) throw error;
 }
 
+function ChangeRequestConversation({ me, request, studentName }: any) {
+  const qc = useQueryClient();
+  const [reply, setReply] = useState("");
+  const [sending, setSending] = useState(false);
+  const { data: goal } = useQuery({
+    queryKey: ["professor-student-thread", request.student_id],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("student_goals")
+        .select("note").eq("student_id", request.student_id).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+    refetchInterval: 15000,
+  });
+  const comments = parseStudentThread(goal?.note).messages;
+  async function sendReply() {
+    if (!reply.trim()) { toast.error("Escreva a resposta para o aluno."); return; }
+    setSending(true);
+    try {
+      const { error } = await supabase.from("announcements").insert({
+        title: `Resposta de ${me.name}`,
+        body: workoutReplyBody(request.student_id, request.id, reply),
+        created_by: me.id,
+      });
+      if (error) throw error;
+      setReply("");
+      toast.success(`${studentName.split(" ")[0]} recebeu sua resposta no aplicativo dele.`);
+      qc.invalidateQueries({ queryKey: ["professor-change-requests"] });
+    } catch (e) { toast.error(errMsg(e)); } finally { setSending(false); }
+  }
+  return (
+    <div className="mt-2">
+      {comments.length > 0 && (
+        <div className="space-y-1.5 rounded-lg bg-[#151515] p-2.5">
+          <p className="text-xs font-bold text-zinc-400">Comentários de {studentName.split(" ")[0]}</p>
+          {comments.map((m: any, i: number) => (
+            <p key={i} className="whitespace-pre-wrap text-sm text-zinc-200">
+              <span className="text-[11px] font-bold text-[#facc15]">{new Date(m.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>{" "}
+              {m.text}
+            </p>
+          ))}
+        </div>
+      )}
+      <textarea value={reply} onChange={(e) => setReply(e.target.value)} maxLength={500} rows={2}
+        placeholder={`Responder para ${studentName.split(" ")[0]} no aplicativo dele…`}
+        className="mt-2 w-full rounded-lg border border-white/15 bg-[#151515] p-2.5 text-sm text-white" />
+      <button onClick={() => void sendReply()} disabled={sending || !reply.trim()}
+        className="mt-1.5 rounded-lg border border-[#facc15] px-3 py-2 text-sm font-black text-[#facc15] disabled:opacity-50">
+        Enviar resposta
+      </button>
+    </div>
+  );
+}
+
 function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, avisos, recados, onOpenStudent, onGoAulas }: any) {
   const [releasing, setReleasing] = useState(false);
   async function release() {
@@ -527,6 +581,7 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
                   hint={`pediu em ${new Date(r.created_at).toLocaleDateString("pt-BR")}${parsed.professorName ? ` · para ${parsed.professorName.split(" ")[0]}` : ""}`}
                   onClick={() => onOpenStudent(student, "treino")} />
                 {parsed.text && <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-300">“{parsed.text}”</p>}
+                <ChangeRequestConversation me={me} request={r} studentName={student.name} />
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <button onClick={() => onOpenStudent(student, "treino")}
                     className="rounded-lg bg-[#facc15] px-3 py-2 text-sm font-black text-black">Montar treino</button>

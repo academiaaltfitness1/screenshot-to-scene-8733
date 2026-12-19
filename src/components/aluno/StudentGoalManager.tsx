@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { supabase } from "@/lib/supabase-app";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { parseStudentThread, withStudentThread } from "@/lib/professor";
 
 export function StudentGoalManager({ studentId }: { studentId: string }) {
   const client = useQueryClient();
@@ -35,7 +36,7 @@ export function StudentGoalManager({ studentId }: { studentId: string }) {
     if (!goal) return;
     setSessions(String(goal.weekly_sessions ?? 3));
     setWeight(goal.target_weight == null ? "" : String(goal.target_weight));
-    setNote(goal.note ?? "");
+    setNote(parseStudentThread(goal.note).cleanNote);
   }, [goal]);
   async function save() {
     setBusy(true);
@@ -44,7 +45,7 @@ export function StudentGoalManager({ studentId }: { studentId: string }) {
         student_id: studentId,
         weekly_sessions: Number(sessions),
         target_weight: weight.trim() ? Number(weight.replace(",", ".")) : null,
-        note: note.trim() || null,
+        note: withStudentThread(note, goal?.note),
         updated_at: new Date().toISOString(),
       }, { onConflict: "student_id" });
       if (error) throw error;

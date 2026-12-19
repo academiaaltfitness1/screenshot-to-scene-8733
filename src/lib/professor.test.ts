@@ -7,6 +7,11 @@ import {
   parseVoiceWorkoutBatch,
   parseWorkoutChangeNote,
   workoutChangeNote,
+  appendStudentThread,
+  parseStudentThread,
+  withStudentThread,
+  parseWorkoutReply,
+  workoutReplyBody,
 } from "./professor";
 
 describe("mensagem professor -> aluno sem expor contato", () => {
@@ -135,5 +140,27 @@ describe("pedido de troca de treino com professor escolhido", () => {
     expect(parseWorkoutChangeNote("revisar meu treino")).toEqual({
       professorId: null, professorName: null, text: "revisar meu treino",
     });
+  });
+});
+
+describe("diálogo do pedido de troca aluno <-> professor", () => {
+  it("comentário do aluno junta sem apagar a orientação da meta", () => {
+    const note = appendStudentThread("Beber 2L de água", "tira o agachamento, meu joelho dói", "2026-12-19T15:00:00.000Z");
+    const parsed = parseStudentThread(note);
+    expect(parsed.cleanNote).toBe("Beber 2L de água");
+    expect(parsed.messages).toEqual([{ at: "2026-12-19T15:00:00.000Z", text: "tira o agachamento, meu joelho dói" }]);
+    const again = appendStudentThread(note, "pode trocar por leg press?", "2026-12-19T15:05:00.000Z");
+    expect(parseStudentThread(again).messages).toHaveLength(2);
+  });
+  it("salvar a meta preserva a conversa e mostra só a orientação", () => {
+    const note = appendStudentThread("orientação antiga", "comentário", "2026-12-19T15:00:00.000Z");
+    const saved = withStudentThread("orientação nova", note);
+    expect(parseStudentThread(saved).cleanNote).toBe("orientação nova");
+    expect(parseStudentThread(saved).messages).toHaveLength(1);
+  });
+  it("resposta do professor chega ao aluno sem marcador visível", () => {
+    const body = workoutReplyBody("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "Troco sim, monto hoje.");
+    expect(parseWorkoutReply(body)).toEqual({ requestId: "22222222-2222-2222-2222-222222222222", text: "Troco sim, monto hoje." });
+    expect(parseAltMessage(body).text).toBe("Troco sim, monto hoje.");
   });
 });

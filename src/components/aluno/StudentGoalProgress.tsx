@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Target, Trophy, MessageSquareText } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase-app";
-import { parseWorkoutChangeNote, workoutChangeNote } from "@/lib/professor";
+import { appendStudentThread, parseStudentThread, parseWorkoutChangeNote, parseWorkoutReply, workoutChangeNote } from "@/lib/professor";
 
 export function StudentGoalProgress({ studentId }: { studentId: string }) {
   const client = useQueryClient();
@@ -40,22 +40,23 @@ export function StudentGoalProgress({ studentId }: { studentId: string }) {
       </div>
       <div className="mt-2 h-3 overflow-hidden rounded-full bg-black"><div className="h-full rounded-full bg-[#facc15] transition-all" style={{width: progress+"%"}}/></div>
       {data?.goal?.target_weight != null && <p className="mt-2 text-sm text-zinc-300">Meta de peso: {Number(data.goal.target_weight).toLocaleString("pt-BR")} kg</p>}
-      {data?.goal?.note && <p className="mt-2 text-sm text-zinc-400">{data.goal.note}</p>}
+      {parseStudentThread(data?.goal?.note).cleanNote && <p className="mt-2 text-sm text-zinc-400">{parseStudentThread(data?.goal?.note).cleanNote}</p>}
       {data?.reached && <p className="mt-3 flex items-center gap-2 font-bold text-emerald-400"><Trophy size={17}/> Meta semanal alcançada. Parabéns!</p>}
     </> : <p className="text-sm text-zinc-400">O professor ainda não definiu uma meta semanal.</p>}
     <div className="mt-4 border-t border-white/10 pt-3"><RequestWorkoutChange studentId={studentId} bare /></div>
   </section>;
 }
 
-/** Aluno pede troca de treino escolhendo o professor; o pedido chega no
- * aplicativo do professor escolhido e, ao salvar a ficha nova, o aluno
- * recebe o aviso com o nome de quem trocou. */
+/** Aluno pede troca de treino escolhendo o professor pelo nome, escreve o
+ * que quer (ex.: tirar um exercício) e conversa com ele dentro dos
+ * aplicativos, sem expor WhatsApp/contato. O professor responde pelo app
+ * dele e a resposta aparece aqui e na Home do aluno. */
 export function RequestWorkoutChange({ studentId, bare = false }: { studentId: string; bare?: boolean }) {
   const client = useQueryClient();
   const [note, setNote] = useState("");
   const [professor, setProfessor] = useState<{ id: string; full_name: string } | null>(null);
   const [sending, setSending] = useState(false);
-  const { data: team = [] } = useQuery({
+  const { data: team = [], isLoading: teamLoading } = useQuery({
     queryKey: ["student-professors"],
     queryFn: async () => {
       const { data } = await supabase.rpc("login_staff_list");
@@ -72,46 +73,114 @@ export function RequestWorkoutChange({ studentId, bare = false }: { studentId: s
     },
     refetchInterval: 15000,
   });
+  const { data: goal } = useQuery({
+    queryKey: ["student-goal-thread", studentId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("student_goals")
+        .select("student_id,weekly_sessions,target_weight,note").eq("student_id", studentId).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+    refetchInterval: 15000,
+  });
+  const { data: replies = [] } = useQuery({
+    queryKey: ["student-workout-replies", studentId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("announcements")
+        .select("id,title,body,created_at").order("created_at", { ascending: true }).limit(100);
+      if (error) throw error;
+      return (data ?? [])
+        .map((a: any) => ({ ...a, reply: parseWorkoutReply(a.body) }))
+        .filter((a: any) => a.reply.requestId);
+    },
+    refetchInterval: 15000,
+  });
   const pending = requests.find((r: any) => r.status === "pendente");
+  const pendingParsed = pending ? parseWorkoutChangeNote(pending.note) : null;
+  const chosenId = pendingParsed?.professorId ?? professor?.id ?? null;
+  const chosenName = pendingParsed?.professorName ?? professor?.full_name ?? null;
+  const myComments = parseStudentThread(goal?.note).messages;
+  const thread = [
+    ...(pending && pendingParsed?.text ? [{ at: pending.created_at, who: "Você", text: pendingParsed.text }] : []),
+    ...myComments.map((m) => ({ at: m.at, who: "Você", text: m.text })),
+    ...replies
+      .filter((a: any) => !pending || a.reply.requestId === pending.id)
+      .map((a: any) => ({ at: a.created_at, who: a.title.replace(/^Resposta de\s+/i, "") || "Professor", text: a.reply.text })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+
   async function send() {
-    if (!professor) { toast.error("Escolha o professor que vai montar seu treino novo."); return; }
+    if (!pending && !professor) { toast.error("Toque no nome do professor que vai montar seu treino novo."); return; }
+    if (pending && !note.trim()) { toast.error("Escreva o que você quer comentar para o professor."); return; }
     setSending(true);
-    const { error } = await (supabase as any).from("student_workout_review_requests").insert({
-      student_id: studentId,
-      note: workoutChangeNote(professor.id, professor.full_name, note),
-      status: "pendente",
-    });
-    setSending(false);
-    if (error) { toast.error("Não foi possível enviar o pedido. Tente novamente."); return; }
-    setNote("");
-    toast.success(`Pedido enviado para ${professor.full_name}. Quando o treino novo estiver pronto, você recebe o aviso aqui.`);
-    await client.invalidateQueries({ queryKey: ["student-workout-review-requests"] });
+    try {
+      if (pending) {
+        // Comentário na conversa: guardado na meta do aluno, que a equipe lê
+        // no aplicativo do professor. Nada de WhatsApp/contato exposto.
+        const { error } = await supabase.from("student_goals").upsert({
+          student_id: studentId,
+          weekly_sessions: goal?.weekly_sessions ?? null,
+          target_weight: goal?.target_weight ?? null,
+          note: appendStudentThread(goal?.note, note),
+          updated_at: new Date().toISOString(),
+        }, { onConflict: "student_id" });
+        if (error) throw error;
+        toast.success(`Comentário enviado para ${chosenName ?? "o professor"}. A resposta aparece aqui no aplicativo.`);
+      } else {
+        const { error } = await (supabase as any).from("student_workout_review_requests").insert({
+          student_id: studentId,
+          note: workoutChangeNote(professor!.id, professor!.full_name, note),
+          status: "pendente",
+        });
+        if (error) throw error;
+        toast.success(`Pedido enviado para ${professor!.full_name}. Ele responde aqui no aplicativo.`);
+      }
+      setNote("");
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["student-workout-review-requests"] }),
+        client.invalidateQueries({ queryKey: ["student-goal-thread", studentId] }),
+      ]);
+    } catch {
+      toast.error("Não foi possível enviar. Tente novamente.");
+    } finally { setSending(false); }
   }
   const body = <>
     <h3 className="flex items-center gap-2 font-bold"><MessageSquareText size={17} className="text-[#facc15]"/> Pedir revisão / troca de treino</h3>
-    {pending ? (
-      <p className="mt-2 rounded-lg bg-black p-3 text-sm text-amber-300">
-        Pedido direcionado para {parseWorkoutChangeNote(pending.note).professorName ?? "o professor escolhido"}.
-        Assim que o treino novo for salvo, você recebe o aviso aqui no aplicativo.
-      </p>
-    ) : (<>
-      <p className="mt-1 text-xs text-zinc-400">Toque no nome do professor para quem você quer direcionar o pedido. Ele recebe no aplicativo dele; seu treino atual e seu histórico ficam guardados.</p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {team.map((t: any) => (
-          <button key={t.id} type="button" onClick={() => setProfessor(t)}
-            className={"rounded-full px-3 py-1.5 text-[13px] font-black " + (professor?.id === t.id ? "bg-[#facc15] text-black" : "border border-white/20 text-zinc-200")}>
-            {t.full_name}
-          </button>
+    <p className="mt-1 text-xs text-zinc-400">
+      {pending
+        ? `Pedido direcionado para ${chosenName ?? "o professor escolhido"}. Escreva abaixo o que você quer — por exemplo, tirar um exercício — e ele responde aqui, sem WhatsApp.`
+        : "Toque no nome do professor para quem você quer direcionar o pedido e escreva o que você quer — por exemplo, tirar um exercício. Ele responde aqui no aplicativo, sem WhatsApp."}
+    </p>
+    <div className="mt-2 flex flex-wrap gap-2">
+      {team.map((t: any) => (
+        <button key={t.id} type="button"
+          onClick={() => { if (!pending) setProfessor(t); }}
+          className={"rounded-full px-3 py-1.5 text-[13px] font-black " + (chosenId === t.id ? "bg-[#facc15] text-black" : "border border-white/20 text-zinc-200")}>
+          {t.full_name}{chosenId === t.id ? " ✓" : ""}
+        </button>
+      ))}
+      {team.length === 0 && <p className="text-sm text-zinc-400">{teamLoading ? "Carregando professores…" : "Nenhum professor encontrado. Avise na recepção."}</p>}
+    </div>
+    {thread.length > 0 && (
+      <div className="mt-3 space-y-2 rounded-lg bg-black p-3">
+        <p className="text-xs font-bold text-zinc-400">Conversa com {chosenName ?? "o professor"}</p>
+        {thread.map((m, i) => (
+          <div key={i} className={m.who === "Você" ? "ml-6 rounded-lg bg-[#262626] p-2.5" : "mr-6 rounded-lg bg-[#1c2a1c] p-2.5"}>
+            <p className="text-[11px] font-bold text-[#facc15]">{m.who} · {new Date(m.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</p>
+            <p className="mt-0.5 whitespace-pre-wrap text-sm text-zinc-100">{m.text}</p>
+          </div>
         ))}
-        {team.length === 0 && <p className="text-sm text-zinc-400">Carregando professores…</p>}
       </div>
-      <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} rows={2}
-        placeholder="Recado para o professor escolhido (opcional)" className="mt-2 w-full rounded-lg border border-white/15 bg-black p-2.5 text-sm text-white" />
-      <button type="button" onClick={() => void send()} disabled={sending || !professor}
-        className="mt-2 w-full rounded-lg bg-[#facc15] px-4 py-3 font-black text-black disabled:opacity-50">
-        {professor ? `Enviar pedido para ${professor.full_name}` : "Toque no nome do professor acima"}
-      </button>
-    </>)}
+    )}
+    <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} rows={3}
+      placeholder={pending ? `Escreva para ${chosenName ?? "o professor"}: o que você quer mudar no treino?` : "O que você quer? Ex.: tirar o agachamento, focar em pernas…"}
+      className="mt-2 w-full rounded-lg border border-white/15 bg-black p-2.5 text-sm text-white" />
+    <button type="button" onClick={() => void send()} disabled={sending || (!pending && !professor)}
+      className="mt-2 w-full rounded-lg bg-[#facc15] px-4 py-3 font-black text-black disabled:opacity-50">
+      {pending
+        ? `Enviar comentário para ${chosenName ?? "o professor"}`
+        : professor ? `Enviar pedido para ${professor.full_name}` : "Toque no nome do professor acima"}
+    </button>
+    {pending && <p className="mt-2 text-xs text-zinc-400">Assim que o treino novo for salvo, você recebe o aviso aqui no aplicativo.</p>}
     {requests.filter((r: any) => r.status !== "pendente").length > 0 && (
       <ul className="mt-3 space-y-2">{requests.filter((r: any) => r.status !== "pendente").slice(0, 3).map((r: any) => {
         const parsed = parseWorkoutChangeNote(r.note);

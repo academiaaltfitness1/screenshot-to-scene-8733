@@ -28,7 +28,7 @@ export function parseAltMessage(body: string | null | undefined): { target: AltM
   const raw = body ?? "";
   const m = raw.match(MARKER_RE);
   if (!m) return { target: { kind: "geral" }, text: raw };
-  const text = raw.slice(m[0].length).replace(/\[\[ALT_AUSENCIA:[^\]]+\]\]\s*/g, "");
+  const text = raw.slice(m[0].length).replace(/\[\[ALT_AUSENCIA:[^\]]+\]\]\s*/g, "").replace(/\[\[ALT_RESPOSTA_TROCA:[^\]]+\]\]\s*/g, "");
   if (m[1] === "admin") return { target: { kind: "admin" }, text };
   if (m[1] === "aluno" && m[2]) return { target: { kind: "aluno", studentId: m[2] }, text };
   if (m[1] === "turma" && m[2]) return { target: { kind: "turma", classId: m[2] }, text };
@@ -80,6 +80,45 @@ export function parseWorkoutChangeNote(note: string | null | undefined): {
   const m = raw.match(CHANGE_RE);
   if (!m) return { professorId: null, professorName: null, text: raw };
   return { professorId: m[1], professorName: m[2], text: raw.slice(m[0].length) };
+}
+
+// Diálogo do pedido de troca, sem expor contato e sem migração:
+// - comentários do aluno vão na observação da meta dele (student_goals.note),
+//   campo que o aluno pode escrever e a equipe pode ler, com marcador por
+//   linha; a orientação da meta continua separada e visível sem marcador.
+// - resposta do professor vai como aviso direcionado ao aluno (announcements)
+//   com marcador do pedido; o aluno vê na Home e na conversa do Treino.
+const STUDENT_MSG_RE = /^\[\[ALT_MSG_ALUNO:([^\]]+)\]\]\s*(.*)$/;
+export function parseStudentThread(note: string | null | undefined): {
+  cleanNote: string; messages: { at: string; text: string }[];
+} {
+  const messages: { at: string; text: string }[] = [];
+  const clean: string[] = [];
+  for (const line of (note ?? "").split("\n")) {
+    const m = line.match(STUDENT_MSG_RE);
+    if (m) messages.push({ at: m[1], text: m[2] });
+    else if (line.trim()) clean.push(line.trim());
+  }
+  return { cleanNote: clean.join("\n"), messages };
+}
+export function appendStudentThread(note: string | null | undefined, text: string, at = new Date().toISOString()): string {
+  const { cleanNote, messages } = parseStudentThread(note);
+  const cleanText = text.replace(/\s+/g, " ").trim().slice(0, 300);
+  const kept = [...messages, { at, text: cleanText }].slice(-20);
+  return [cleanNote, ...kept.map((m) => `[[ALT_MSG_ALUNO:${m.at}]] ${m.text}`)].filter(Boolean).join("\n");
+}
+export function withStudentThread(cleanNote: string, previousNote: string | null | undefined): string | null {
+  const { messages } = parseStudentThread(previousNote);
+  const joined = [cleanNote.trim(), ...messages.map((m) => `[[ALT_MSG_ALUNO:${m.at}]] ${m.text}`)].filter(Boolean).join("\n");
+  return joined || null;
+}
+export function workoutReplyBody(studentId: string, requestId: string, text: string): string {
+  return altMessageBody({ kind: "aluno", studentId }, `[[ALT_RESPOSTA_TROCA:${requestId}]] ${text.trim().slice(0, 500)}`);
+}
+export function parseWorkoutReply(body: string | null | undefined): { requestId: string | null; text: string } {
+  const raw = body ?? "";
+  const m = raw.match(/\[\[ALT_RESPOSTA_TROCA:([0-9a-fA-F-]{36})\]\]\s*/);
+  return { requestId: m?.[1] ?? null, text: parseAltMessage(raw).text };
 }
 
 // Validade do treino guardada nas observações da ficha (sem migração):
