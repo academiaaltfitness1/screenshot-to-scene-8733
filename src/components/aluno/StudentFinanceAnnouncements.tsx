@@ -147,7 +147,7 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
     return digits.length <= 11 ? `55${digits}` : digits;
   })();
   const openBills = bills.filter(b => !b.paid_at);
-  return <div className="space-y-5">
+  return <div className="space-y-3">
     {showPayments && <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
       <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Wallet className="text-[#facc15]"/> Pix e comprovantes</h2>
       {pix?.pix_key ? <div className="rounded-lg bg-black p-4">
@@ -177,13 +177,47 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
       </div>
       {proofs.length>0 && <div className="mt-4"><p className="mb-2 text-sm font-bold">Comprovantes enviados</p>{proofs.map(p=><div key={p.id} className="flex justify-between gap-3 border-t border-white/10 py-2 text-sm"><span>{new Date(p.created_at).toLocaleDateString("pt-BR")}</span><span className={p.status==="aprovado"?"text-emerald-400":p.status==="recusado"?"text-red-400":"text-amber-300"}>{p.status==="aprovado"?"Aprovado":p.status==="recusado"?"Recusado":"Aguardando análise"}</span></div>)}</div>}
     </section>}
-    {showAnnouncements && <section className="rounded-xl border border-[#facc15]/30 bg-[#151515] p-4">
-      <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Megaphone className="text-[#facc15]"/> Avisos para você</h2>
-      {visibleAnnouncements.length ? visibleAnnouncements.map(a=><article key={a.id} className={"mb-2 rounded-lg bg-black p-3 " + (readIds.has(a.id) ? "" : "ring-1 ring-[#facc15]/60")}>
-        <div className="flex items-center gap-2"><h3 className="font-bold">{a.title}</h3>{a.pinned&&<span className="rounded bg-[#facc15] px-2 py-0.5 text-[10px] font-black text-black">IMPORTANTE</span>}</div>
-        <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>{a.media_url&&(a.media_type==="video"||/\.(mp4|webm|mov)(\?|$)/i.test(a.media_url))?<video src={a.media_url} autoPlay muted loop controls playsInline preload="metadata" className="mt-3 aspect-video w-full rounded-lg bg-black object-cover"/>:a.media_url?<img src={a.media_url} alt={a.title} loading="lazy" className="mt-3 max-h-96 w-full rounded-lg object-contain"/>:null}
-        {reads.some(r=>r.announcement_id===a.id) ? <p className="mt-2 text-xs font-semibold text-emerald-400">✓ Lido</p> : <button type="button" onClick={()=>void markRead(a.id)} className="mt-2 rounded border border-white/20 px-3 py-1.5 text-xs font-semibold text-zinc-200">Marcar como lido</button>}
-      </article>) : <p className="text-sm text-zinc-400">Nenhum comunicado no momento.</p>}
-    </section>}
+    {showAnnouncements && (() => {
+      // Promoção/informe com vídeo ou foto vira player em destaque logo no
+      // começo; o restante é mensagem em lista compacta abaixo dele.
+      const withMedia = visibleAnnouncements.filter((a) => a.media_url);
+      const messages = visibleAnnouncements.filter((a) => !a.media_url);
+      const readLine = (a: (typeof visibleAnnouncements)[number]) => readIds.has(a.id)
+        ? <p className="mt-1.5 text-xs font-semibold text-emerald-400">✓ Lido</p>
+        : <button type="button" onClick={() => void markRead(a.id)} className="mt-1.5 rounded border border-white/20 px-3 py-1 text-xs font-semibold text-zinc-200">Marcar como lido</button>;
+      return <>
+        {withMedia.map((a) => {
+          const isVideo = a.media_type === "video" || /\.(mp4|webm|mov)(\?|$)/i.test(a.media_url ?? "");
+          return <section key={a.id} className={"overflow-hidden rounded-xl border bg-[#151515] " + (readIds.has(a.id) ? "border-white/10" : "border-[#facc15]/50")}>
+            {isVideo
+              ? <video src={a.media_url!} autoPlay muted loop controls playsInline preload="metadata" className="aspect-video w-full bg-black object-cover" />
+              : <img src={a.media_url!} alt={a.title} loading="lazy" className="max-h-80 w-full object-cover" />}
+            <div className="p-3">
+              <div className="flex items-center gap-2">
+                <h3 className="font-black">{a.title}</h3>
+                {a.pinned && <span className="rounded bg-[#facc15] px-2 py-0.5 text-[10px] font-black text-black">IMPORTANTE</span>}
+                {!readIds.has(a.id) && <span className="rounded bg-red-500 px-2 py-0.5 text-[10px] font-black text-white">NOVO</span>}
+              </div>
+              {parseAltMessage(a.body).text && <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>}
+              {readLine(a)}
+            </div>
+          </section>;
+        })}
+        <section className="rounded-xl border border-white/10 bg-[#151515] p-3">
+          <h2 className="mb-2 flex items-center gap-2 font-extrabold"><Megaphone className="text-[#facc15]" size={18} /> Avisos para você</h2>
+          {messages.length ? <div className="divide-y divide-white/5">{messages.map((a) => (
+            <article key={a.id} className={"py-2.5 " + (readIds.has(a.id) ? "" : "rounded-lg bg-[#facc15]/5 px-2 ring-1 ring-[#facc15]/40")}>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold">{a.title}</h3>
+                {a.pinned && <span className="rounded bg-[#facc15] px-2 py-0.5 text-[10px] font-black text-black">IMPORTANTE</span>}
+                {!readIds.has(a.id) && <span className="rounded bg-red-500 px-2 py-0.5 text-[10px] font-black text-white">NOVO</span>}
+              </div>
+              <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>
+              {readLine(a)}
+            </article>))}</div>
+          : <p className="text-sm text-zinc-400">Nenhum aviso no momento.</p>}
+        </section>
+      </>;
+    })()}
   </div>;
 }

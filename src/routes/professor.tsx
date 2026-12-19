@@ -121,28 +121,41 @@ function ProfessorLogin({ onSignedIn }: { onSignedIn: () => void }) {
   }
 
   return (
-    <main className="min-h-screen bg-[#080808] px-4 py-10 text-white">
-      <div className="mx-auto max-w-md">
+    <main className="flex min-h-dvh flex-col bg-[#080808] px-4 py-6 text-white">
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
         <div className="text-center">
-          <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-24 w-24 object-contain" />
-          <h1 className="mt-2 text-3xl font-black">ALT <span className="text-[#facc15]">PROFESSOR</span></h1>
+          <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-44 w-44 object-contain" />
+          <h1 className="mt-1 text-4xl font-black tracking-wide">ALT <span className="text-[#facc15]">PROFESSOR</span></h1>
           <p className="mt-1 text-sm text-zinc-400">Escolha seu nome e digite sua senha de 6 dígitos.</p>
         </div>
         {!selected ? (
-          <div className="mt-6 grid gap-2">
+          <div className="mt-6 grid gap-2.5">
             {team.map((t) => (
               <button key={t.id} onClick={() => { setSelected(t); setPassword(""); }}
-                className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#151515] p-4 text-left font-bold">
-                <UserRound className="text-[#facc15]" /> {t.full_name}
-                <span className="ml-auto text-xs font-normal text-zinc-400">{t.cargo}</span>
+                className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#151515] p-4 text-left active:border-[#facc15]/60">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#facc15]/15 text-lg font-black text-[#facc15]">
+                  {t.full_name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase()}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-lg font-black leading-tight">{t.full_name}</span>
+                  <span className="block text-xs capitalize text-zinc-400">{t.cargo}</span>
+                </span>
+                <UserRound className="ml-auto shrink-0 text-[#facc15]" />
               </button>
             ))}
             {team.length === 0 && <p className="text-center text-sm text-zinc-400">Carregando professores…</p>}
           </div>
         ) : (
           <form onSubmit={login} className="mt-6 space-y-3 rounded-xl border border-white/10 bg-[#151515] p-4">
-            <p className="font-bold">{selected.full_name}
-              <button type="button" className="ml-3 text-sm font-normal text-[#facc15]" onClick={() => setSelected(null)}>Trocar</button>
+            <p className="flex items-center gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#facc15]/15 text-lg font-black text-[#facc15]">
+                {selected.full_name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase()}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-lg font-black leading-tight">{selected.full_name}</span>
+                <span className="block text-xs capitalize text-zinc-400">{selected.cargo}</span>
+              </span>
+              <button type="button" className="shrink-0 text-sm font-bold text-[#facc15]" onClick={() => setSelected(null)}>Trocar</button>
             </p>
             <input type="password" inputMode="numeric" autoFocus required maxLength={6} value={password}
               onChange={(e) => setPassword(e.target.value.replace(/\D/g, ""))}

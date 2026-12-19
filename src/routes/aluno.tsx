@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Dumbbell, Wallet, LogOut, ShieldCheck, Home, ClipboardList, LayoutGrid, QrCode, Trophy, History, Lock } from "lucide-react";
+import { Dumbbell, Wallet, LogOut, ShieldCheck, Home, ClipboardList, LayoutGrid, QrCode, Trophy, History, Lock, Camera } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { StudentLogin } from "@/components/aluno/StudentLogin";
 import { ExerciseIllustration, StudentWorkoutExecution } from "@/components/aluno/StudentWorkoutExecution";
@@ -120,6 +120,13 @@ function StudentPortal() {
   })();
   const openBills = bills.filter((b) => !b.paid_at);
   const openTotal = openBills.reduce((sum, b) => sum + Number(b.amount || 0), 0);
+  // Foto do aluno: mesma da aba Mais, guardada só neste aparelho.
+  function pickPhoto(file?: File) {
+    if (!file) return;
+    const r = new FileReader();
+    r.onload = () => { const v = String(r.result); setPhoto(v); try { localStorage.setItem("alt-aluno-foto", v); } catch {} };
+    r.readAsDataURL(file);
+  }
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => {
@@ -207,44 +214,60 @@ function StudentPortal() {
 
   return (
     <main className="min-h-screen bg-[#080808] pb-24 text-white">
-      <header className="bg-[#111] px-4 pb-4 pt-5">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <img src={shark} alt="Mascote ALT FITNESS" className="h-14 w-14 object-contain" />
-            <div>
-              <p className="text-lg font-black leading-tight">{profile?.name ?? "Aluno"}</p>
-              <p className="text-xs text-zinc-400">Matrícula {profile?.matricula ?? "—"} · {profile?.status ?? ""}</p>
+      <header className="border-b border-[#facc15]/20 bg-[#111] px-4 pb-4 pt-4">
+        <div className="mx-auto max-w-3xl">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <img src={shark} alt="Mascote ALT FITNESS" className="h-9 w-9 object-contain" />
+              <p className="text-sm font-black tracking-widest">ALT <span className="text-[#facc15]">FITNESS</span></p>
+            </div>
+            <button onClick={() => setTab("pagamentos")} className="text-right">
+              <span className="block text-[11px] text-zinc-400">Faturas pendentes</span>
+              <span className={"text-base font-black leading-tight " + (openTotal > 0 ? "text-amber-300" : "text-emerald-400")}>
+                R$ {openTotal.toFixed(2).replace(".", ",")}
+              </span>
+            </button>
+          </div>
+          {/* Boas-vindas de cara, com a foto do aluno clicável para trocar. */}
+          <div className="mt-3 flex items-center gap-3">
+            <label className="relative shrink-0 cursor-pointer" title="Colocar minha foto">
+              {photo
+                ? <img src={photo} alt="Sua foto" className="h-16 w-16 rounded-full border-2 border-[#facc15] object-cover" />
+                : <span className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-[#facc15] bg-zinc-700 text-2xl font-black">{(profile?.name ?? "A").slice(0, 1)}</span>}
+              <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-[#facc15] text-black"><Camera size={13} /></span>
+              <input type="file" accept="image/*" className="hidden" onChange={(e) => { pickPhoto(e.target.files?.[0]); e.currentTarget.value = ""; }} />
+            </label>
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-wide text-zinc-400">Seja bem-vindo,</p>
+              <h1 className="truncate text-2xl font-black leading-tight">{profile?.name ?? "Aluno"}!</h1>
+              <p className="text-xs text-zinc-400">
+                Matrícula {profile?.matricula ?? "—"} · {profile?.status ?? ""}
+                {profile?.valid_until ? " · válido até " + new Date(profile.valid_until + "T12:00:00").toLocaleDateString("pt-BR") : ""}
+              </p>
+              {!photo && <p className="mt-0.5 text-[11px] font-semibold text-[#facc15]">Toque na foto para colocar a sua</p>}
             </div>
           </div>
-          <button onClick={() => setTab("pagamentos")} className="text-right">
-            <span className="block text-[11px] text-zinc-400">Faturas pendentes</span>
-            <span className={"text-base font-black " + (openTotal > 0 ? "text-amber-300" : "text-emerald-400")}>
-              R$ {openTotal.toFixed(2).replace(".", ",")}
-            </span>
-          </button>
         </div>
       </header>
 
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-4">
         {regular && tab === "home" && (<>
-          <button onClick={() => setShowQr((v) => !v)} className="flex w-full items-center justify-between rounded-xl bg-[#facc15] p-4 font-black text-black">
-            <span>✓ Liberar Acesso por QR Code</span><QrCode />
-          </button>
-          {showQr && <StudentMembershipQr />}
-          {/* Mensagens e vídeo da academia logo no começo: abriu, já vê. */}
+          {/* Player de promoções/informes e mensagens logo depois das boas-vindas. */}
           {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} mode="avisos" />}
+          {/* Treino, sessões e QR num bloco compacto só, sem rolar tudo. */}
           <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
-            <p className="flex items-center gap-2 font-bold"><Trophy className="text-[#facc15]" size={18} /> Sessões realizadas</p>
-            <p className="mt-1 text-3xl font-black text-[#facc15]">{doneSessions.length}<span className="text-lg text-zinc-400">/30</span></p>
-            <button onClick={() => setTab("treino")} className="mt-3 w-full rounded-lg border border-[#facc15]/40 p-3 font-bold">
-              Treino ativo para realizar agora <span className="text-xl font-black text-[#facc15]">{nextWorkout?.letter ?? "—"}</span>
-              {nextWorkout?.name ? " · " + nextWorkout.name : ""}
+            <div className="flex items-center justify-between gap-3">
+              <p className="flex items-center gap-2 font-bold"><Trophy className="text-[#facc15]" size={18} /> Sessões realizadas</p>
+              <p className="text-2xl font-black text-[#facc15]">{doneSessions.length}<span className="text-base text-zinc-400">/30</span></p>
+            </div>
+            <button onClick={() => setTab("treino")} className="mt-3 w-full rounded-lg bg-[#facc15] p-3 text-left font-black text-black">
+              Treino ativo para realizar agora: {nextWorkout?.letter ?? "—"}{nextWorkout?.name ? " · " + nextWorkout.name : ""}
             </button>
+            <button onClick={() => setShowQr((v) => !v)} className="mt-2 flex w-full items-center justify-between rounded-lg border border-[#facc15]/40 p-3 font-bold">
+              <span>✓ Liberar Acesso por QR Code</span><QrCode size={20} />
+            </button>
+            {showQr && <div className="mt-3"><StudentMembershipQr /></div>}
             {openBills[0] && <p className="mt-3 text-sm text-amber-300">Próximo vencimento: {new Date(openBills[openBills.length - 1].due_date + "T12:00:00").toLocaleDateString("pt-BR")}</p>}
-          </section>
-          <section className="overflow-hidden rounded-xl border border-white/10 bg-[#151515] text-center">
-            <img src={shark} alt="ALT FITNESS" className="mx-auto h-28 object-contain py-2" />
-            <p className="bg-[#facc15] py-2 font-black text-black">Seja bem-vindo, {profile?.name?.split(" ")[0] ?? "aluno"}!</p>
           </section>
         </>)}
 
@@ -331,7 +354,7 @@ function StudentPortal() {
           <section className="space-y-2">
             <div className="rounded-xl border border-white/10 bg-[#151515] p-4 text-center">
               {photo ? <img src={photo} alt="Sua foto" className="mx-auto h-24 w-24 rounded-full object-cover" /> : <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-zinc-700 text-3xl font-black">{(profile?.name ?? "A").slice(0,1)}</div>}
-              <label className="mt-3 inline-block cursor-pointer rounded-lg bg-[#facc15] px-4 py-2 font-bold text-black">Colocar minha foto<input type="file" accept="image/*" className="hidden" onChange={(e)=>{const f=e.target.files?.[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{const v=String(r.result); setPhoto(v); try{localStorage.setItem("alt-aluno-foto",v);}catch{}}; r.readAsDataURL(f);}} /></label>
+              <label className="mt-3 inline-block cursor-pointer rounded-lg bg-[#facc15] px-4 py-2 font-bold text-black">Colocar minha foto<input type="file" accept="image/*" className="hidden" onChange={(e)=>{pickPhoto(e.target.files?.[0]); e.currentTarget.value="";}} /></label>
               <p className="mt-2 text-xs text-zinc-400">A foto fica só neste aparelho, no seu aplicativo.</p>
             </div>
             {[
