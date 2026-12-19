@@ -97,8 +97,8 @@ export function RequestWorkoutChange({ studentId, bare = false }: { studentId: s
   });
   const pending = requests.find((r: any) => r.status === "pendente");
   const pendingParsed = pending ? parseWorkoutChangeNote(pending.note) : null;
-  const chosenId = pendingParsed?.professorId ?? professor?.id ?? null;
-  const chosenName = pendingParsed?.professorName ?? professor?.full_name ?? null;
+  const chosenId = professor?.id ?? pendingParsed?.professorId ?? null;
+  const chosenName = professor?.full_name ?? pendingParsed?.professorName ?? null;
   const myComments = parseStudentThread(goal?.note).messages;
   const thread = [
     ...(pending && pendingParsed?.text ? [{ at: pending.created_at, who: "Você", text: pendingParsed.text }] : []),
@@ -114,6 +114,11 @@ export function RequestWorkoutChange({ studentId, bare = false }: { studentId: s
     setSending(true);
     try {
       if (pending) {
+        if (professor && professor.id !== pendingParsed?.professorId) {
+          await (supabase as any).from("student_workout_review_requests")
+            .update({ note: workoutChangeNote(professor.id, professor.full_name, pendingParsed?.text ?? note) })
+            .eq("id", pending.id);
+        }
         // Comentário na conversa: guardado na meta do aluno, que a equipe lê
         // no aplicativo do professor. Nada de WhatsApp/contato exposto.
         const { error } = await supabase.from("student_goals").upsert({
@@ -153,7 +158,7 @@ export function RequestWorkoutChange({ studentId, bare = false }: { studentId: s
     <div className="mt-2 flex flex-wrap gap-2">
       {team.map((t: any) => (
         <button key={t.id} type="button"
-          onClick={() => { if (!pending) setProfessor(t); }}
+          onClick={() => setProfessor(t)}
           className={"rounded-full px-3 py-1.5 text-[13px] font-black " + (chosenId === t.id ? "bg-[#facc15] text-black" : "border border-white/20 text-zinc-200")}>
           {t.full_name}{chosenId === t.id ? " ✓" : ""}
         </button>
@@ -165,7 +170,7 @@ export function RequestWorkoutChange({ studentId, bare = false }: { studentId: s
         <p className="text-xs font-bold text-zinc-400">Conversa com {chosenName ?? "o professor"}</p>
         {thread.map((m, i) => (
           <div key={i} className={m.who === "Você" ? "ml-6 rounded-lg bg-[#262626] p-2.5" : "mr-6 rounded-lg bg-[#1c2a1c] p-2.5"}>
-            <p className="text-[11px] font-bold text-[#facc15]">{m.who} · {new Date(m.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</p>
+            <p className="text-[11px] font-bold text-[#facc15]">{m.who}</p>
             <p className="mt-0.5 whitespace-pre-wrap text-sm text-zinc-100">{m.text}</p>
           </div>
         ))}
@@ -188,7 +193,6 @@ export function RequestWorkoutChange({ studentId, bare = false }: { studentId: s
           <span className={r.status === "atendido" ? "text-emerald-400" : "text-zinc-500"}>
             {r.status === "atendido" ? "Treino trocado ✓" : "Cancelado"}{parsed.professorName ? ` · pedido para ${parsed.professorName.split(" ")[0]}` : ""}
           </span>
-          <p className="mt-1 text-zinc-500">{new Date(r.created_at).toLocaleString("pt-BR")}</p>
         </li>;
       })}</ul>
     )}

@@ -145,3 +145,9 @@
     box-shadow: var(--shadow-tile);
   }
 }
+
+/* Alerta de mensagens do aluno: pisca forte para chamar atenção, sem exagerar no tamanho. */
+@keyframes alt-alert {
+  0%, 100% { background-color: #dc2626; filter: brightness(1); }
+  50% { background-color: #ef4444; filter: brightness(1.35); }
+}

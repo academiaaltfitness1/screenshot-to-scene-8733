@@ -24,7 +24,7 @@ export function appServiceWorker(app: AppId): { script: string; scope: string; c
   return {
     script: `/sw.js?app=${app}`,
     scope: app === "principal" ? "/" : `/${app}`,
-    cache: `alt-${app}-v31`,
+    cache: `alt-${app}-v32`,
   };
 }
 

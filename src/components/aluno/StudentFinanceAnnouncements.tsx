@@ -269,14 +269,14 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
           {/* Caixa acima do player, botão inteiro vermelho piscando com a
               quantidade, para o aluno abrir — ele só abre e fecha, não tira. */}
           <button type="button" onClick={() => setMessagesOpen((v) => !v)} aria-expanded={messagesOpen}
-            className={"flex w-full items-center gap-1.5 bg-red-600 px-2.5 py-1.5 text-left text-[13px] font-black leading-tight text-white " + (messagesOpen ? "" : "animate-pulse")}>
-            <Megaphone size={15} className="shrink-0" />
+            className={"flex w-full items-center gap-2 bg-red-600 px-3 py-2.5 text-left text-[15px] font-black leading-tight text-white " + (messagesOpen ? "" : "animate-[alt-alert_0.9s_ease-in-out_infinite]")}>
+            <Megaphone size={19} className="shrink-0" />
             <span className="truncate">Mensagens para você</span>
-            <span className="shrink-0 rounded-full bg-white px-2 py-px text-[11px] font-black text-red-700">
+            <span className="shrink-0 rounded-full bg-white px-2.5 py-0.5 text-[12px] font-black text-red-700">
               {totalMessages} {totalMessages === 1 ? "mensagem" : "mensagens"}
               {newMessages > 0 ? " · " + newMessages + (newMessages === 1 ? " nova" : " novas") : ""}
             </span>
-            <ChevronDown size={16} className={"ml-auto shrink-0 transition-transform " + (messagesOpen ? "rotate-180" : "")} />
+            <ChevronDown size={19} className={"ml-auto shrink-0 transition-transform " + (messagesOpen ? "rotate-180" : "")} />
           </button>
           {messagesOpen && (
             <div className="divide-y divide-white/5 px-3 pb-2">
