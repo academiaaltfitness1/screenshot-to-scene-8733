@@ -13,6 +13,7 @@ import { errMsg } from "@/lib/format";
 import { staffSignIn } from "@/lib/staff.functions";
 import { cn } from "@/lib/utils";
 import { lockDesktopSession, unlockDesktopSession } from "@/lib/desktop-session";
+import { activateAppSession, rememberAppSession } from "@/lib/app-session";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -59,6 +60,8 @@ function AuthPage() {
   // a senha de novo (expandir/recarregar a tela não desloga).
   useEffect(() => {
     void (async () => {
+      // Sessão própria do ALT principal: não confunde com aluno/professor.
+      await activateAppSession("principal");
       const { data } = await supabase.auth.getSession();
       if (data.session?.user && data.session.user.app_metadata?.["kind"] !== "student") {
         unlockDesktopSession();
@@ -93,6 +96,7 @@ function AuthPage() {
         toast.success("Conta criada. Entre com sua senha.");
         return;
       }
+      await rememberAppSession("principal");
       unlockDesktopSession();
       toast.success("Administrador criado! Bem-vindo.");
       navigate({ to: "/painel", replace: true });
@@ -107,6 +111,7 @@ function AuthPage() {
       if (!r.ok) throw new Error(r.error);
       const { error } = await supabase.auth.setSession({ access_token: r.access_token, refresh_token: r.refresh_token });
       if (error) throw error;
+      await rememberAppSession("principal");
       unlockDesktopSession();
       navigate({ to: "/painel", replace: true });
     });
@@ -124,6 +129,7 @@ function AuthPage() {
       }
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
+      await rememberAppSession("principal");
       unlockDesktopSession();
       navigate({ to: "/painel", replace: true });
     });

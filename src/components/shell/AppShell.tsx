@@ -11,6 +11,7 @@ import { MODULES, SHORTCUTS, TOOLBAR, isFinancialModule } from "@/lib/modules";
 import { AppMenuBar } from "./AppMenuBar";
 import { cn } from "@/lib/utils";
 import { lockDesktopSession } from "@/lib/desktop-session";
+import { forgetAppSession } from "@/lib/app-session";
 import { BirthdayEntryPrompt, GymMessages, GymVoiceMiniControl } from "@/components/app/GymMessages";
 import { OfflineMode } from "@/components/app/OfflineMode";
 import { GymMusicHost, GymMusicRemote } from "@/components/app/GymMusic";
@@ -27,6 +28,7 @@ export function useSignOut() {
     await queryClient.cancelQueries();
     queryClient.clear();
     lockDesktopSession();
+    forgetAppSession("principal");
     await supabase.auth.signOut();
     navigate({ to: "/auth", replace: true });
   };

@@ -12,6 +12,7 @@ import { StudentMembershipQr } from "@/components/aluno/StudentMembershipQr";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { stripWorkoutMarkers, workoutValidity } from "@/lib/professor";
 import { checkAccess, todayISO } from "@/lib/access";
+import { activateAppSession, forgetAppSession, rememberAppSession } from "@/lib/app-session";
 const shark = sharkAsset.url;
 
 export const Route = createFileRoute("/aluno")({
@@ -152,7 +153,10 @@ function StudentPortal() {
       const kind = user.app_metadata?.["kind"] ?? user.user_metadata?.["kind"];
       setSignedIn(!kind || kind === "student");
     };
-    void supabase.auth.getSession()
+    // Sessão própria do ALT Aluno: abrir aqui restaura o aluno sem
+    // derrubar o ALT Professor nem o ALT principal neste aparelho.
+    void activateAppSession("aluno")
+      .then(() => supabase.auth.getSession())
       .then(({ data }) => apply(data.session?.user))
       .catch(() => setSignedIn(false));
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => apply(session?.user));
@@ -160,6 +164,7 @@ function StudentPortal() {
   }, []);
 
   async function logout() {
+    forgetAppSession("aluno");
     await supabase.auth.signOut();
     queryClient.removeQueries({ predicate: (query) => String(query.queryKey[0] ?? "").startsWith("student-") });
     setSignedIn(false);
@@ -186,7 +191,7 @@ function StudentPortal() {
 
   if (!signedIn) return (
     <main className="min-h-screen bg-[#080808] px-4 py-10 text-white">
-      <StudentLogin onSignedIn={() => setSignedIn(true)} />
+      <StudentLogin onSignedIn={() => { void rememberAppSession("aluno"); setSignedIn(true); }} />
     </main>
   );
 

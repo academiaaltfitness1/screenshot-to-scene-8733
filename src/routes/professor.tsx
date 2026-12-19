@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  BadgeCheck, Bell, CalendarClock, ClipboardList, Dumbbell, Home, LayoutGrid,
+  ArrowLeft, BadgeCheck, Bell, CalendarClock, ClipboardList, Dumbbell, Home, LayoutGrid,
   Loader2, LogOut, MessageCircle, Music, Ruler, Save, Search,
   Trash2, Unlock, UserRound, Users,
 } from "lucide-react";
@@ -21,6 +21,8 @@ import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
 import { PartnerCheckins } from "@/components/app/PartnerCheckins";
 import { GymMusicRemote } from "@/components/app/GymMusic";
+import { activateAppSession, forgetAppSession, rememberAppSession } from "@/lib/app-session";
+import { POLLOCK7_SITES, ageFromBirthDate, pollock7, type PollockSex } from "@/lib/pollock";
 
 const shark = sharkAsset.url;
 
@@ -38,12 +40,12 @@ export const Route = createFileRoute("/professor")({
 
 // Colunas seguras do aluno: NUNCA whatsapp, e-mail, CPF, endereço ou senha.
 // O professor não vê contato pessoal de aluno (pedido do administrador).
-const STUDENT_COLS = "id,name,matricula,status,photo_url,medical_notes,notes,birth_date,created_at";
+const STUDENT_COLS = "id,name,matricula,status,photo_url,medical_notes,notes,birth_date,gender,created_at";
 
 interface Student {
   id: string; name: string; matricula: number; status: string;
   photo_url: string | null; medical_notes: string | null; notes: string | null;
-  birth_date: string | null; created_at: string;
+  birth_date: string | null; gender: string | null; created_at: string;
 }
 interface Ex { exercise: string; sets: string; reps: string; load: string; rest: string; notes: string }
 interface WorkoutDraft { letter: string; name: string; notes: string; validUntil: string; exercises: Ex[] }
@@ -56,7 +58,22 @@ const daysAgo = (iso: string | null | undefined) =>
 
 function ProfessorApp() {
   useEffect(() => {
-    if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    if (!("serviceWorker" in navigator)) return;
+    // Aplicativo instalado pega a versão nova sozinho ao reabrir, sem
+    // ficar preso na tela antiga guardada no aparelho.
+    let reloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (reloading) return;
+      reloading = true;
+      window.location.reload();
+    });
+    void navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then((registration) => {
+      const check = () => { void registration.update().catch(() => undefined); };
+      check();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") check();
+      });
+    }).catch(() => undefined);
   }, []);
   const [me, setMe] = useState<{ id: string; name: string; cargo: string; isAdmin: boolean } | null>(null);
   const [checking, setChecking] = useState(true);
@@ -81,7 +98,9 @@ function ProfessorApp() {
     });
     setChecking(false);
   }
-  useEffect(() => { void loadMe(); }, []);
+  // Sessão própria do ALT Professor: abrir aqui não derruba o ALT Aluno
+  // nem o ALT principal neste aparelho, e vice-versa.
+  useEffect(() => { void activateAppSession("professor").then(() => loadMe()); }, []);
 
   if (checking) return (
     <main className="flex min-h-screen items-center justify-center bg-[#080808] text-white">
@@ -89,7 +108,7 @@ function ProfessorApp() {
     </main>
   );
   if (!me) return <ProfessorLogin onSignedIn={() => void loadMe()} />;
-  return <ProfessorHome me={me} onLogout={async () => { await supabase.auth.signOut(); setMe(null); }} />;
+  return <ProfessorHome me={me} onLogout={async () => { forgetAppSession("professor"); await supabase.auth.signOut(); setMe(null); }} />;
 }
 
 function ProfessorLogin({ onSignedIn }: { onSignedIn: () => void }) {
@@ -114,6 +133,7 @@ function ProfessorLogin({ onSignedIn }: { onSignedIn: () => void }) {
       if (!r.ok) throw new Error(r.error);
       const { error } = await supabase.auth.setSession({ access_token: r.access_token, refresh_token: r.refresh_token });
       if (error) throw error;
+      await rememberAppSession("professor");
       onSignedIn();
     } catch (err) {
       toast.error(errMsg(err).includes("Invalid login") ? "Senha incorreta." : errMsg(err));
@@ -155,7 +175,7 @@ function ProfessorLogin({ onSignedIn }: { onSignedIn: () => void }) {
                 <span className="block truncate text-lg font-black leading-tight">{selected.full_name}</span>
                 <span className="block text-xs capitalize text-zinc-400">{selected.cargo}</span>
               </span>
-              <button type="button" className="shrink-0 text-sm font-bold text-[#facc15]" onClick={() => setSelected(null)}>Trocar</button>
+              <button type="button" aria-label="Voltar aos nomes" className="flex shrink-0 items-center gap-1 rounded-lg border border-white/15 px-2.5 py-2 text-sm font-bold text-[#facc15]" onClick={() => setSelected(null)}><ArrowLeft size={16} /> Voltar</button>
             </p>
             <input type="password" inputMode="numeric" autoFocus required maxLength={6} value={password}
               onChange={(e) => setPassword(e.target.value.replace(/\D/g, ""))}
@@ -287,13 +307,6 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
     return base.filter((s) => s.name.toLowerCase().includes(t) || String(s.matricula).includes(t));
   }, [students, myStudentIds, onlyMine, search]);
 
-  const lastSeen = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const a of attendance) {
-      if (a.student_id && a.allowed && !map.has(a.student_id)) map.set(a.student_id, a.occurred_at);
-    }
-    return map;
-  }, [attendance]);
   // Quem está na academia AGORA: última passagem de hoje foi entrada,
   // há no máximo 3 horas (sem saída registrada depois).
   const nowStudents = useMemo(() => {
@@ -343,6 +356,11 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
     <main className="min-h-screen bg-[#080808] pb-20 text-white">
       <header className="bg-[#111] px-4 pb-3 pt-3">
         <div className="mx-auto flex max-w-3xl items-center gap-3">
+          <button aria-label={tab === "hoje" ? "Sair" : "Voltar para a tela Hoje"}
+            onClick={() => { if (tab !== "hoje") { setSelectedStudent(null); setTab("hoje"); } else onLogout(); }}
+            className="flex shrink-0 items-center gap-1 rounded-lg border border-white/15 px-2.5 py-2 text-sm font-bold text-[#facc15]">
+            <ArrowLeft size={18} /> {tab === "hoje" ? "Sair" : "Voltar"}
+          </button>
           <img src={shark} alt="Mascote ALT FITNESS" className="h-11 w-11 object-contain" />
           <div className="min-w-0">
             <p className="truncate text-base font-black leading-tight">{me.name}</p>
@@ -367,7 +385,7 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
           <AlunosTab
             me={me} students={visibleStudents} allCount={students.length} myCount={myStudentIds.length}
             onlyMine={onlyMine} setOnlyMine={setOnlyMine} search={search} setSearch={setSearch}
-            selected={selectedStudent} onSelect={setSelectedStudent} lastSeen={lastSeen}
+            selected={selectedStudent} onSelect={setSelectedStudent}
             onGoTreino={(s) => openStudent(s, "treino")}
           />
         )}
@@ -379,8 +397,7 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
         )}
         {tab === "mais" && (
           <MaisTab me={me} students={visibleStudents} selected={selectedStudent} onSelect={setSelectedStudent}
-            myClasses={myClasses} attendance={attendance} avisos={avisos} recados={recados}
-            onOpenStudent={openStudent} />
+            avisos={avisos} recados={recados} />
         )}
       </div>
 
@@ -572,7 +589,7 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
   );
 }
 
-function AlunosTab({ me, students, allCount, myCount, onlyMine, setOnlyMine, search, setSearch, selected, onSelect, lastSeen, onGoTreino }: any) {
+function AlunosTab({ me, students, allCount, myCount, onlyMine, setOnlyMine, search, setSearch, selected, onSelect, onGoTreino }: any) {
   if (selected) return (
     <StudentProfile me={me} student={selected} onBack={() => onSelect(null)} onGoTreino={() => onGoTreino(selected)} />
   );
@@ -597,12 +614,9 @@ function AlunosTab({ me, students, allCount, myCount, onlyMine, setOnlyMine, sea
         <p className="mb-3 text-sm text-amber-300">Você ainda não tem aluno vinculado (treino feito por você ou turma sua). Mostrando todos por enquanto.</p>
       )}
       <div className="space-y-2">
-        {students.slice(0, 200).map((s: Student) => {
-          const seen = lastSeen.get(s.id);
-          return <StudentRow key={s.id} s={s}
-            hint={seen && daysAgo(seen) === 0 ? "treinou hoje" : undefined}
-            onClick={() => onSelect(s)} />;
-        })}
+        {students.slice(0, 200).map((s: Student) => (
+          <StudentRow key={s.id} s={s} onClick={() => onSelect(s)} />
+        ))}
         {students.length === 0 && <p className="text-sm text-zinc-400">Nenhum aluno encontrado.</p>}
       </div>
     </Card>
@@ -653,7 +667,7 @@ function StudentProfile({ me, student, onBack, onGoTreino }: any) {
 
   return (
     <div className="space-y-4">
-      <button onClick={onBack} className="font-bold text-[#facc15]">← Voltar aos alunos</button>
+      <button onClick={onBack} className="flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 font-bold text-[#facc15]"><ArrowLeft size={18} /> Voltar aos alunos</button>
       <Card title={student.name} icon={UserRound}>
         <div className="flex items-center gap-3">
           {student.photo_url
@@ -1243,20 +1257,14 @@ function AulasTab({ me, myClasses, allClasses, students, attendance }: any) {
   );
 }
 
-function MaisTab({ me, students, selected, onSelect, myClasses, attendance, avisos, recados, onOpenStudent }: any) {
-  const [section, setSection] = useState<"menu" | "avaliacao" | "frequencia" | "mensagens" | "escala" | "pagamento">("menu");
+function MaisTab({ me, students, selected, onSelect, avisos, recados }: any) {
+  const [section, setSection] = useState<"menu" | "avaliacao" | "mensagens">("menu");
   if (section === "avaliacao") return <AvaliacaoSection me={me} students={students} selected={selected} onSelect={onSelect} onBack={() => setSection("menu")} />;
-  if (section === "frequencia") return <FrequenciaSection me={me} students={students} attendance={attendance} avisos={avisos} onBack={() => setSection("menu")} onOpenStudent={onOpenStudent} />;
   if (section === "mensagens") return <RecadosSection recados={recados} onBack={() => setSection("menu")} />;
-  if (section === "escala") return <EscalaSection me={me} myClasses={myClasses} onBack={() => setSection("menu")} />;
-  if (section === "pagamento") return <PagamentoSection me={me} attendance={attendance} onBack={() => setSection("menu")} />;
 
   const items = [
-    { id: "avaliacao" as const, label: "Avaliação física", hint: "Medidas, fotos e evolução", icon: Ruler },
-    { id: "frequencia" as const, label: "Frequência de hoje", hint: "Quem entrou na academia hoje", icon: ClipboardList },
+    { id: "avaliacao" as const, label: "Avaliação física", hint: "Pollock 7 dobras, medidas, fotos e evolução", icon: Ruler },
     { id: "mensagens" as const, label: "Recados da academia", hint: "Recados recebidos da recepção", icon: MessageCircle },
-    { id: "escala" as const, label: "Minha escala e ponto", hint: "Horários, troca/folga e entrada/saída", icon: CalendarClock },
-    { id: "pagamento" as const, label: "Meu pagamento", hint: "Aulas dadas e alunos presentes no mês", icon: BadgeCheck },
   ];
   return (
     <div className="space-y-2">
@@ -1289,7 +1297,7 @@ function MaisTab({ me, students, selected, onSelect, myClasses, attendance, avis
 function BackButton({ onBack, title }: { onBack: () => void; title: string }) {
   return (
     <div className="mb-1 flex items-center gap-3">
-      <button onClick={onBack} className="font-bold text-[#facc15]">← Mais</button>
+      <button onClick={onBack} aria-label="Voltar" className="flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 font-bold text-[#facc15]"><ArrowLeft size={18} /> Voltar</button>
       <h2 className="text-lg font-extrabold">{title}</h2>
     </div>
   );
@@ -1299,6 +1307,24 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
   const qc = useQueryClient();
   const [form, setForm] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  // Protocolo Pollock de 7 dobras: sexo e idade vêm do cadastro do aluno
+  // (dá para corrigir aqui), o cálculo aparece ao vivo e o percentual
+  // calculado é o que salva em % de gordura.
+  const [sexo, setSexo] = useState<PollockSex>("masculino");
+  const [idade, setIdade] = useState("");
+  const [dobras, setDobras] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!selected) return;
+    setSexo(/fem|mulher/i.test(selected.gender ?? "") ? "feminino" : "masculino");
+    const age = ageFromBirthDate(selected.birth_date);
+    setIdade(age ? String(age) : "");
+    setDobras({});
+  }, [selected?.id]);
+  const pollock = pollock7(
+    Object.fromEntries(POLLOCK7_SITES.map(([key]) => [key, dobras[key] ? Number(dobras[key].replace(",", ".")) : null])),
+    sexo, Number(idade) || 0,
+    form.weight ? Number(form.weight.replace(",", ".")) : null,
+  );
   const { data: history = [] } = useQuery({
     queryKey: ["professor-assessments", selected?.id],
     enabled: !!selected?.id,
@@ -1327,18 +1353,25 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
         if (uploadError) throw uploadError;
         photoNote = ` [[ALT_FOTO:${path}]]`;
       }
+      const pollockNote = pollock
+        ? `Pollock 7 dobras (${sexo}, ${idade} anos): ${POLLOCK7_SITES.map(([key, label]) => `${label.replace(" (mm)", "")} ${dobras[key]}mm`).join(", ")} · soma ${pollock.soma}mm · densidade ${pollock.densidade} · ${pollock.percentualGordura}% de gordura${pollock.massaMagra ? ` · massa magra ${pollock.massaMagra}kg` : ""}. [[ALT_POLLOCK7:${JSON.stringify({ sexo, idade: Number(idade), dobras, soma: pollock.soma, densidade: pollock.densidade, percentualGordura: pollock.percentualGordura })}]]`
+        : "";
       const payload: Record<string, unknown> = {
         student_id: selected.id, assessed_at: todayISO(), created_by: me.id,
-        notes: `${form.notes ?? ""}${photoNote}`.trim() || null,
+        notes: `${form.notes ?? ""}${pollockNote ? ` ${pollockNote}` : ""}${photoNote}`.trim() || null,
       };
       for (const [key] of fields) {
         const value = form[key]?.replace(",", ".");
         payload[key] = value ? Number(value) : null;
       }
+      if (pollock) {
+        payload.body_fat = pollock.percentualGordura;
+        if (pollock.massaMagra && !payload.muscle_mass) payload.muscle_mass = pollock.massaMagra;
+      }
       const { error } = await supabase.from("assessments").insert(payload as never);
       if (error) throw error;
       toast.success("Avaliação salva. Próxima em 90 dias — o aviso aparece na tela Hoje.");
-      setForm({});
+      setForm({}); setDobras({});
       qc.invalidateQueries({ queryKey: ["professor-assessments", selected.id] });
       qc.invalidateQueries({ queryKey: ["professor-assessments-meta"] });
     } catch (e) { toast.error(errMsg(e)); } finally { setSaving(false); }
@@ -1363,6 +1396,44 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
                     className="mt-1 w-full rounded-lg border border-white/15 bg-black p-2.5 text-white" />
                 </label>
               ))}
+            </div>
+            <div className="mt-4 rounded-xl border border-[#facc15]/30 bg-black p-3">
+              <p className="font-extrabold">Protocolo Pollock — 7 dobras</p>
+              <p className="mt-0.5 text-xs text-zinc-400">Meça as 7 dobras em milímetros. O percentual de gordura calcula na hora e é o que fica salvo na avaliação.</p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <label className="text-xs text-zinc-400">Sexo
+                  <select value={sexo} onChange={(e) => setSexo(e.target.value as PollockSex)}
+                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#151515] p-2.5 text-white">
+                    <option value="masculino">Masculino</option>
+                    <option value="feminino">Feminino</option>
+                  </select>
+                </label>
+                <label className="text-xs text-zinc-400">Idade (anos)
+                  <input inputMode="numeric" value={idade} onChange={(e) => setIdade(e.target.value.replace(/\D/g, ""))}
+                    placeholder="Idade" className="mt-1 w-full rounded-lg border border-white/15 bg-[#151515] p-2.5 text-white" />
+                </label>
+                {POLLOCK7_SITES.map(([key, label]) => (
+                  <label key={key} className="text-xs text-zinc-400">{label}
+                    <input inputMode="decimal" value={dobras[key] ?? ""}
+                      onChange={(e) => setDobras({ ...dobras, [key]: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-[#151515] p-2.5 text-white" />
+                  </label>
+                ))}
+              </div>
+              {pollock ? (
+                <div className="mt-3 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+                  {[[`${pollock.soma} mm`, "soma das dobras"], [String(pollock.densidade), "densidade corporal"],
+                    [`${pollock.percentualGordura}%`, "gordura corporal"],
+                    [pollock.massaMagra ? `${pollock.massaMagra} kg` : "—", "massa magra"]].map(([value, label]) => (
+                    <div key={label} className="rounded-lg bg-[#151515] p-2.5">
+                      <p className="text-xl font-black text-[#facc15]">{value}</p>
+                      <p className="text-[11px] text-zinc-400">{label}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-3 text-sm text-zinc-400">Preencha as 7 dobras e a idade para ver o cálculo{pollock === null && !form.weight ? " (informe o peso acima para massa magra/gorda)" : ""}.</p>
+              )}
             </div>
             <textarea value={form.notes ?? ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} rows={2}
               placeholder="Observações da avaliação" className="mt-3 w-full rounded-lg border border-white/15 bg-black p-3" />
@@ -1406,25 +1477,6 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
   );
 }
 
-function FrequenciaSection({ students, attendance, avisos, onBack, onOpenStudent }: any) {
-  const today = todayISO();
-  const todayIds = [...new Set(attendance.filter((a: any) => a.occurred_at.slice(0, 10) === today && a.allowed).map((a: any) => a.student_id).filter(Boolean))];
-  return (
-    <div className="space-y-4">
-      <BackButton onBack={onBack} title="Frequência de hoje" />
-      <Card title={`Entraram hoje (${todayIds.length})`} icon={Users}>
-        <div className="space-y-2">
-          {students.filter((s: Student) => todayIds.includes(s.id)).slice(0, 40).map((s: Student) => (
-            <StudentRow key={s.id} s={s} hint="presente hoje" onClick={() => onOpenStudent(s)} />
-          ))}
-          {todayIds.length === 0 && <p className="text-sm text-zinc-400">Ninguém ainda hoje.</p>}
-        </div>
-      </Card>
-      {avisos.length > 0 && <p className="text-center text-xs text-zinc-500">{avisos.length} aviso(s) no total na tela Hoje.</p>}
-    </div>
-  );
-}
-
 function RecadosSection({ recados, onBack }: any) {
   return (
     <div className="space-y-4">
@@ -1446,86 +1498,3 @@ function RecadosSection({ recados, onBack }: any) {
   );
 }
 
-function EscalaSection({ me, myClasses, onBack }: any) {
-  const [request, setRequest] = useState("");
-  const [clock, setClock] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem(`alt-professor-ponto-${me.id}`) ?? "[]"); } catch { return []; }
-  });
-  function punch(kind: string) {
-    const entry = `${kind} — ${new Date().toLocaleString("pt-BR")}`;
-    const next = [entry, ...clock].slice(0, 60);
-    setClock(next);
-    try { localStorage.setItem(`alt-professor-ponto-${me.id}`, JSON.stringify(next)); } catch { /* aparelho sem armazenamento */ }
-    toast.success(entry);
-  }
-  async function sendRequest() {
-    if (!request.trim()) return;
-    try {
-      await sendAltMessage({ kind: "admin" }, `Pedido de troca/folga — ${me.name}`, request.trim(), me.id);
-      toast.success("Pedido enviado para o administrador aprovar.");
-      setRequest("");
-    } catch (e) { toast.error(errMsg(e)); }
-  }
-  return (
-    <div className="space-y-4">
-      <BackButton onBack={onBack} title="Minha escala e ponto" />
-      <Card title="Minhas aulas na semana" icon={CalendarClock}>
-        {myClasses.length ? (
-          <div className="space-y-2">{myClasses.map((c: any) => (
-            <p key={c.id} className="flex justify-between rounded-lg bg-black p-3">
-              <span><strong>{c.name}</strong><small className="block text-zinc-400">{c.modality} · {c.weekdays}</small></span>
-              <span className="font-black text-[#facc15]">{String(c.start_time).slice(0, 5)}–{String(c.end_time).slice(0, 5)}</span>
-            </p>
-          ))}</div>
-        ) : <p className="text-sm text-zinc-400">Nenhuma turma vinculada a você ainda. A recepção vincula em Turmas.</p>}
-      </Card>
-      <Card title="Ponto" icon={ClipboardList}>
-        <div className="grid grid-cols-2 gap-2">
-          <button onClick={() => punch("Entrada")} className="rounded-lg bg-emerald-500 p-3 font-black text-black">Registrar entrada</button>
-          <button onClick={() => punch("Saída")} className="rounded-lg border border-white/20 p-3 font-black">Registrar saída</button>
-        </div>
-        <div className="mt-3 space-y-1 text-sm text-zinc-300">
-          {clock.slice(0, 10).map((c, i) => <p key={i} className="rounded bg-black p-2">{c}</p>)}
-          {clock.length === 0 && <p className="text-zinc-400">Nenhum registro neste celular ainda.</p>}
-        </div>
-      </Card>
-      <Card title="Pedir troca de horário / folga" icon={MessageCircle}>
-        <textarea value={request} onChange={(e) => setRequest(e.target.value)} rows={3}
-          placeholder="Ex.: Preciso trocar a aula de sexta 19h com outro professor."
-          className="w-full rounded-lg border border-white/15 bg-black p-3" />
-        <button onClick={() => void sendRequest()} disabled={!request.trim()}
-          className="mt-3 w-full rounded-xl bg-[#facc15] p-3 font-black text-black disabled:opacity-50">
-          Enviar para o administrador
-        </button>
-      </Card>
-    </div>
-  );
-}
-
-function PagamentoSection({ me, attendance, onBack }: any) {
-  const month = todayISO().slice(0, 7);
-  const mine = attendance.filter((a: any) => a.source === "professor_app" && a.allowed && a.occurred_at.slice(0, 7) === month);
-  const aulas = new Set(mine.map((a: any) => `${a.reason}|${a.occurred_at.slice(0, 10)}`)).size;
-  const presentes = mine.length;
-  const alunosUnicos = new Set(mine.map((a: any) => a.student_id)).size;
-  return (
-    <div className="space-y-4">
-      <BackButton onBack={onBack} title="Meu pagamento" />
-      <Card title={`Resumo de ${new Date().toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}`} icon={BadgeCheck}>
-        <div className="grid grid-cols-3 gap-2 text-center">
-          {[[aulas, "aulas dadas"], [presentes, "presenças"], [alunosUnicos, "alunos"]].map(([value, label]) => (
-            <div key={label as string} className="rounded-lg bg-black p-3">
-              <p className="text-3xl font-black text-[#facc15]">{value}</p>
-              <p className="text-xs text-zinc-400">{label}</p>
-            </div>
-          ))}
-        </div>
-        <p className="mt-3 text-sm text-zinc-400">
-          Contagem das presenças que você marcou nas suas aulas, {me.name.split(" ")[0]}.
-          O valor da comissão por aula/aluno presente é definido pelo administrador e fechado com ele no fim do mês —
-          aqui você acompanha a contagem, sem ver nenhum outro número da academia.
-        </p>
-      </Card>
-    </div>
-  );
-}
