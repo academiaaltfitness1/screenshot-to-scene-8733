@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { estaNaHora, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
+import { estaNaHora, horariosDoPreset, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
 
 // 19/12/2026 é sábado, 20/12 domingo, 21/12 segunda (conferido no calendário).
 const bomDiaSemana = { daily: true, time: "06:30", days: [1, 2, 3, 4, 5] };
-const fechamentoSemana = { daily: true, time: "22:45", days: [1, 2, 3, 4, 5] };
+const fechamentoSemana = { daily: true, time: "22:45", days: [1, 2, 3, 4, 5], repeatAfterMinutes: [5, 10] };
+const encerramentoSemana = { daily: true, time: "23:00", days: [1, 2, 3, 4, 5] };
 const bomDiaSabado = { daily: true, time: "08:30", days: [6] };
-const fechamentoSabado = { daily: true, time: "13:45", days: [6] };
+const fechamentoSabado = { daily: true, time: "13:45", days: [6], repeatAfterMinutes: [5, 10] };
+const encerramentoSabado = { daily: true, time: "14:00", days: [6] };
 
 describe("mensagens por dia da semana", () => {
   test("sábado: bom dia 8:30 e fechamento 13:45 tocam; os da semana, não", () => {
@@ -37,6 +39,31 @@ describe("mensagens por dia da semana", () => {
   test("mensagem antiga sem dias continua todo dia; sem nenhum dia, nunca", () => {
     expect(tocaNoDia({ daily: true, time: "10:00" }, 6)).toBe(true);
     expect(tocaNoDia({ daily: true, time: "10:00", days: [] }, 6)).toBe(false);
+  });
+
+  test("fechamento repete de 5 em 5 minutos e encerra no horário de fechar", () => {
+    // Segunda: aviso 22:45, repete 22:50 e 22:55, encerramento 23:00.
+    for (const [h, m] of [[22, 45], [22, 50], [22, 55]] as const) {
+      expect(estaNaHora(fechamentoSemana, new Date(2026, 11, 21, h, m))).toBe(true);
+    }
+    expect(estaNaHora(fechamentoSemana, new Date(2026, 11, 21, 23, 0))).toBe(false);
+    expect(estaNaHora(encerramentoSemana, new Date(2026, 11, 21, 23, 0))).toBe(true);
+    // Sábado: aviso 13:45, repete 13:50 e 13:55, encerramento 14:00.
+    for (const [h, m] of [[13, 45], [13, 50], [13, 55]] as const) {
+      expect(estaNaHora(fechamentoSabado, new Date(2026, 11, 19, h, m))).toBe(true);
+    }
+    expect(estaNaHora(fechamentoSabado, new Date(2026, 11, 19, 14, 0))).toBe(false);
+    expect(estaNaHora(encerramentoSabado, new Date(2026, 11, 19, 14, 0))).toBe(true);
+    // Repetição não vaza para o outro dia nem para o domingo.
+    expect(estaNaHora(fechamentoSemana, new Date(2026, 11, 19, 22, 50))).toBe(false);
+    expect(estaNaHora(fechamentoSabado, new Date(2026, 11, 21, 13, 50))).toBe(false);
+    expect(estaNaHora(encerramentoSemana, new Date(2026, 11, 20, 23, 0))).toBe(false);
+    expect(estaNaHora(encerramentoSabado, new Date(2026, 11, 20, 14, 0))).toBe(false);
+    // Horários mostrados na tela acompanham o horário do aviso.
+    expect(horariosDoPreset(fechamentoSemana)).toEqual(["22:45", "22:50", "22:55"]);
+    expect(horariosDoPreset(fechamentoSabado)).toEqual(["13:45", "13:50", "13:55"]);
+    expect(horariosDoPreset({ ...fechamentoSemana, time: "22:40" })).toEqual(["22:40", "22:45", "22:50"]);
+    expect(horariosDoPreset(encerramentoSemana)).toEqual(["23:00"]);
   });
 
   test("rótulo dos dias para a tela", () => {

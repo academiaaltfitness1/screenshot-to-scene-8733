@@ -9,12 +9,21 @@
  * Assim o fechamento de sábado (13:45, bom final de semana) nunca toca
  * na semana, e o de segunda a sexta (22:45) nunca toca no sábado.
  * Mensagem antiga, sem `days`, continua tocando todo dia como antes.
+ *
+ * Repetições do fechamento: o mesmo aviso toca de novo 5 e 10 minutos
+ * depois do horário dele (semana 22:45, 22:50 e 22:55; sábado 13:45,
+ * 13:50 e 13:55), porque às vezes o pessoal esquece e continua
+ * treinando. A mensagem de encerramento das 23:00/14:00 é outra, com
+ * texto próprio. Se Ademar mudar o horário do aviso, as repetições
+ * acompanham (são minutos depois dele, não horários soltos).
  */
 export type ScheduledPreset = {
   daily: boolean;
   time: string;
   /** Dias da semana em que toca: 0=domingo ... 6=sábado. Sem a lista, todo dia. */
   days?: number[];
+  /** Repete a mesma mensagem estes minutos depois do horário (ex.: [5, 10]). */
+  repeatAfterMinutes?: number[];
 };
 
 export const DIAS_SEMANA = [
@@ -36,11 +45,44 @@ export function tocaNoDia(preset: ScheduledPreset, diaDaSemana: number): boolean
   return preset.days.includes(diaDaSemana);
 }
 
-/** Está na hora de anunciar esta mensagem agora? */
+function minutosDoHorario(time: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(time.trim());
+  if (!m) return null;
+  const total = Number(m[1]) * 60 + Number(m[2]);
+  return total >= 0 && total < 24 * 60 ? total : null;
+}
+
+function formataMinutos(total: number): string {
+  const t = ((total % (24 * 60)) + 24 * 60) % (24 * 60);
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
+
+/** Horários em que a mensagem toca: o dela e cada repetição (ex.: 22:45, 22:50, 22:55). */
+export function horariosDoPreset(preset: ScheduledPreset): string[] {
+  const base = minutosDoHorario(preset.time || "");
+  if (base == null) return preset.time ? [preset.time] : [];
+  const offsets = [0, ...(preset.repeatAfterMinutes ?? [])]
+    .filter((n) => Number.isFinite(n) && n >= 0)
+    .sort((a, b) => a - b);
+  return [...new Set(offsets.map((n) => formataMinutos(base + n)))];
+}
+
+/** Está na hora de anunciar esta mensagem agora? Vale para o horário e para cada repetição. */
 export function estaNaHora(preset: ScheduledPreset, agora: Date): boolean {
   if (!preset.daily || !preset.time) return false;
+  const base = minutosDoHorario(preset.time);
+  if (base == null) return false;
   const hhmm = `${String(agora.getHours()).padStart(2, "0")}:${String(agora.getMinutes()).padStart(2, "0")}`;
-  return preset.time === hhmm && tocaNoDia(preset, agora.getDay());
+  const offsets = [0, ...(preset.repeatAfterMinutes ?? [])].filter(
+    (n) => Number.isFinite(n) && n >= 0,
+  );
+  return offsets.some((offset) => {
+    const total = base + offset;
+    if (formataMinutos(total) !== hhmm) return false;
+    // Repetição que passa da meia-noite pertence ao dia do horário base.
+    const diaDoHorarioBase = (agora.getDay() - Math.floor(total / (24 * 60)) + 7) % 7;
+    return tocaNoDia(preset, diaDoHorarioBase);
+  });
 }
 
 /** Texto curto dos dias para mostrar na tela: "segunda a sexta", "sábado", "todo dia". */

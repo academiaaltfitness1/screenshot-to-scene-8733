@@ -7,8 +7,8 @@ import { synthesizeSpeech } from "@/lib/tts.functions";
 import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
-import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio } from "@/assets/vozes";
-import { DIAS_SEMANA, estaNaHora, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
+import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio, encerramentoSemanaAudio, encerramentoSabadoAudio } from "@/assets/vozes";
+import { DIAS_SEMANA, estaNaHora, horariosDoPreset, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentGain: GainNode | null = null;
@@ -110,6 +110,9 @@ const VOZ1_GRAVADA: Record<string, string> = {
   "fechamento-sabado": fechamentoSabadoAudio,
   // Crianças na sala de musculação: gravação da voz 1, igual às outras.
   "criancas-musculacao": criancasAudio,
+  // Encerramento do expediente: gravação da voz 1, igual às outras prontas.
+  encerramento: encerramentoSemanaAudio,
+  "encerramento-sabado": encerramentoSabadoAudio,
 };
 export function stopGymVoice() {
   voiceGeneration++;
@@ -163,6 +166,8 @@ type Preset = {
   auto?: boolean;
   /** Dias da semana do horário fixo: 0=domingo ... 6=sábado. Sem a lista, todo dia. */
   days?: number[];
+  /** Repete a mesma mensagem estes minutos depois do horário (fechamento: [5, 10]). */
+  repeatAfterMinutes?: number[];
 };
 type Config = {
   presets: Preset[];
@@ -207,6 +212,17 @@ const DEFAULTS: Config = {
       time: "22:45",
       daily: true,
       days: [1, 2, 3, 4, 5],
+      // Repete o mesmo aviso às 22:50 e 22:55; às 23:00 toca o encerramento.
+      repeatAfterMinutes: [5, 10],
+      auto: false,
+    },
+    {
+      id: "encerramento",
+      title: "Encerramento do expediente (segunda a sexta)",
+      text: "Atenção: encerramos nosso expediente por hoje. A Academia ALT FITNESS agradece a presença de todos e deseja uma ótima noite. Até amanhã!",
+      time: "23:00",
+      daily: true,
+      days: [1, 2, 3, 4, 5],
       auto: false,
     },
     {
@@ -223,6 +239,17 @@ const DEFAULTS: Config = {
       title: "Aviso de fechamento (sábado)",
       text: "Atenção, alunos da álti fitness: faltam quinze minutos para fecharmos. Finalizem o treino com calma e guardem os equipamentos. Obrigada pela presença de hoje e um bom final de semana a todos!",
       time: "13:45",
+      daily: true,
+      days: [6],
+      // Repete o mesmo aviso às 13:50 e 13:55; às 14:00 toca o encerramento.
+      repeatAfterMinutes: [5, 10],
+      auto: false,
+    },
+    {
+      id: "encerramento-sabado",
+      title: "Encerramento do expediente (sábado)",
+      text: "Atenção: encerramos nosso expediente por hoje. A Academia ALT FITNESS agradece a presença de todos e deseja um ótimo final de semana. Até segunda!",
+      time: "14:00",
       daily: true,
       days: [6],
       auto: false,
@@ -269,13 +296,21 @@ const STORAGE_KEY = "alt-gym-messages-v1";
 function mergeConfig(parsed: Partial<Config> | null | undefined): Config {
   if (!parsed || !Array.isArray(parsed.presets)) return DEFAULTS;
   const presets = parsed.presets.map((preset) => {
-    if (preset.id !== "fechamento") return preset;
+    // Fechamento que já estava salvo ganha as repetições de 5 em 5
+    // minutos sem perder texto, horário, dias nem marcações. Se Ademar
+    // desmarcar a caixinha, fica [] guardado e não volta sozinho.
+    const comRepeticao =
+      (preset.id === "fechamento" || preset.id === "fechamento-sabado") &&
+      !Array.isArray(preset.repeatAfterMinutes)
+        ? { ...preset, repeatAfterMinutes: [5, 10] }
+        : preset;
+    if (comRepeticao.id !== "fechamento") return comRepeticao;
     return {
-      ...preset,
-      days: Array.isArray(preset.days) ? preset.days : [1, 2, 3, 4, 5],
-      time: preset.time || "22:45",
-      daily: preset.time ? preset.daily : true,
-      auto: preset.auto ?? false,
+      ...comRepeticao,
+      days: Array.isArray(comRepeticao.days) ? comRepeticao.days : [1, 2, 3, 4, 5],
+      time: comRepeticao.time || "22:45",
+      daily: comRepeticao.time ? comRepeticao.daily : true,
+      auto: comRepeticao.auto ?? false,
     };
   });
   for (const d of DEFAULTS.presets) if (!presets.some((x) => x.id === d.id)) presets.push(d);
@@ -878,6 +913,14 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                     <input type="checkbox" checked={preset.auto ?? preset.id !== "fechamento"} onChange={(e) => updatePreset(preset.id, { auto: e.target.checked })} />
                     No anúncio automático
                   </label>
+                  <label className="flex items-center gap-1 text-xs font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={(preset.repeatAfterMinutes ?? []).includes(5) && (preset.repeatAfterMinutes ?? []).includes(10)}
+                      onChange={(e) => updatePreset(preset.id, { repeatAfterMinutes: e.target.checked ? [5, 10] : [] })}
+                    />
+                    Repetir de 5 em 5 minutos (2 vezes)
+                  </label>
                   <Input type="time" className="h-8 w-28" value={preset.time} onChange={(e) => updatePreset(preset.id, { time: e.target.value, daily: true })} />
                   <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfig((c) => ({ ...c, presets: c.presets.filter((p) => p.id !== preset.id) }))}>
                     <Trash2 /> Apagar
@@ -907,7 +950,9 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                   })}
                   <span className="text-muted-foreground">
                     {preset.daily && preset.time
-                      ? `Toca ${rotuloDias(preset)} às ${preset.time}.`
+                      ? horariosDoPreset(preset).length > 1
+                        ? `Toca ${rotuloDias(preset)} às ${horariosDoPreset(preset)[0]} e repete às ${horariosDoPreset(preset).slice(1).join(" e ")}.`
+                        : `Toca ${rotuloDias(preset)} às ${preset.time}.`
                       : `Dias marcados: ${rotuloDias(preset)}.`}
                   </span>
                 </div>
