@@ -11,7 +11,7 @@ import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { clickVoiceButton, closeOpenVoiceScreens, handleVoiceOnScreen, type VoiceScreenResult } from "@/lib/voice-dom";
 import { openStudentScreen } from "@/lib/tela-aluno";
 import { applyGymVoiceVolumeCommand } from "@/components/app/GymMessages";
-import { onSyncEvent, sendSyncEvent, startAdminSync } from "@/lib/admin-sync";
+import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync } from "@/lib/admin-sync";
 import { useStaff } from "@/hooks/use-staff";
 
 // Agente de voz do administrador, SEM tela preta: uma barrinha flutuante
@@ -89,6 +89,10 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
   // aparelho abre/preenche a mesma tela no outro ao mesmo tempo.
   const mirroringRef = useRef(false);
   const seenMirrorRef = useRef<Set<string>>(new Set());
+  // Confirmação do espelho: comando final sem ack em 5s avisa na barrinha
+  // que o outro aparelho não confirmou (recepção fechada/desligada), em
+  // vez de fingir que espelhou.
+  const pendingMirrorRef = useRef<Map<string, number>>(new Map());
   const handleRef = useRef<(text: string, fromInterim?: boolean, mirror?: boolean) => Promise<void>>(
     async () => undefined,
   );
@@ -100,11 +104,20 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       if (sessionStorage.getItem("alt-monitor-aluno") === "1") return;
     } catch { /* segue */ }
     startAdminSync();
-    sendSyncEvent("voice-screen", {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      text,
-      interim,
-    });
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const payload = { id, text, interim };
+    // Canal ainda conectando/reconectando: não perde o comando no vazio,
+    // espera o canal e reenvia (era um caminho do espelho não chegar).
+    if (!sendSyncEvent("voice-screen", payload)) {
+      void sendSyncEventAsync("voice-screen", payload);
+    }
+    if (!interim) {
+      const timer = window.setTimeout(() => {
+        pendingMirrorRef.current.delete(id);
+        setStatus("O outro aparelho não confirmou o espelho. Confira se o ALT está aberto na recepção.");
+      }, 5000);
+      pendingMirrorRef.current.set(id, timer);
+    }
   }
 
   useEffect(() => {
@@ -123,10 +136,21 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       }
       // Executa igual aqui, sem reenviar (sem eco) e sem ação em dobro:
       // salvar/catraca/anúncio/excluir são barrados dentro do handle.
+      // A barrinha abre aqui também, igual à do aparelho que falou.
+      window.dispatchEvent(new CustomEvent("alt-voice-mirror-open"));
       if (payload["interim"]) handleInterimRef.current(text, true);
       else void handleRef.current(text, false, true);
+      sendSyncEvent("voice-screen-ack", { id });
     });
-    return off;
+    const offAck = onSyncEvent("voice-screen-ack", (payload) => {
+      const id = String(payload["id"] ?? "");
+      const timer = pendingMirrorRef.current.get(id);
+      if (timer == null) return;
+      window.clearTimeout(timer);
+      pendingMirrorRef.current.delete(id);
+      setStatus("Espelhado no outro aparelho.");
+    });
+    return () => { off(); offAck(); };
   }, []);
 
   // Cadastro salvo/cancelado na tela: o agente volta ao modo geral.
@@ -167,8 +191,10 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     }
   }, [open]);
 
-  if (!open) return null;
-
+  // SEM retorno antecipado aqui: com a barrinha fechada na recepção, o
+  // espelho do celular caía nas funções vazias iniciais e nenhuma tela
+  // abria lá. As funções abaixo precisam existir sempre; só a barrinha
+  // visual espera o "open", lá no fim.
   const show = (t: string, r: ResultRow[]) => {
     setTitle(t);
     setRows(r);
@@ -719,6 +745,8 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       setBusy(false);
     }
   }
+
+  if (!open) return null;
 
   return (
     <div

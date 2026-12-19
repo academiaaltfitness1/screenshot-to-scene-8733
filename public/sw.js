@@ -2,7 +2,7 @@
 // cache separados (?app=principal|professor|aluno). Um aplicativo nunca
 // serve a tela nem os arquivos guardados do outro.
 const APP = new URL(self.location.href).searchParams.get("app") || "principal";
-const VERSION = "v10";
+const VERSION = "v11";
 const CACHE = `alt-${APP}-${VERSION}`;
 const SHELL = APP === "principal" ? "/" : `/${APP}`;
 
@@ -44,7 +44,13 @@ self.addEventListener("fetch", (e) => {
 
   if (request.mode === "navigate") {
     e.respondWith(
-      fetch(request).then((res) => {
+      fetch(request).then(async (res) => {
+        if (!res.ok) {
+          // Servidor devolveu erro: a cópia guardada abre melhor que a
+          // tela de erro presa no "Tentar novamente".
+          const cache = await caches.open(CACHE);
+          return (await cache.match(request)) || (await cache.match(SHELL)) || res;
+        }
         if (res.ok) {
           const copy = res.clone();
           caches.open(CACHE).then(async (c) => {
@@ -71,6 +77,10 @@ self.addEventListener("fetch", (e) => {
       const hit = await cache.match(request);
       const network = fetch(request).then((res) => {
         if (res.ok && res.type === "basic") void cache.put(request, res.clone()).catch(() => undefined);
+        // Arquivo da versão anterior que não existe mais: erro limpo para
+        // o aplicativo recarregar na versão nova, nunca HTML de erro no
+        // lugar de script/estilo.
+        if (!res.ok && url.pathname.startsWith("/assets/")) return new Response("", { status: 504 });
         return res;
       });
       if (hit && url.pathname.startsWith("/assets/")) {

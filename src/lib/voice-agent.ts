@@ -241,11 +241,11 @@ export function parseVoiceFormCommand(raw: string): VoiceFormCommand | null {
     if (label) return { kind: "clicar-botao", label };
   }
 
-  const clear = plain.match(/^(?:apague|apaga|apagar|limpa|limpar|remove|remover) (?:o |a )?(nome|whatsapp|telefone|celular|cpf|rg|e-?mail|endereco|rua|referencia|nascimento|data de nascimento)$/);
+  const clear = plain.match(/^(?:apague|apaga|apagar|limpa|limpar|remove|remover) (?:o |a )?(nome|whatsapp|telefone|celular|cpf|rg|e-?mail|endereco|rua|numero|bairro|cidade|cep|referencia|nascimento|data de nascimento)$/);
   if (clear) {
     const map: Record<string, "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference" | "birth_date"> = {
       nome: "name", whatsapp: "whatsapp", telefone: "whatsapp", celular: "whatsapp", nascimento: "birth_date", "data de nascimento": "birth_date",
-      cpf: "cpf", rg: "rg", email: "email", "e-mail": "email", endereco: "address", rua: "address", referencia: "reference",
+      cpf: "cpf", rg: "rg", email: "email", "e-mail": "email", endereco: "address", rua: "address", numero: "address", bairro: "address", cidade: "address", cep: "address", referencia: "reference",
     };
     return { kind: "apagar-campo", field: map[clear[1]] };
   }
@@ -379,7 +379,14 @@ export function parseVoiceStudentRegistration(raw: string): VoiceStudentDraft {
   if (reference) draft.reference = titleCase(reference);
 
   if (street) draft.street = titleCase(street);
-  if (number) draft.number = spokenDigits(number) || number;
+  if (number) {
+    // "número cento e vinte e três" é 123, "mil cento e setenta e um" é
+    // 1171; dígito a dígito ("um dois três") continua 123 pelo outro caminho.
+    const byExtenso = /\b(cem|cento|mil|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos)\b/i.test(number)
+      ? spokenNumber(number)
+      : null;
+    draft.number = byExtenso != null ? String(byExtenso) : spokenDigits(number) || number;
+  }
   if (district) draft.district = titleCase(district);
   if (city) draft.city = titleCase(city);
   if (state) draft.state = state.trim().toUpperCase().slice(0, 2);
@@ -782,7 +789,10 @@ const SEGMENT_LABELS: { field: VoiceStudentField; part?: VoiceAddressPart; re: R
   { field: "rg", re: /\brg\b/gi },
   { field: "address", part: "district", re: /\bbairro\b/gi },
   { field: "address", part: "city", re: /\bcidade\b/gi },
+  { field: "address", part: "state", re: /\bestado\b|\buf\b/gi },
   { field: "address", part: "zip", re: /\bcep\b/gi },
+  { field: "address", part: "number", re: /\bn[úu]mero\b/gi },
+  { field: "address", part: "street", re: /\brua\b|\bavenida\b|\btravessa\b|\balameda\b|\bestrada\b/gi },
   { field: "address", re: /\bendere[çc]o\b/gi },
   { field: "gender", re: /\bsexo\b/gi },
 ];

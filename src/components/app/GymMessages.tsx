@@ -7,7 +7,7 @@ import { synthesizeSpeech } from "@/lib/tts.functions";
 import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
-import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio } from "@/assets/vozes";
+import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio } from "@/assets/vozes";
 import { DIAS_SEMANA, estaNaHora, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 
 let currentAudio: HTMLAudioElement | null = null;
@@ -108,6 +108,8 @@ const VOZ1_GRAVADA: Record<string, string> = {
   "bom-dia-semana": bomDiaSemanaAudio,
   "bom-dia-sabado": bomDiaSabadoAudio,
   "fechamento-sabado": fechamentoSabadoAudio,
+  // Crianças na sala de musculação: gravação da voz 1, igual às outras.
+  "criancas-musculacao": criancasAudio,
 };
 export function stopGymVoice() {
   voiceGeneration++;
@@ -229,6 +231,16 @@ const DEFAULTS: Config = {
       id: "trajes-calcados",
       title: "Trajes e calçados adequados",
       text: "Atenção! Prezados alunos: a Academia ALT FITNESS não se responsabiliza por acidentes decorrentes do uso de trajes inadequados durante a prática de atividades físicas. Orientamos que utilizem calçados e vestimentas apropriadas para garantir a segurança e o bem-estar de todos.",
+      time: "",
+      daily: false,
+      // Pronta para anunciar quando ele mandar; só entra no anúncio
+      // automático se ele marcar a caixinha.
+      auto: false,
+    },
+    {
+      id: "criancas-musculacao",
+      title: "Crianças na sala de musculação",
+      text: "Atenção: é extremamente proibido crianças na sala de musculação. Cuide do seu bem maior, evite acidentes. A Academia ALT FITNESS agradece a sua compreensão.",
       time: "",
       daily: false,
       // Pronta para anunciar quando ele mandar; só entra no anúncio

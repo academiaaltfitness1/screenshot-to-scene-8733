@@ -15,6 +15,7 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { supabaseForApp } from "@/lib/supabase-app";
 import { appFromPathname } from "@/lib/app-identity";
 import { isStaleChunkError } from "@/lib/chunk-error";
+import { registerAppServiceWorker } from "@/lib/service-worker";
 import { Toaster } from "@/components/ui/sonner";
 
 function appHomeHref(): string {
@@ -43,32 +44,61 @@ function NotFoundComponent() {
   );
 }
 
+/** Recuperação de verdade do aplicativo instalado: apaga a cópia guardada
+ *  DESTE aplicativo (aluno/professor/principal separados), procura a
+ *  versão nova e recarrega. Sessão de login não é apagada. */
+async function recoverInstalledApp() {
+  const app = appFromPathname(window.location.pathname);
+  try {
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((k) => k.startsWith(`alt-${app}-`) || k.startsWith("alt-fitness-"))
+          .map((k) => caches.delete(k)),
+      );
+    }
+    const registration = await navigator.serviceWorker?.getRegistration(
+      app === "principal" ? "/" : `/${app}`,
+    );
+    await registration?.update().catch(() => undefined);
+  } catch { /* recarrega mesmo assim */ }
+  window.location.reload();
+}
+
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
   const staleChunk = isStaleChunkError(error);
+  const app = typeof window === "undefined" ? "principal" : appFromPathname(window.location.pathname);
   useEffect(() => {
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
-    if (!staleChunk || typeof window === "undefined") return;
-    const app = appFromPathname(window.location.pathname);
-    const guardKey = `alt-chunk-reload-${app}`;
+    if (typeof window === "undefined") return;
+    // Pedaço antigo depois de publicar, ou qualquer falha abrindo o ALT
+    // Aluno/Professor instalado: recupera sozinho uma vez, limpando a
+    // cópia guardada daquele aplicativo. Sem isso ele ficava preso no
+    // "Tentar novamente" abrindo a mesma cópia quebrada.
+    if (!staleChunk && app === "principal") return;
+    const guardKey = `alt-error-recover-${app}`;
     try {
-      const last = Number(sessionStorage.getItem(guardKey) ?? 0);
-      if (Date.now() - last < 60_000) return;
-      sessionStorage.setItem(guardKey, String(Date.now()));
-    } catch { /* sem armazenamento */ }
-    window.location.reload();
-  }, [error, staleChunk]);
+      const last = Number(localStorage.getItem(guardKey) ?? 0);
+      if (Date.now() - last < 5 * 60_000) return;
+      localStorage.setItem(guardKey, String(Date.now()));
+    } catch { /* sem armazenamento: tenta uma vez nesta abertura */ }
+    void recoverInstalledApp();
+  }, [error, staleChunk, app]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">Esta página não carregou</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{staleChunk ? "Atualizando o aplicativo para a versão nova…" : "Algo deu errado. Tente novamente ou volte ao aplicativo."}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{staleChunk || app !== "principal" ? "Atualizando o aplicativo para a versão nova…" : "Algo deu errado. Tente novamente ou volte ao aplicativo."}</p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
-              if (staleChunk) { window.location.reload(); return; }
+              // Tentar de verdade: limpa a cópia guardada deste aplicativo
+              // e recarrega na versão nova, sem apagar o login.
+              if (staleChunk || app !== "principal") { void recoverInstalledApp(); return; }
               router.invalidate();
               reset();
             }}
@@ -140,6 +170,9 @@ function RootComponent() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const app = appFromPathname(pathname);
   const previousApp = useRef(app);
+  // Procura versão nova já na abertura, antes da tela do aplicativo: se a
+  // tela do aluno falhar ao carregar, a atualização não depende dela.
+  useEffect(() => { registerAppServiceWorker(app); }, [app]);
   useEffect(() => {
     if (previousApp.current !== app) {
       previousApp.current = app;

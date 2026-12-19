@@ -36,7 +36,7 @@ function StudentPortal() {
   const [showQr, setShowQr] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
   useEffect(() => { try { setPhoto(localStorage.getItem("alt-aluno-foto")); } catch {} }, []);
-  const { data: profile, isLoading: profileLoading, isError: profileError } = useQuery({
+  const { data: profile, isLoading: profileLoading, isError: profileError, refetch: refetchProfile } = useQuery({
     queryKey: ["student-portal-profile"],
     enabled: signedIn,
     queryFn: async () => {
@@ -197,7 +197,10 @@ function StudentPortal() {
       <div>
         <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-24 w-24 object-contain" />
         <p className="mt-3 font-bold text-zinc-300">Não foi possível carregar seu cadastro. Feche e abra o aplicativo ou procure a recepção.</p>
-        <button onClick={logout} className="mt-4 rounded-lg bg-[#facc15] px-4 py-2 font-black text-black">Deslogar</button>
+        <div className="mt-4 flex justify-center gap-2">
+          <button onClick={() => void refetchProfile()} className="rounded-lg bg-[#facc15] px-4 py-2 font-black text-black">Tentar novamente</button>
+          <button onClick={logout} className="rounded-lg border border-white/30 px-4 py-2 font-black text-white">Deslogar</button>
+        </div>
       </div>
     </main>
   );

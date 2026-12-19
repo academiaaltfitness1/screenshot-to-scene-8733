@@ -41,6 +41,10 @@ import {
   type VoiceStudentField,
 } from "@/lib/voice-agent";
 import { clickVoiceButton, handleVoiceOnScreen, voiceScreenMatches } from "@/lib/voice-dom";
+import {
+  ageFromBirthDate, composeStudentAddress, composeStudentNotes, parseStudentFicha,
+  type StudentFichaParts,
+} from "@/lib/student-ficha";
 
 export const Route = createFileRoute("/_authenticated/alunos")({
   validateSearch: z.object({ id: z.string().optional(), enroll: z.boolean().optional() }),
@@ -477,6 +481,31 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
   // Professor nunca lanca pagamento, mesmo se o modulo estiver marcado.
   const canFinance = can("receber") && !professor;
   const [f, setF] = useState<Partial<Student>>(student as Partial<Student>);
+  // Ficha física de matrícula: RG, endereço, número, bairro, cidade, CEP e
+  // ponto de referência aparecem campo a campo, como no papel. Por baixo,
+  // RG/referência moram nas observações e o endereço numa coluna só
+  // (sem coluna nova: migração via Git não implanta na sincronização).
+  const [ficha, setFicha] = useState<StudentFichaParts>(() =>
+    parseStudentFicha((student as Partial<Student>).address, (student as Partial<Student>).notes),
+  );
+  const setFichaField = (k: keyof StudentFichaParts, v: string) =>
+    setFicha((prev) => ({ ...prev, [k]: v }));
+  // Plano e vencimento da ficha vêm da matrícula ativa (aba Matrícula e
+  // Pagamentos continuam sendo onde renova e controla pagamento).
+  const { data: fichaEnrollments = [] } = useQuery({
+    queryKey: ["student-enrollments-dialog", f.id],
+    enabled: !!f.id,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("enrollments").select("*").eq("student_id", f.id!)
+        .order("created_at", { ascending: false }).limit(30);
+      if (error) throw error;
+      return data;
+    },
+  });
+  const fichaActive = fichaEnrollments.find((e) => e.status === "ativa") ?? fichaEnrollments[0];
+  const fichaValidUntil = fichaActive?.end_date ?? (student as Overview).valid_until ?? null;
+  const fichaAge = ageFromBirthDate(f.birth_date);
   // Cadastro de aluno é só aluno: professor novo é em Funcionários
   // ("Novo professor"). Só um cadastro antigo de professor feito aqui
   // continua reconhecido como professor, sem opção de trocar o tipo.
@@ -497,7 +526,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
         if (isNew) throw new Error("Professor não cadastra aluno. Fale com a recepção.");
         const { data, error } = await supabase.from("students").update({
           medical_notes: f.medical_notes || null,
-          notes: f.notes || null,
+          notes: composeStudentNotes(f.notes, ficha.rg, ficha.reference),
           photo_url: f.photo_url || null,
         }).eq("id", f.id!).select().single();
         if (error) throw error;
@@ -510,12 +539,12 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
         gender: f.gender || null,
         whatsapp: f.whatsapp || null,
         email: f.email || null,
-        address: f.address || null,
+        address: composeStudentAddress(ficha) || f.address || null,
         access_password: f.access_password || null,
         card_number: f.card_number || null,
         status: f.status ?? "ativo",
         medical_notes: f.medical_notes || null,
-        notes: (() => { const base = (f.notes ?? "").replace(PROFESSOR_MARK, "").trim(); return isProfessor ? (base ? `${PROFESSOR_MARK} ${base}` : PROFESSOR_MARK) : (base || null); })(),
+        notes: (() => { const base = (composeStudentNotes(f.notes, ficha.rg, ficha.reference) ?? "").replace(PROFESSOR_MARK, "").trim(); return isProfessor ? (base ? `${PROFESSOR_MARK} ${base}` : PROFESSOR_MARK) : (base || null); })(),
         photo_url: f.photo_url || null,
       };
       if (isNew) {
@@ -568,10 +597,20 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
   const saveRef = useRef(save);
   saveRef.current = save;
 
-  const VOICE_FIELD_ORDER: VoiceStudentField[] = [
-    "name", "cpf", "birth_date", "whatsapp", "email", "gender", "status",
-    "address", "reference", "rg", "notes", "medical_notes",
+  const VOICE_FIELD_ORDER: { field: VoiceStudentField; part?: VoiceAddressPart }[] = [
+    { field: "name" }, { field: "cpf" }, { field: "rg" }, { field: "birth_date" },
+    { field: "whatsapp" }, { field: "email" }, { field: "gender" }, { field: "status" },
+    { field: "address", part: "street" }, { field: "address", part: "number" },
+    { field: "address", part: "district" }, { field: "address", part: "city" },
+    { field: "address", part: "state" }, { field: "address", part: "zip" },
+    { field: "reference" }, { field: "notes" }, { field: "medical_notes" },
   ];
+  const voiceOrderIndex = () => {
+    const idx = VOICE_FIELD_ORDER.findIndex(
+      (e) => e.field === voiceFieldRef.current && e.part === voicePartRef.current,
+    );
+    return idx >= 0 ? idx : VOICE_FIELD_ORDER.findIndex((e) => e.field === voiceFieldRef.current);
+  };
 
   function voiceStatus(message: string) {
     window.dispatchEvent(new CustomEvent("alt-voice-status", { detail: { message } }));
@@ -585,7 +624,11 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
     setVoiceField(field);
     setTab(field === "notes" || field === "medical_notes" ? "adicionais" : field === "card_number" ? "acesso" : "dados");
     window.setTimeout(() => {
-      const el = document.querySelector<HTMLElement>(`[data-voice-field="${field}"]`);
+      const el = document.querySelector<HTMLElement>(
+        part
+          ? `[data-voice-field="${field}"][data-voice-part="${part}"]`
+          : `[data-voice-field="${field}"]`,
+      );
       if (el) {
         el.scrollIntoView({ block: "center", behavior: "smooth" });
         el.focus({ preventScroll: true });
@@ -635,6 +678,24 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       const address = composeVoiceAddress(parts);
       if (address) next.address = address;
       else if (draft.address) next.address = draft.address;
+      // Campos da ficha visíveis na tela acompanham a fala na hora.
+      setFicha((prev) => {
+        const fromAddress = !address && draft.address
+          ? parseStudentFicha(draft.address, null)
+          : null;
+        return {
+          ...prev,
+          ...(fromAddress ?? {}),
+          rg: draft.rg ?? prev.rg,
+          reference: draft.reference ?? prev.reference,
+          street: draft.street ?? fromAddress?.street ?? prev.street,
+          number: draft.number ?? fromAddress?.number ?? prev.number,
+          district: draft.district ?? fromAddress?.district ?? prev.district,
+          city: draft.city ?? fromAddress?.city ?? prev.city,
+          state: draft.state ?? fromAddress?.state ?? prev.state,
+          zip: draft.zip ?? fromAddress?.zip ?? prev.zip,
+        };
+      });
       if (draft.rg || draft.reference) {
         let notes = (prev.notes ?? "")
           .replace(/RG: [^·]+/g, "")
@@ -655,7 +716,16 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
   }
 
   function clearVoiceField(field: VoiceStudentField) {
-    if (field === "address") voicePartsRef.current = {};
+    if (field === "address") {
+      const part = voicePartRef.current;
+      if (part) delete voicePartsRef.current[part];
+      else voicePartsRef.current = {};
+      setFicha((prev) => part
+        ? { ...prev, [part]: "" }
+        : { ...prev, street: "", number: "", district: "", city: "", state: "", zip: "" });
+    }
+    if (field === "rg") setFicha((prev) => ({ ...prev, rg: "" }));
+    if (field === "reference") setFicha((prev) => ({ ...prev, reference: "" }));
     if (field === "birth_date") pendingBirthRef.current = "";
     setF((prev) => {
       const next: Partial<Student> = { ...prev };
@@ -737,9 +807,9 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       if (command.kind === "voltar") {
         // "Volta" é o par do "próximo": campo anterior, sem fechar nem
         // perder o que já foi ditado. Fechar é "cancela"/"fecha".
-        const idx = VOICE_FIELD_ORDER.indexOf(voiceFieldRef.current);
+        const idx = voiceOrderIndex();
         const prev = VOICE_FIELD_ORDER[(idx - 1 + VOICE_FIELD_ORDER.length) % VOICE_FIELD_ORDER.length];
-        focusVoiceField(prev);
+        focusVoiceField(prev.field, prev.part);
         return;
       }
       if (command.kind === "apagar-atual") {
@@ -753,9 +823,9 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
         return;
       }
       if (command.kind === "proximo-campo" || command.kind === "campo-anterior") {
-        const idx = VOICE_FIELD_ORDER.indexOf(voiceFieldRef.current);
+        const idx = voiceOrderIndex();
         const next = VOICE_FIELD_ORDER[(idx + (command.kind === "proximo-campo" ? 1 : -1) + VOICE_FIELD_ORDER.length) % VOICE_FIELD_ORDER.length];
-        focusVoiceField(next);
+        focusVoiceField(next.field, next.part);
         return;
       }
       if (command.kind === "excluir") {
@@ -935,9 +1005,10 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
           // continua valendo — as duas opções juntas.
           const el = (e.target as HTMLElement).closest?.("[data-voice-field]") as HTMLElement | null;
           const field = el?.getAttribute("data-voice-field") as VoiceStudentField | null;
-          if (field && field !== voiceFieldRef.current) {
+          const part = (el?.getAttribute("data-voice-part") || undefined) as VoiceAddressPart | undefined;
+          if (field && (field !== voiceFieldRef.current || part !== voicePartRef.current)) {
             voiceFieldRef.current = field;
-            voicePartRef.current = undefined;
+            voicePartRef.current = part;
             explicitFieldRef.current = true;
             setVoiceField(field);
           }
@@ -984,22 +1055,37 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                   <input type="file" accept="image/*" capture="user" className="hidden" onChange={(e) => e.target.files?.[0] && uploadPhoto(e.target.files[0])} />
                 </label>
               </div>
-              <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label="Nome completo" className="sm:col-span-2">
+              <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-4">
+                {/* Ficha física de matrícula, campo a campo como no papel:
+                    data, vencimento, nº matrícula e plano vêm do cadastro
+                    e da matrícula ativa; o resto ele preenche aqui. */}
+                <Field label="Data">
+                  <Input value={f.created_at ? fmtDate(f.created_at) : fmtDate(todayISO())} disabled />
+                </Field>
+                <Field label="Vencimento">
+                  <Input value={fichaValidUntil ? fmtDate(fichaValidUntil) : "Sem matrícula"} disabled />
+                </Field>
+                <Field label="Nº matrícula">
+                  <Input value={f.matricula ?? "Gerado ao salvar"} disabled />
+                </Field>
+                <Field label="Plano">
+                  <Input value={fichaActive ? `${fichaActive.modality} · ${fichaActive.plan_name}` : "Sem matrícula"} disabled title={fichaActive ? `${fichaActive.modality} · ${fichaActive.plan_name}` : undefined} />
+                </Field>
+                <Field label="Nome completo" className="sm:col-span-4">
                   <Input data-voice-field="name" value={f.name ?? ""} onChange={(e) => set("name", e.target.value)} autoFocus disabled={professor} className={voiceField === "name" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>
-                {!professor && (<Field label="CPF">
+                {!professor && (<Field label="RG" className="sm:col-span-2">
+                  <Input data-voice-field="rg" value={ficha.rg} onChange={(e) => setFichaField("rg", e.target.value)} className={voiceField === "rg" ? "ring-2 ring-[#facc15]" : undefined} />
+                </Field>)}
+                {!professor && (<Field label="CPF" className="sm:col-span-2">
                   <Input data-voice-field="cpf" value={f.cpf ?? ""} onChange={(e) => set("cpf", e.target.value)} className={voiceField === "cpf" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>)}
-                <Field label="Data de nascimento">
+                <Field label="Data de nascimento" className="sm:col-span-2">
                   <Input data-voice-field="birth_date" type="date" value={f.birth_date ?? ""} onChange={(e) => set("birth_date", e.target.value)} className={voiceField === "birth_date" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>
-                {!professor && (<Field label="WhatsApp">
-                  <Input data-voice-field="whatsapp" value={f.whatsapp ?? ""} onChange={(e) => set("whatsapp", e.target.value)} placeholder="(00) 00000-0000" className={voiceField === "whatsapp" ? "ring-2 ring-[#facc15]" : undefined} />
-                </Field>)}
-                {!professor && (<Field label="E-mail">
-                  <Input data-voice-field="email" type="email" value={f.email ?? ""} onChange={(e) => set("email", e.target.value)} className={voiceField === "email" ? "ring-2 ring-[#facc15]" : undefined} />
-                </Field>)}
+                <Field label="Idade">
+                  <Input value={fichaAge != null ? `${fichaAge} anos` : "—"} disabled />
+                </Field>
                 <Field label="Sexo">
                   <Select value={f.gender ?? ""} onValueChange={(v) => set("gender", v)}>
                     <SelectTrigger data-voice-field="gender" className={voiceField === "gender" ? "ring-2 ring-[#facc15]" : undefined}>
@@ -1012,7 +1098,36 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field label="Status">
+                {!professor && (<Field label="WhatsApp" className="sm:col-span-2">
+                  <Input data-voice-field="whatsapp" value={f.whatsapp ?? ""} onChange={(e) => set("whatsapp", e.target.value)} placeholder="(00) 00000-0000" className={voiceField === "whatsapp" ? "ring-2 ring-[#facc15]" : undefined} />
+                </Field>)}
+                {!professor && (<Field label="E-mail" className="sm:col-span-2">
+                  <Input data-voice-field="email" type="email" value={f.email ?? ""} onChange={(e) => set("email", e.target.value)} className={voiceField === "email" ? "ring-2 ring-[#facc15]" : undefined} />
+                </Field>)}
+                {!professor && (<>
+                  <Field label="Endereço" className="sm:col-span-3">
+                    <Input data-voice-field="address" data-voice-part="street" value={ficha.street} onChange={(e) => setFichaField("street", e.target.value)} placeholder="Rua, avenida…" className={voiceField === "address" ? "ring-2 ring-[#facc15]" : undefined} />
+                  </Field>
+                  <Field label="Número">
+                    <Input data-voice-field="address" data-voice-part="number" value={ficha.number} onChange={(e) => setFichaField("number", e.target.value)} className={voiceField === "address" ? "ring-2 ring-[#facc15]" : undefined} />
+                  </Field>
+                  <Field label="Bairro" className="sm:col-span-2">
+                    <Input data-voice-field="address" data-voice-part="district" value={ficha.district} onChange={(e) => setFichaField("district", e.target.value)} className={voiceField === "address" ? "ring-2 ring-[#facc15]" : undefined} />
+                  </Field>
+                  <Field label="Cidade">
+                    <Input data-voice-field="address" data-voice-part="city" value={ficha.city} onChange={(e) => setFichaField("city", e.target.value)} className={voiceField === "address" ? "ring-2 ring-[#facc15]" : undefined} />
+                  </Field>
+                  <Field label="UF">
+                    <Input data-voice-field="address" data-voice-part="state" value={ficha.state} onChange={(e) => setFichaField("state", e.target.value.toUpperCase().slice(0, 2))} maxLength={2} className={voiceField === "address" ? "ring-2 ring-[#facc15]" : undefined} />
+                  </Field>
+                  <Field label="CEP" className="sm:col-span-2">
+                    <Input data-voice-field="address" data-voice-part="zip" value={ficha.zip} onChange={(e) => setFichaField("zip", e.target.value)} placeholder="00000-000" inputMode="numeric" className={voiceField === "address" ? "ring-2 ring-[#facc15]" : undefined} />
+                  </Field>
+                  <Field label="Ponto de referência" className="sm:col-span-2">
+                    <Input data-voice-field="reference" value={ficha.reference} onChange={(e) => setFichaField("reference", e.target.value)} className={voiceField === "reference" ? "ring-2 ring-[#facc15]" : undefined} />
+                  </Field>
+                </>)}
+                <Field label="Status" className="sm:col-span-2">
                   <Select value={f.status ?? "ativo"} onValueChange={(v) => set("status", v)} disabled={professor}>
                     <SelectTrigger data-voice-field="status" className={voiceField === "status" ? "ring-2 ring-[#facc15]" : undefined}>
                       <SelectValue />
@@ -1024,9 +1139,11 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                     </SelectContent>
                   </Select>
                 </Field>
-                {!professor && (<Field label="Endereço (rua, número - bairro)" className="sm:col-span-2">
-                  <Input data-voice-field="address" value={f.address ?? ""} onChange={(e) => set("address", e.target.value)} className={voiceField === "address" ? "ring-2 ring-[#facc15]" : undefined} />
-                </Field>)}
+                {!isNew && !professor && (
+                  <p className="self-end pb-1 text-[11px] leading-tight text-muted-foreground sm:col-span-2">
+                    Controle de pagamento na aba Pagamentos; plano e vencimento, na aba Matrícula.
+                  </p>
+                )}
               </div>
             </div>
           </TabsContent>

@@ -245,6 +245,19 @@ describe("menu e tela pelo nome falado, com ou sem abre", () => {
     expect(voiceValueForField("birth_date", segments[2].value).birth_date).toBe("2006-12-18");
   });
 
+  it("ficha completa campo a campo: RG, rua, número, bairro, cidade e CEP", () => {
+    const segments = parseVoiceFieldSegments(
+      "RG um dois três quatro cinco, rua das Flores, número cento e vinte e três, " +
+        "bairro Centro, cidade Suzano, CEP zero oito seis zero zero zero zero zero",
+    );
+    expect(segments.map((x) => x.part ?? x.field)).toEqual(
+      ["rg", "street", "number", "district", "city", "zip"],
+    );
+    expect(voiceValueForField("rg", segments[0].value).rg).toBe("12345");
+    expect(voiceValueForField("address", segments[2].value, "number").number).toBe("123");
+    expect(voiceValueForField("address", segments[5].value, "zip").zip).toBe("08600000");
+  });
+
   it("e-mail falado sozinho foca o campo e-mail", () => {
     expect(parseVoiceFieldFocus("e-mail")?.field).toBe("email");
     expect(parseVoiceFieldFocus("e mail theo arroba gmail ponto com")?.field).toBe("email");

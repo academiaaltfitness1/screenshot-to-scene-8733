@@ -80,6 +80,13 @@ export function AppShell() {
   const [releasingTurnstile, setReleasingTurnstile] = useState(false);
   const [showMessages, setShowMessages] = useState(false);
   const [showVoice, setShowVoice] = useState(false);
+  // Espelho da voz: comando falado no celular do administrador abre a
+  // barrinha aqui na recepção também, com a mesma tela ao mesmo tempo.
+  useEffect(() => {
+    const onMirror = () => setShowVoice(true);
+    window.addEventListener("alt-voice-mirror-open", onMirror);
+    return () => window.removeEventListener("alt-voice-mirror-open", onMirror);
+  }, []);
   const [showMusic, setShowMusic] = useState(false);
 
   useEffect(() => { prefetchStudentScreen(); warmAgentProbe(); }, []);
