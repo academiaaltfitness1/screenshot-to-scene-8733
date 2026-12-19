@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_PLAYLISTS,
+  SEED_EXTRA_BATCH,
+  SEED_EXTRA_TRACKS,
   SEED_PLAYLISTS,
   addTrackToPlaylist,
   applyPlaylistOp,
@@ -13,6 +15,7 @@ import {
   playlistOpBody,
   playlistOpReflected,
   reconstructPlaylists,
+  rememberMusicCommand,
   removeFromQueue,
   removeTrackFromPlaylist,
   renamePlaylist,
@@ -250,5 +253,53 @@ describe("playlist sem recepção conectada (diário no banco)", () => {
     expect(shuffled.map((t) => t.id).sort()).toEqual(["a", "b", "c", "d", "e"]);
     expect(shuffled.map((t) => t.id)).not.toEqual(["a", "b", "c", "d", "e"]);
     expect(tracks.map((t) => t.id)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+});
+
+describe("mais músicas e comando do professor igual ao da recepção", () => {
+  it("playlists prontas ganharam mais rap maromba, rock pesado e eletrônico", () => {
+    for (const [playlistId, extras] of Object.entries(SEED_EXTRA_TRACKS)) {
+      const seed = SEED_PLAYLISTS.find((pl) => pl.id === playlistId)!;
+      for (const extra of extras) {
+        expect(seed.tracks.some((t) => t.id === extra.id)).toBe(true);
+      }
+      expect(extras.length).toBeGreaterThanOrEqual(8);
+    }
+  });
+
+  it("músicas novas entram em quem já tinha a playlist, sem duplicar", () => {
+    const op: PlaylistOp = {
+      v: 1, id: "extra-1", at: 1, by: "Recepção", kind: "seed-extra",
+      batch: SEED_EXTRA_BATCH, playlistId: "hip-hop-rap-maromba",
+      tracks: SEED_EXTRA_TRACKS["hip-hop-rap-maromba"],
+    };
+    const current = {
+      playlists: [{ id: "hip-hop-rap-maromba", name: "Hip hop / Rap maromba", tracks: [track("a")], updatedBy: "" }],
+      playlistsInitialized: true,
+    };
+    const once = applyPlaylistOp(current, op);
+    const twice = applyPlaylistOp(once, op);
+    const ids = twice.playlists[0].tracks.map((t) => t.id);
+    expect(ids[0]).toBe("a");
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.length).toBe(1 + SEED_EXTRA_TRACKS["hip-hop-rap-maromba"].length);
+  });
+
+  it("playlist excluída não volta por causa das músicas novas", () => {
+    const op: PlaylistOp = {
+      v: 1, id: "extra-2", at: 1, by: "Recepção", kind: "seed-extra",
+      batch: SEED_EXTRA_BATCH, playlistId: "rock-pesado-metal",
+      tracks: SEED_EXTRA_TRACKS["rock-pesado-metal"],
+    };
+    const after = applyPlaylistOp({ playlists: [], playlistsInitialized: true }, op);
+    expect(after.playlists).toEqual([]);
+  });
+
+  it("comando reenviado pelo celular executa uma vez só na recepção", () => {
+    const seen: string[] = [];
+    expect(rememberMusicCommand(seen, "cmd-1")).toBe(false);
+    expect(rememberMusicCommand(seen, "cmd-1")).toBe(true);
+    expect(rememberMusicCommand(seen, "cmd-2")).toBe(false);
+    expect(rememberMusicCommand(seen, undefined)).toBe(false);
   });
 });

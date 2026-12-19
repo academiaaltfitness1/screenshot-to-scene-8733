@@ -85,6 +85,49 @@ const seedTrack = (id: string, title: string, channel: string): MusicTrack => ({
  * playlist inteira — excluída não volta sozinha (o diário guarda a
  * exclusão e a recepção registra a entrada das prontas uma única vez).
  */
+
+/**
+ * Mais músicas dos estilos que tocam na academia (pedido de 2026-12-19:
+ * mais rap maromba, rock pesado e eletrônico). Entram nas playlists
+ * prontas de todo mundo uma vez só, pelo registro "seed-extra" do diário;
+ * quem já tinha a playlist recebe as novas sem duplicar, e playlist
+ * excluída não volta por causa delas.
+ */
+export const SEED_EXTRA_BATCH = "2026-12-19-mais-musicas";
+export const SEED_EXTRA_TRACKS: Record<string, MusicTrack[]> = {
+  "rock-pesado-metal": [
+    seedTrack("l482T0yNkeo", "AC/DC - Highway To Hell", "AC/DC"),
+    seedTrack("o1tj2zJ2Wvg", "Guns N' Roses - Welcome To The Jungle", "Guns N' Roses"),
+    seedTrack("tAGnKpE4NCI", "Metallica - Nothing Else Matters", "Metallica"),
+    seedTrack("Gd9OhYroLN0", "Linkin Park - Crawling", "Linkin Park"),
+    seedTrack("6fVE8kSM43I", "Slipknot - Duality", "Slipknot"),
+    seedTrack("StZcUAPRRac", "Rammstein - Sonne", "Rammstein"),
+    seedTrack("iywaBOMvYLI", "System Of A Down - Toxicity", "System Of A Down"),
+    seedTrack("3moLkjvhEu0", "Disturbed - Stricken", "Disturbed"),
+  ],
+  "hip-hop-rap-maromba": [
+    seedTrack("XbGs_qK2PQA", "Eminem - Rap God", "Eminem"),
+    seedTrack("YVkUvmDQ3HY", "Eminem - Without Me", "Eminem"),
+    seedTrack("SRcnnId15BA", "50 Cent - Candy Shop", "50 Cent"),
+    seedTrack("NLZRYQMLDW4", "Kendrick Lamar - DNA.", "Kendrick Lamar"),
+    seedTrack("0UjsXo9l6I8", "Jay-Z - Empire State Of Mind", "Jay-Z"),
+    seedTrack("QK8mJJJvaes", "Macklemore & Ryan Lewis - Thrift Shop", "Macklemore"),
+    seedTrack("UePtoxDhJSw", "Wiz Khalifa - Black And Yellow", "Wiz Khalifa"),
+    seedTrack("3OnnDqH6Wj8", "Flo Rida - Good Feeling", "Flo Rida"),
+    seedTrack("hHUbLv4ThOo", "Pitbull - Timber ft. Kesha", "Pitbull"),
+  ],
+  "eletronico-treino": [
+    seedTrack("6Cp6mKbRTQY", "Avicii - Hey Brother", "Avicii"),
+    seedTrack("dGghkjpNCQg", "Calvin Harris - Feel So Close", "Calvin Harris"),
+    seedTrack("1-xGerv5FOk", "Alan Walker - Alone", "Alan Walker"),
+    seedTrack("m7Bc3pLyij0", "Marshmello - Happier", "Marshmello"),
+    seedTrack("FGBhQbmPwH8", "Daft Punk - One More Time", "Daft Punk"),
+    seedTrack("yWEK4v9AVKQ", "Zedd - Stay", "Zedd"),
+    seedTrack("Pgmx7z49OEk", "Kygo - Stole The Show", "Kygo"),
+    seedTrack("RbVMiu4ubT0", "Martin Garrix - In The Name Of Love", "Martin Garrix"),
+  ],
+};
+
 export const SEED_PLAYLISTS: GymPlaylist[] = [
   {
     id: "rock-pesado-metal",
@@ -108,6 +151,7 @@ export const SEED_PLAYLISTS: GymPlaylist[] = [
       seedTrack("0qanF-91aJo", "Black Sabbath - Paranoid", "Black Sabbath"),
       seedTrack("2G5rfPISIwo", "Iron Maiden - The Trooper", "Iron Maiden"),
       seedTrack("F_6IjeprfEs", "Sepultura - Roots Bloody Roots", "Sepultura"),
+      ...SEED_EXTRA_TRACKS["rock-pesado-metal"],
     ],
   },
   {
@@ -152,6 +196,7 @@ export const SEED_PLAYLISTS: GymPlaylist[] = [
       seedTrack("5wBTdfAkqGU", "2Pac - California Love", "2Pac"),
       seedTrack("_JZom_gVfuw", "The Notorious B.I.G. - Juicy", "The Notorious B.I.G."),
       seedTrack("GtUVQei3nX4", "Snoop Dogg - Drop It Like It's Hot", "Snoop Dogg"),
+      ...SEED_EXTRA_TRACKS["hip-hop-rap-maromba"],
     ],
   },
   {
@@ -173,6 +218,7 @@ export const SEED_PLAYLISTS: GymPlaylist[] = [
       seedTrack("r7qovpFAGrQ", "Alok, Bruno Martini - Hear Me Now", "Alok"),
       seedTrack("IxxstCcJlsc", "Zedd - Clarity ft. Foxes", "Zedd"),
       seedTrack("9Sc-ir2UwGU", "Kygo - Firestone", "Kygo"),
+      ...SEED_EXTRA_TRACKS["eletronico-treino"],
     ],
   },
 ];
@@ -362,7 +408,8 @@ export type PlaylistOp =
   | { v: 1; id: string; at: number; by: string; kind: "delete"; playlistId: string }
   | { v: 1; id: string; at: number; by: string; kind: "fill"; playlistId: string; tracks: MusicTrack[] }
   | { v: 1; id: string; at: number; by: string; kind: "rename"; playlistId: string; name: string }
-  | { v: 1; id: string; at: number; by: string; kind: "seed"; playlists: GymPlaylist[] };
+  | { v: 1; id: string; at: number; by: string; kind: "seed"; playlists: GymPlaylist[] }
+  | { v: 1; id: string; at: number; by: string; kind: "seed-extra"; batch: string; playlistId: string; tracks: MusicTrack[] };
 
 export interface PlaylistsSnapshot {
   playlists: GymPlaylist[];
@@ -471,6 +518,23 @@ export function applyPlaylistOp(current: PlaylistsSnapshot, op: PlaylistOp): Pla
         playlistsInitialized: true,
       };
     }
+    case "seed-extra": {
+      // Músicas novas das playlists prontas: só completa a playlist que
+      // já existe, sem duplicar. Playlist excluída NÃO volta por isto.
+      if (!current.playlists.some((p) => p.id === op.playlistId)) {
+        return { ...current, playlistsInitialized: true };
+      }
+      return {
+        playlists: current.playlists.map((p) => {
+          if (p.id !== op.playlistId) return p;
+          const missing = (Array.isArray(op.tracks) ? op.tracks : []).filter(
+            (t) => !p.tracks.some((x) => x.id === t.id),
+          );
+          return missing.length ? { ...p, tracks: [...p.tracks, ...missing] } : p;
+        }),
+        playlistsInitialized: true,
+      };
+    }
   }
 }
 
@@ -542,5 +606,22 @@ export function playlistOpReflected(playlists: GymPlaylist[], op: PlaylistOp): b
     }
     case "seed":
       return op.playlists.every((seed) => playlists.some((p) => p.id === seed.id));
+    case "seed-extra": {
+      const playlist = playlists.find((p) => p.id === op.playlistId);
+      return !playlist || op.tracks.every((t) => playlist.tracks.some((x) => x.id === t.id));
+    }
   }
+}
+
+/**
+ * Comando de música repetido (o celular reenvia quando a confirmação
+ * demora): a recepção executa uma vez só. Sem isto, reenviar "próxima"
+ * pularia duas músicas e "tocar esta" duplicaria na fila.
+ */
+export function rememberMusicCommand(seen: string[], cmdId: string | undefined): boolean {
+  if (!cmdId) return false;
+  if (seen.includes(cmdId)) return true;
+  seen.push(cmdId);
+  if (seen.length > 100) seen.splice(0, seen.length - 100);
+  return false;
 }

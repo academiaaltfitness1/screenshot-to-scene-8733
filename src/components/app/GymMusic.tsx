@@ -12,10 +12,11 @@ import { isPhoneLike } from "@/lib/device";
 import { supabase } from "@/integrations/supabase/client";
 import { searchYoutubeVideos } from "@/lib/youtube.functions";
 import {
-  DEFAULT_PLAYLISTS, PLAYLIST_LOG_TITLE, addTrackToPlaylist, applyPlaylistOp, clampSeekTime,
+  DEFAULT_PLAYLISTS, PLAYLIST_LOG_TITLE, SEED_EXTRA_BATCH, SEED_EXTRA_TRACKS,
+  addTrackToPlaylist, applyPlaylistOp, clampSeekTime,
   createPlaylist, deletePlaylist, ensurePlaylists, formatTrackTime, mergeSeedPlaylists,
   newPlaylistOpId, parsePlaylistOp,
-  playlistOpBody, playlistOpReflected, reconstructPlaylists, removeFromQueue,
+  playlistOpBody, playlistOpReflected, reconstructPlaylists, rememberMusicCommand, removeFromQueue,
   removeTrackFromPlaylist, renamePlaylist, shuffleTracks, upcomingQueue,
   type GymPlaylist, type MusicState, type MusicTrack, type PlaylistOp,
 } from "@/lib/gym-music";
@@ -48,7 +49,7 @@ export type { MusicTrack };
 // abaixa um pouquinho e volta, igual ao combinado.
 
 
-type MusicCommand =
+type MusicCommandBody =
   | { action: "play" | "pause" | "next" | "prev"; by: string }
   | { action: "volume"; volume: number; by: string }
   | { action: "play-track"; track: MusicTrack; by: string }
@@ -61,6 +62,10 @@ type MusicCommand =
   | { action: "delete-playlist"; playlistId: string; by: string; opId?: string }
   | { action: "rename-playlist"; playlistId: string; name: string; by: string; opId?: string }
   | { action: "remove-from-queue"; queueIndex: number; by: string };
+
+/** cmdId: o celular reenvia o mesmo comando se a confirmação demorar;
+ *  a recepção executa uma vez só (sem pular duas músicas). */
+type MusicCommand = MusicCommandBody & { cmdId?: string };
 
 const STATE_KEY = "alt-gym-music-v1";
 const MUSIC_LOCK_KEY = "alt-music-lock";
@@ -204,6 +209,7 @@ export function GymMusicHost() {
   // Alterações do diário da playlist já aplicadas neste computador.
   const appliedOpsRef = useRef<Set<string> | null>(null);
   const syncingPlaylistsRef = useRef(false);
+  const seenCommandsRef = useRef<string[]>([]);
 
   const loadAppliedOps = useCallback((): Set<string> => {
     if (appliedOpsRef.current) return appliedOpsRef.current;
@@ -266,6 +272,7 @@ export function GymMusicHost() {
 
   const handleCommand = useCallback(
     (cmd: MusicCommand) => {
+      if (rememberMusicCommand(seenCommandsRef.current, cmd.cmdId)) return;
       const current = stateRef.current;
       const player = playerRef.current;
       const ready = player && playerReadyRef.current;
@@ -491,6 +498,28 @@ export function GymMusicHost() {
         nextInitialized = true;
       }
 
+      // Músicas novas das playlists prontas (mais rap maromba, rock
+      // pesado e eletrônico) entram uma vez só para todo mundo, sem
+      // duplicar e sem ressuscitar playlist excluída. O registro fica
+      // no diário mesmo se já estavam lá, para música excluída depois
+      // não voltar sozinha na próxima sincronização.
+      const extraOps: PlaylistOp[] = Object.entries(SEED_EXTRA_TRACKS)
+        .filter(([playlistId]) =>
+          !ops.some(
+            (op) => op.kind === "seed-extra" && op.batch === SEED_EXTRA_BATCH && op.playlistId === playlistId,
+          ),
+        )
+        .map(([playlistId, tracks]) => ({
+          v: 1 as const, id: newPlaylistOpId(), at: Date.now(), by: "Recepção",
+          kind: "seed-extra" as const, batch: SEED_EXTRA_BATCH, playlistId, tracks,
+        }));
+      for (const extraOp of extraOps) {
+        nextPlaylists = applyPlaylistOp(
+          { playlists: nextPlaylists, playlistsInitialized: true }, extraOp,
+        ).playlists;
+      }
+      if (extraOps.length) nextInitialized = true;
+
       const changed =
         JSON.stringify(nextPlaylists) !== JSON.stringify(current.playlists) ||
         nextInitialized !== (current.playlistsInitialized ?? true);
@@ -511,7 +540,10 @@ export function GymMusicHost() {
       if (seedOp) {
         if (await insertPlaylistOp(seedOp)) markOpsApplied([seedOp.id]);
       }
-      if (seedOp || !hasSnapshot || unseen.some((op) => op.kind !== "snapshot") || confirmLocal) {
+      for (const extraOp of extraOps) {
+        if (await insertPlaylistOp(extraOp)) markOpsApplied([extraOp.id]);
+      }
+      if (seedOp || extraOps.length || !hasSnapshot || unseen.some((op) => op.kind !== "snapshot") || confirmLocal) {
         const snapshotOp: PlaylistOp = {
           v: 1,
           id: newPlaylistOpId(),
@@ -630,10 +662,14 @@ export function GymMusicHost() {
             }
           },
           onError: () => {
-            // Vídeo bloqueado/indisponível ou som barrado pelo navegador:
-            // avisa todo mundo em vez de fingir que está tocando.
+            // Música bloqueada para tocar embutida (dono do vídeo não
+            // autoriza): pula para a próxima da fila em vez de parar tudo
+            // e o professor ouvir "a recepção não confirmou". Sem próxima,
+            // avisa que barrou, sem fingir que está tocando.
             const s = stateRef.current;
-            if (s.playing) applyState({ ...s, playing: false, blocked: true });
+            if (!s.playing) return;
+            if (s.index + 1 < s.queue.length) playAt(s.queue, s.index + 1, s.updatedBy);
+            else applyState({ ...s, playing: false, blocked: true });
           },
           onStateChange: (event: any) => {
             const s = stateRef.current;
@@ -642,9 +678,14 @@ export function GymMusicHost() {
               if (s.index + 1 < s.queue.length) playAt(s.queue, s.index + 1, s.updatedBy);
               else applyState({ ...s, playing: false });
             } else if (event.data === 1 && !s.playing) {
-              applyState({ ...s, playing: true });
+              applyState({ ...s, playing: true, blocked: false });
             } else if (event.data === 2 && s.playing) {
-              applyState({ ...s, playing: false });
+              // Ao trocar de música o player emite "pausado" da anterior:
+              // só vale como pausa se for a música atual mesmo.
+              const loaded = playerRef.current?.getVideoData?.()?.video_id;
+              if (!loaded || loaded === s.queue[s.index]?.id) {
+                applyState({ ...s, playing: false });
+              }
             }
           },
         },
@@ -838,6 +879,9 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   // Estado confirmado pela recepção (não o otimista desta tela).
   const confirmedRef = useRef<MusicState | null>(null);
   const lastSeenRef = useRef(0);
+  // Quem está esperando a recepção confirmar: confere a cada estado que
+  // chega dela, sem perder uma confirmação rápida entre duas leituras.
+  const waitersRef = useRef<Set<(confirmed: MusicState) => boolean>>(new Set());
 
   useEffect(() => {
     startAdminSync();
@@ -845,6 +889,9 @@ export function GymMusicRemote({ byName }: { byName: string }) {
       if (!next) return;
       const ensured = ensurePlaylists(next);
       confirmedRef.current = ensured;
+      for (const waiter of [...waitersRef.current]) {
+        if (waiter(ensured)) waitersRef.current.delete(waiter);
+      }
       lastSeenRef.current = Date.now();
       setState(ensured);
       setLastSeenAt(lastSeenRef.current);
@@ -925,18 +972,25 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   };
 
   /** Espera a recepção confirmar a mudança no estado que volta dela. */
-  const waitConfirmed = async (
+  const waitConfirmed = (
     predicate: (confirmed: MusicState) => boolean,
     ms = 6_000,
   ): Promise<boolean> => {
-    const deadline = Date.now() + ms;
-    while (Date.now() < deadline) {
-      const confirmed = confirmedRef.current;
-      if (confirmed && predicate(confirmed)) return true;
-      await new Promise((resolve) => window.setTimeout(resolve, 200));
-    }
     const confirmed = confirmedRef.current;
-    return Boolean(confirmed && predicate(confirmed));
+    if (confirmed && predicate(confirmed)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const waiter = (next: MusicState) => {
+        if (!predicate(next)) return false;
+        window.clearTimeout(timer);
+        resolve(true);
+        return true;
+      };
+      const timer = window.setTimeout(() => {
+        waitersRef.current.delete(waiter);
+        resolve(false);
+      }, ms);
+      waitersRef.current.add(waiter);
+    });
   };
 
   /** Comando para tocar NA ACADEMIA: sem recepção conectada, avisa na
@@ -964,15 +1018,23 @@ export function GymMusicRemote({ byName }: { byName: string }) {
       warnPlayOffline();
       return;
     }
-    await send(command);
-    const ok = await waitConfirmed(predicate, 5_000);
+    // Professor e recepção iguais: se a confirmação demorar (canal
+    // oscilou no celular), reenvia o MESMO comando uma vez — a recepção
+    // reconhece o cmdId e não executa duas vezes.
+    const cmd = { ...command, cmdId: newPlaylistOpId() };
+    await send(cmd);
+    let ok = await waitConfirmed(predicate, 3_000);
+    if (!ok) {
+      await send(cmd);
+      ok = await waitConfirmed(predicate, 5_000);
+    }
     if (!ok) toast.error(errorMessage, { duration: 6000 });
   };
 
   const toggleAcademia = () => {
     const target = !state?.playing;
     if (target && !track) {
-      toast.error("Nenhuma música na fila da academia. Abra uma playlist e toque em Na academia.", { duration: 6000 });
+      toast.error("Nenhuma música na fila da academia. Abra uma playlist e toque em Na sequência ou Aleatório.", { duration: 6000 });
       return;
     }
     void sendAcademiaConfirmed(
@@ -987,7 +1049,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   const stepAcademia = (direction: "next" | "prev") => {
     const before = confirmedRef.current;
     if (!before?.queue.length) {
-      toast.error("Nenhuma música na fila da academia. Abra uma playlist e toque em Na academia.", { duration: 6000 });
+      toast.error("Nenhuma música na fila da academia. Abra uma playlist e toque em Na sequência ou Aleatório.", { duration: 6000 });
       return;
     }
     const targetIndex = before.index + (direction === "next" ? 1 : -1);
@@ -1013,7 +1075,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
 
   const warnPlayOffline = () => {
     toast.error(
-      "Para tocar na academia, a recepção precisa estar ligada: deixe o ALT aberto lá e a música ligada naquele computador. Para ouvir aqui, toque em No celular.",
+      "Para tocar na academia, a recepção precisa estar ligada: deixe o ALT aberto lá e a música ligada naquele computador. Para ouvir aqui, escolha No celular no destino, no topo.",
       { duration: 6000 },
     );
   };
@@ -1184,14 +1246,17 @@ export function GymMusicRemote({ byName }: { byName: string }) {
     toast.success("Música ligada neste computador. Agora qualquer professor troca pelo celular.");
     if (!confirmedRef.current?.queue.length) {
       const first = confirmedRef.current?.playlists[0] ?? playlists[0];
-      if (first) await playPlaylist(first);
+      if (first) await playPlaylist(first, "sequencia", "academia");
     }
   };
 
+  // Um destino só, escolhido no topo: todos os botões de tocar valem
+  // para ele. Academia e celular são players separados — pode tocar uma
+  // música na academia e outra neste celular ao mesmo tempo.
   const playPlaylist = async (
     playlist: GymPlaylist,
-    destination: "academia" | "celular" = "academia",
     order: "sequencia" | "aleatorio" = "sequencia",
+    destination: "academia" | "celular" = destino,
   ) => {
     const ordered = (tracks: MusicTrack[]) =>
       order === "aleatorio" ? shuffleTracks(tracks) : tracks;
@@ -1217,10 +1282,20 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         activePlaylistId: playlist.id,
       }));
       try {
-        await send({ action: "play-playlist", playlistId: playlist.id, queueTracks: queue, by: byName });
-        const ok = await waitConfirmed(
-          (c) => c.activePlaylistId === playlist.id && c.queue.length > 0,
+        const cmd: MusicCommand = {
+          action: "play-playlist", playlistId: playlist.id, queueTracks: queue,
+          by: byName, cmdId: newPlaylistOpId(),
+        };
+        await send(cmd);
+        let ok = await waitConfirmed(
+          (c) => c.activePlaylistId === playlist.id && c.queue.length > 0, 3_000,
         );
+        if (!ok) {
+          await send(cmd);
+          ok = await waitConfirmed(
+            (c) => c.activePlaylistId === playlist.id && c.queue.length > 0, 5_000,
+          );
+        }
         if (ok) {
           toast.success(`Tocando a playlist ${playlist.name}${orderLabel} na academia.`);
           setTab("tocando");
@@ -1272,15 +1347,19 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         playing: true,
         activePlaylistId: playlist.id,
       }));
-      await send({
+      const cmd: MusicCommand = {
         action: "play-playlist", playlistId: playlist.id, tracks: found, queueTracks: queue,
-        by: byName, opId: op.id,
-      });
-      const ok = await waitConfirmed(
-        (c) =>
-          c.activePlaylistId === playlist.id &&
-          (c.playlists.find((pl) => pl.id === playlist.id)?.tracks.length ?? 0) > 0,
-      );
+        by: byName, opId: op.id, cmdId: newPlaylistOpId(),
+      };
+      await send(cmd);
+      const filled = (c: MusicState) =>
+        c.activePlaylistId === playlist.id &&
+        (c.playlists.find((pl) => pl.id === playlist.id)?.tracks.length ?? 0) > 0;
+      let ok = await waitConfirmed(filled, 3_000);
+      if (!ok) {
+        await send(cmd);
+        ok = await waitConfirmed(filled, 5_000);
+      }
       if (ok) {
         toast.success(`Tocando a playlist ${playlist.name}${orderLabel}. As músicas ficaram guardadas nela.`);
         setTab("tocando");
@@ -1295,6 +1374,37 @@ export function GymMusicRemote({ byName }: { byName: string }) {
     } finally {
       setSearching(false);
     }
+  };
+
+  /** Toca uma música no destino escolhido no topo (academia ou celular). */
+  const playTrackDestino = (music: MusicTrack, playlistTracks?: MusicTrack[], index = 0) => {
+    if (destino === "celular") {
+      playLocalTracks(playlistTracks?.length ? playlistTracks : [music], music.title, index);
+      return;
+    }
+    void sendAcademiaConfirmed(
+      { action: "play-track", track: music, by: byName },
+      // Confirmado quando a recepção está com esta música na fila atual
+      // (tocando, ou pulando para a próxima se ela for bloqueada).
+      (c) => c.queue[c.index]?.id === music.id || (c.playing && c.updatedBy === byName),
+      "A recepção não confirmou tocar essa música na academia. Confira o ALT aberto lá.",
+    );
+  };
+
+  /** Coloca na fila do destino escolhido (academia ou este celular). */
+  const queueTrackDestino = (music: MusicTrack) => {
+    if (destino === "celular") {
+      const current = localRef.current;
+      if (!current.queue.length) {
+        playLocalTracks([music], music.title);
+        return;
+      }
+      syncLocal([...current.queue, music], current.index, current.playing, current.name);
+      toast.success("Colocada na fila deste celular.");
+      return;
+    }
+    sendAcademia({ action: "queue-track", track: music, by: byName });
+    toast.success("Colocada na fila da academia.");
   };
 
   const addToPlaylist = async (playlist: GymPlaylist, music: MusicTrack) => {
@@ -1456,6 +1566,31 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         </span>
       </div>
 
+      {/* Destino único: o professor decide onde vai tocar aqui, uma vez.
+          Todos os botões de tocar (playlist, música, busca e controles)
+          valem para este destino — sem botão repetido em cada música.
+          Pode tocar uma na academia e outra neste celular ao mesmo tempo. */}
+      <div>
+        <p className="mb-1 text-xs font-black uppercase tracking-wide text-zinc-400">
+          Onde vai tocar
+        </p>
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-white/5 p-1" role="tablist" aria-label="Onde a música vai tocar">
+          <button role="tab" aria-selected={destino === "academia"} onClick={() => setDestino("academia")}
+            className={`rounded-md px-2 py-2.5 text-sm font-black ${destino === "academia" ? "bg-[#facc15] text-black" : "text-zinc-300"}`}>
+            Na academia
+          </button>
+          <button role="tab" aria-selected={destino === "celular"} onClick={() => setDestino("celular")}
+            className={`flex items-center justify-center gap-1 rounded-md px-2 py-2.5 text-sm font-black ${destino === "celular" ? "bg-[#facc15] text-black" : "text-zinc-300"}`}>
+            <Smartphone size={15} /> No celular
+          </button>
+        </div>
+        <p className="mt-1 text-xs text-zinc-400">
+          {destino === "academia"
+            ? "Tocar, pausar, pular e volume comandam o alto-falante da academia."
+            : "Tocar aqui não para a academia: ouve outra música neste celular."}
+        </p>
+      </div>
+
       {/* Player deste celular: só aparece quando toca aqui, separado da
           academia. O contêiner fica sempre na tela para o player não cair
           ao trocar de aba. */}
@@ -1508,19 +1643,6 @@ export function GymMusicRemote({ byName }: { byName: string }) {
 
       {tab === "tocando" && (
         <div className="space-y-2">
-          {/* Controle único: escolhe o destino e os mesmos botões mandam
-              nele. Nada de dois controles competindo. */}
-          <div className="grid grid-cols-2 gap-1 rounded-lg bg-white/5 p-1" role="tablist" aria-label="Onde a música toca">
-            <button role="tab" aria-selected={destino === "academia"} onClick={() => setDestino("academia")}
-              className={`rounded-md px-2 py-2.5 text-sm font-black ${destino === "academia" ? "bg-[#facc15] text-black" : "text-zinc-300"}`}>
-              Na academia
-            </button>
-            <button role="tab" aria-selected={destino === "celular"} onClick={() => setDestino("celular")}
-              className={`flex items-center justify-center gap-1 rounded-md px-2 py-2.5 text-sm font-black ${destino === "celular" ? "bg-[#facc15] text-black" : "text-zinc-300"}`}>
-              <Smartphone size={15} /> No celular
-            </button>
-          </div>
-
           {destino === "celular" && !localQueue.length && (
             <button onClick={() => setTab("playlists")}
               className="w-full rounded-lg border border-[#facc15]/50 p-3 text-sm font-black text-[#facc15]">
@@ -1708,44 +1830,35 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             <p className="text-xs font-black uppercase tracking-wide text-zinc-400">
               Tocar esta playlist
             </p>
-            {(
-              [
-                { order: "sequencia" as const, label: "Na sequência" },
-                { order: "aleatorio" as const, label: "Aleatório" },
-              ]
-            ).map(({ order, label }) => (
-              <div key={order} className="flex items-center gap-1.5">
-                <span className="flex w-24 shrink-0 items-center gap-1 text-xs font-black text-zinc-200">
-                  {order === "aleatorio" ? (
-                    <Shuffle size={14} className="text-[#facc15]" />
-                  ) : (
-                    <Play size={14} className="text-[#facc15]" />
-                  )}
-                  {label}
-                </span>
+            <p className="text-xs text-zinc-400">
+              Toca {destino === "academia" ? "na academia" : "neste celular"}, conforme o
+              destino escolhido no topo.
+            </p>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { order: "sequencia" as const, label: "Na sequência" },
+                  { order: "aleatorio" as const, label: "Aleatório" },
+                ]
+              ).map(({ order, label }) => (
                 <button
-                  onClick={() => void playPlaylist(openPlaylist, "academia", order)}
+                  key={order}
+                  onClick={() => void playPlaylist(openPlaylist, order)}
                   disabled={searching || busy !== ""}
-                  aria-label={`Tocar playlist ${openPlaylist.name} ${label.toLowerCase()} na academia`}
-                  className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-[#facc15] px-2 py-2 text-xs font-black text-black disabled:opacity-50"
+                  aria-label={`Tocar playlist ${openPlaylist.name} ${label.toLowerCase()} ${destino === "academia" ? "na academia" : "neste celular"}`}
+                  className="flex items-center justify-center gap-1 rounded-lg bg-[#facc15] px-2 py-2.5 text-sm font-black text-black disabled:opacity-50"
                 >
                   {busy === `play-${openPlaylist.id}` ? (
-                    <Loader2 className="animate-spin" size={14} />
+                    <Loader2 className="animate-spin" size={15} />
+                  ) : order === "aleatorio" ? (
+                    <Shuffle size={15} />
                   ) : (
-                    <Play size={14} />
+                    <Play size={15} />
                   )}
-                  Na academia
+                  {label}
                 </button>
-                <button
-                  onClick={() => void playPlaylist(openPlaylist, "celular", order)}
-                  disabled={searching || busy !== ""}
-                  aria-label={`Tocar playlist ${openPlaylist.name} ${label.toLowerCase()} neste celular`}
-                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[#facc15]/60 px-2 py-2 text-xs font-black text-[#facc15] disabled:opacity-50"
-                >
-                  <Smartphone size={14} /> No celular
-                </button>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
 
           <button
@@ -1793,22 +1906,11 @@ export function GymMusicRemote({ byName }: { byName: string }) {
                     </span>
                   </span>
                   <button
-                    aria-label={`Tocar na academia: ${music.title}`}
-                    onClick={() => void sendAcademiaConfirmed(
-                      { action: "play-track", track: music, by: byName },
-                      (c) => c.playing && c.queue[c.index]?.id === music.id,
-                      "A recepção não confirmou tocar essa música na academia. Confira o ALT aberto lá.",
-                    )}
-                    className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2 py-1.5 text-xs font-black text-black"
+                    aria-label={`Tocar ${destino === "academia" ? "na academia" : "neste celular"}: ${music.title}`}
+                    onClick={() => playTrackDestino(music, openPlaylist.tracks, i)}
+                    className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2.5 py-1.5 text-xs font-black text-black"
                   >
-                    <Play size={14} /> Academia
-                  </button>
-                  <button
-                    aria-label={`Tocar neste celular: ${music.title}`}
-                    onClick={() => playLocalTracks(openPlaylist.tracks, openPlaylist.name, i)}
-                    className="flex items-center gap-1 rounded-lg border border-[#facc15]/60 px-2 py-1.5 text-xs font-black text-[#facc15]"
-                  >
-                    <Smartphone size={14} /> Celular
+                    <Play size={14} /> Tocar
                   </button>
                   <button
                     aria-label={`Excluir da playlist ${openPlaylist.name}: ${music.title}`}
@@ -1885,8 +1987,8 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         <div className="space-y-2">
           <p className="text-sm font-black">Buscar música nova</p>
           <p className="-mt-1 text-xs text-zinc-400">
-            Ache a música e toque em "Adicionar nesta playlist", ou toque direto na academia
-            ou no celular.
+            Ache a música e toque em "Adicionar nesta playlist", ou toque direto no destino
+            escolhido no topo (academia ou celular).
           </p>
           {openPlaylist && (
             <button
@@ -1953,32 +2055,18 @@ export function GymMusicRemote({ byName }: { byName: string }) {
                   </div>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     <button
-                      aria-label={`Tocar na academia: ${result.title}`}
+                      aria-label={`Tocar ${destino === "academia" ? "na academia" : "neste celular"}: ${result.title}`}
                       onClick={() => {
-                        void sendAcademiaConfirmed(
-                        { action: "play-track", track: result, by: byName },
-                        (c) => c.playing && c.queue[c.index]?.id === result.id,
-                        "A recepção não confirmou tocar essa música na academia. Confira o ALT aberto lá.",
-                      );
-                        setTab("tocando");
+                        playTrackDestino(result);
+                        if (destino === "academia") setTab("tocando");
                       }}
-                      className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2 py-1.5 text-xs font-black text-black"
+                      className="flex items-center gap-1 rounded-lg bg-[#facc15] px-2.5 py-1.5 text-xs font-black text-black"
                     >
-                      <Play size={14} /> Tocar na academia
+                      <Play size={14} /> Tocar
                     </button>
                     <button
-                      aria-label={`Tocar neste celular: ${result.title}`}
-                      onClick={() => playLocalTracks([result], result.title)}
-                      className="flex items-center gap-1 rounded-lg border border-[#facc15]/60 px-2 py-1.5 text-xs font-black text-[#facc15]"
-                    >
-                      <Smartphone size={14} /> Tocar no celular
-                    </button>
-                    <button
-                      aria-label={`Colocar na fila: ${result.title}`}
-                      onClick={() => {
-                        sendAcademia({ action: "queue-track", track: result, by: byName });
-                        toast.success("Colocada na fila da academia.");
-                      }}
+                      aria-label={`Colocar na fila ${destino === "academia" ? "da academia" : "deste celular"}: ${result.title}`}
+                      onClick={() => queueTrackDestino(result)}
                       className="flex items-center gap-1 rounded-lg border border-white/20 px-2 py-1.5 text-xs font-bold"
                     >
                       <Plus size={14} /> Colocar na fila
