@@ -8,7 +8,7 @@ import { parseVoiceFormCommand, parseVoiceIntent, parseVoiceStudentRegistration 
 import { todayISO } from "@/lib/access";
 import { brl, errMsg, fmtDate } from "@/lib/format";
 import { releaseTurnstileSmart } from "@/lib/turnstile-release";
-import { clickVoiceButton, handleVoiceOnScreen, type VoiceScreenResult } from "@/lib/voice-dom";
+import { clickVoiceButton, closeOpenVoiceScreens, handleVoiceOnScreen, type VoiceScreenResult } from "@/lib/voice-dom";
 import { openStudentScreen } from "@/lib/tela-aluno";
 import { applyGymVoiceVolumeCommand } from "@/components/app/GymMessages";
 
@@ -152,8 +152,24 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     return true;
   }
 
+  // Uma tela de cada vez: pediu outra, fecha a que estava na frente
+  // (mensagens, música, cadastro) antes de abrir a outra.
+  const closeScreensBeforeOpen = async (keep?: "mensagens" | "musica") => {
+    clearPanel();
+    await closeOpenVoiceScreens(keep);
+  };
+
   function handleInterim(text: string) {
     setHeard(text);
+    // "Fecha a tela/mensagem/cadastro": fecha o que está aberto e volta,
+    // sem fechar o cadastro atrás da mensagem nem empilhar tela.
+    if (parseVoiceFormCommand(text)?.kind === "fechar") {
+      const key = `interim:fechar:${text.trim().toLowerCase()}`;
+      if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
+      interimDoneRef.current = { key, at: Date.now() };
+      void handle(text, true);
+      return;
+    }
     // Autonomia instantânea: assim que ele fala, já troca de tela, já
     // escreve, já salva — sem esperar terminar a frase.
     if (confirmRef.current && /^(pode|sim|confirma|confirmar|isso)$/i.test(text.trim())) {
@@ -237,6 +253,20 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       // Consome a trava: repetir o mesmo comando em seguida (ex.: subir
       // o volume mais um passo) volta a funcionar.
       interimDoneRef.current = { key: "", at: 0 };
+      return;
+    }
+
+    // "Fecha a tela", "fecha mensagem", "fecha cadastro": fecha a tela
+    // aberta e volta. Uma de cada vez, nada empilhado travando.
+    if (formCommand?.kind === "fechar") {
+      const key = `interim:fechar:${text.trim().toLowerCase()}`;
+      if (!fromInterim && interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) {
+        interimDoneRef.current = { key: "", at: 0 };
+        return;
+      }
+      setMode("geral");
+      await closeScreensBeforeOpen();
+      setStatus("Fechei a tela.");
       return;
     }
 
@@ -339,7 +369,8 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           break;
         case "cadastro-aluno": {
           // Abre a tela de cadastro NA HORA; a fala seguinte escreve nela.
-          clearPanel();
+          // Fecha mensagens/música que estavam na frente: uma por vez.
+          await closeScreensBeforeOpen();
           setMode("cadastro");
           setStatus("Cadastro aberto. Fale o campo e o valor.");
           if (pathname !== "/alunos") {
@@ -354,14 +385,14 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           break;
         }
         case "treino": {
-          clearPanel();
+          await closeScreensBeforeOpen();
           setMode("treino");
           setStatus("Prescrição aberta. Dite os exercícios.");
           navigate({ to: "/treinos" });
           break;
         }
         case "abrir-menu": {
-          clearPanel();
+          await closeScreensBeforeOpen();
           const clicked = clickVoiceButton(intent.label);
           setStatus(clicked
             ? `Menu ${intent.label} aberto. Fale o item.`
@@ -370,27 +401,34 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           break;
         }
         case "abrir":
-          clearPanel();
+          await closeScreensBeforeOpen();
           navigate({ to: intent.path as any });
           setStatus(`Abri ${intent.label}.`);
           break;
         case "inicio":
-          clearPanel();
+          await closeScreensBeforeOpen();
           navigate({ to: "/painel" });
           setStatus("Tela inicial.");
           break;
         case "voltar":
-          clearPanel();
+          await closeScreensBeforeOpen();
           window.history.back();
           setStatus("Voltei.");
           break;
         case "clicar-botao": {
+          // Botão que abre outra tela (mensagens, música): fecha a que
+          // estava aberta antes, para não ficar uma em cima da outra.
+          const labelPlain = intent.label.toLowerCase();
+          if (/mensag/.test(labelPlain)) await closeScreensBeforeOpen("mensagens");
+          else if (/m[uú]sica/.test(labelPlain)) await closeScreensBeforeOpen("musica");
+          else if (/liberar catraca/.test(labelPlain)) await closeScreensBeforeOpen();
           const clicked = clickVoiceButton(intent.label);
           setStatus(clicked ? `Cliquei em “${clicked}”.` : `Não achei o botão “${intent.label}” nesta tela.`);
           if (!clicked) show("Botão não achado", [{ title: `Procurei “${intent.label}” nesta tela e não achei.`, detail: "Fale o nome como está escrito no botão." }]);
           break;
         }
         case "vencimentos": {
+          await closeScreensBeforeOpen();
           navigate({ to: "/receber" });
           const from = addDaysISO(intent.fromDays);
           const to = addDaysISO(intent.toDays);
@@ -417,6 +455,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           break;
         }
         case "contas-pagar": {
+          await closeScreensBeforeOpen();
           navigate({ to: "/pagar" });
           const { data, error } = await supabase
             .from("payables")
@@ -446,11 +485,12 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           const { data, error } = await query.order("name");
           if (error) throw error;
           if (data?.length === 1 && data[0].id) {
-            clearPanel();
+            await closeScreensBeforeOpen();
             navigate({ to: "/alunos", search: { id: data[0].id } });
             setStatus(`Abri o cadastro de ${data[0].matricula} — ${data[0].name}.`);
             break;
           }
+          await closeScreensBeforeOpen();
           navigate({ to: "/alunos" });
           show(
             `Alunos encontrados para “${q}”: ${data?.length ?? 0}`,
@@ -495,6 +535,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           });
           break;
         case "aniversariantes": {
+          await closeScreensBeforeOpen();
           navigate({ to: "/alunos" });
           const { data, error } = await supabase
             .from("students").select("id,name,matricula,birth_date")
@@ -519,6 +560,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           break;
         }
         case "caixa-hoje": {
+          await closeScreensBeforeOpen();
           navigate({ to: "/caixa" });
           const start = `${todayISO()}T00:00:00`;
           const { data, error } = await supabase
@@ -536,6 +578,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           break;
         }
         case "frequencia-hoje": {
+          await closeScreensBeforeOpen();
           navigate({ to: "/frequencia" });
           const start = `${todayISO()}T00:00:00`;
           const { data, error } = await supabase
@@ -553,6 +596,7 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
           break;
         }
         case "sumidos": {
+          await closeScreensBeforeOpen();
           navigate({ to: "/frequencia" });
           const cutoff = addDaysISO(-intent.days);
           const [{ data: students, error: e1 }, { data: attendance, error: e2 }] = await Promise.all([

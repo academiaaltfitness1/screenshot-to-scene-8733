@@ -41,6 +41,32 @@ function voiceScope(): HTMLElement {
   return dialogs[dialogs.length - 1] ?? document.body;
 }
 
+/** Uma tela de cada vez, sem empilhar: pediu outra tela, fecha a que
+ *  estava aberta (mensagens, música, cadastro, janela) e só depois abre
+ *  a outra. `keep` é a tela que vai abrir agora ("mensagens"/"musica"),
+ *  para ela não ser fechada pelo próprio comando. A barrinha do agente
+ *  de voz nunca fecha aqui. */
+export async function closeOpenVoiceScreens(keep?: "mensagens" | "musica"): Promise<void> {
+  window.dispatchEvent(new CustomEvent("alt-close-overlays", { detail: { keep } }));
+  const escape = () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+  };
+  // Janela aberta (cadastro, matrícula, lançar conta) fecha no Esc;
+  // menu/select aberto também. Duas passadas com uma pausa curta fecham
+  // a pilha inteira antes de a próxima tela abrir.
+  const hasDialog = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]'))
+      .some((el) => isVisible(el) && !inVoiceBar(el));
+  if (hasDialog()) {
+    escape();
+    await new Promise((resolve) => window.setTimeout(resolve, 80));
+    if (hasDialog()) {
+      escape();
+      await new Promise((resolve) => window.setTimeout(resolve, 80));
+    }
+  }
+}
+
 function cleanLabel(text: string): string {
   return text.replace(/\s+/g, " ").replace(/[*:]+\s*$/, "").trim();
 }
@@ -523,7 +549,7 @@ const ACTION_BUTTONS: { re: RegExp; labels: string[] }[] = [
   { re: /^(pode )?(salvar|salva|gravar|grava)$/, labels: ["salvar", "confirmar", "gravar", "registrar", "lancar", "ok"] },
   { re: /^(pode )?(confirmar|confirma)$/, labels: ["confirmar", "sim", "excluir", "salvar", "ok"] },
   { re: /^(pode )?(cancelar|cancela)$/, labels: ["cancelar", "fechar", "voltar"] },
-  { re: /^(pode )?(fechar|fecha)( a tela| a janela)?$/, labels: ["fechar", "cancelar"] },
+  { re: /^(pode )?(fechar|fecha)( a| o| as| os)?( tela| janela| mensagem| mensagens| cadastro| musica| treino| isso)?$/, labels: ["fechar", "cancelar", "minimizar"] },
   { re: /^(pode )?(excluir|exclui|exclua)( isso| esse| essa| o registro| a conta| a mensalidade)?$/, labels: ["excluir", "apagar", "remover"] },
 ];
 

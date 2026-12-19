@@ -219,7 +219,9 @@ export function parseVoiceFormCommand(raw: string): VoiceFormCommand | null {
   if (!plain) return null;
   if (/^(pode )?(salvar|salva|gravar|grava|confirmar|confirma)( o cadastro| o treino| ai| agora| por favor)?$/.test(plain)) return { kind: "salvar" };
   if (/^(pode )?(cancelar|cancela|descartar|descarta)( o cadastro| o treino| ai| agora| por favor)?$/.test(plain)) return { kind: "cancelar" };
-  if (/^(pode )?(fechar|fecha)( o cadastro| a tela| a janela| ai| agora)?$/.test(plain)) return { kind: "fechar" };
+  // "fecha a tela", "fecha mensagem", "fecha cadastro", "fecha a música":
+  // fecha a tela aberta e volta, sem empilhar uma em cima da outra.
+  if (/^(pode )?(fechar|fecha)( a| o| as| os)?( tela| janela| mensagem| mensagens| cadastro| musica| treino| isso| ai| agora)?( de| do| da)?( mensagens| mensagem| cadastro| musica)?$/.test(plain)) return { kind: "fechar" };
   // "excluir" sozinho (ou apagar o registro/conta) é o botão Excluir da
   // tela; quem chama pede confirmação antes de apagar de verdade.
   if (/^(pode )?(excluir|exclui|exclua)( isso| esse| essa| o registro| a conta| a mensalidade| o aluno| ai| agora)?$/.test(plain)) return { kind: "excluir" };

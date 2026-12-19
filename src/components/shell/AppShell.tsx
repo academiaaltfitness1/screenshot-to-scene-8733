@@ -84,6 +84,20 @@ export function AppShell() {
 
   useEffect(() => { prefetchStudentScreen(); warmAgentProbe(); }, []);
 
+  // Uma tela de cada vez, sem empilhar: o agente de voz pediu outra tela,
+  // fecha mensagens/música que estavam na frente (menos a que vai abrir).
+  useEffect(() => {
+    const onCloseOverlays = (event: Event) => {
+      const keep = (event as CustomEvent<{ keep?: string }>).detail?.keep;
+      if (keep !== "mensagens") setShowMessages(false);
+      if (keep !== "musica") setShowMusic(false);
+    };
+    window.addEventListener("alt-close-overlays", onCloseOverlays);
+    return () => window.removeEventListener("alt-close-overlays", onCloseOverlays);
+  }, []);
+  const openMessages = () => { setShowMusic(false); setShowMessages(true); };
+  const openMusic = () => { setShowMessages(false); setShowMusic(true); };
+
   const releaseTurnstile = async () => {
     if (releasingTurnstile) return;
     setReleasingTurnstile(true);
@@ -175,7 +189,7 @@ export function AppShell() {
             )}
             <button
               type="button"
-              onClick={() => setShowMusic(true)}
+              onClick={openMusic}
               title="Música tocando na academia: ver, trocar e volume"
               className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border-2 border-white/40 bg-black/40 px-3 py-1 text-sm font-black text-white shadow transition hover:bg-black/60"
             >
@@ -183,7 +197,7 @@ export function AppShell() {
             </button>
             <button
               type="button"
-              onClick={() => setShowMessages(true)}
+              onClick={openMessages}
               className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border-2 border-white/40 bg-black/40 px-3 py-1 text-sm font-black text-white shadow transition hover:bg-black/60"
             >
               <Megaphone className="h-4 w-4" /> MENSAGENS
@@ -230,7 +244,7 @@ export function AppShell() {
       {/* Controle pequeno enquanto a voz fala com o painel minimizado. */}
       <GymVoiceMiniControl hidden={showMessages} />
 
-      <AppMenuBar onOpenMessages={() => setShowMessages(true)} />
+      <AppMenuBar onOpenMessages={openMessages} />
 
       {/* Barra de atalhos com ícones */}
       <nav className="bg-toolbar-gradient border-b border-border">

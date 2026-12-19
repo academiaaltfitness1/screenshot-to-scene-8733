@@ -64,6 +64,12 @@ describe("tela aberta por voz: salvar, cancelar e corrigir", () => {
     expect(parseVoiceFormCommand("pode salvar")).toEqual({ kind: "salvar" });
     expect(parseVoiceFormCommand("pode cancelar")).toEqual({ kind: "cancelar" });
     expect(parseVoiceFormCommand("pode fechar")).toEqual({ kind: "fechar" });
+    // Uma tela de cada vez: fecha a aberta pelo nome dela.
+    expect(parseVoiceFormCommand("fecha a tela")).toEqual({ kind: "fechar" });
+    expect(parseVoiceFormCommand("fecha mensagem")).toEqual({ kind: "fechar" });
+    expect(parseVoiceFormCommand("fecha as mensagens")).toEqual({ kind: "fechar" });
+    expect(parseVoiceFormCommand("fecha cadastro")).toEqual({ kind: "fechar" });
+    expect(parseVoiceFormCommand("fecha a música")).toEqual({ kind: "fechar" });
     expect(isStudentRegistrationCommand("faça um cadastro")).toBe(true);
     expect(isStudentRegistrationCommand("faz um cadastro de aluno")).toBe(true);
   });
