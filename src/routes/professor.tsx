@@ -14,7 +14,7 @@ import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { todayISO } from "@/lib/access";
 import { errMsg } from "@/lib/format";
 import {
-  altMessageBody, canForwardWorkoutChangeRequest, canSeeWorkoutChangeRequest, parseAltMessage, parseStudentThread, parseVoiceWorkoutBatch, parseWorkoutChangeNote, stripWorkoutMarkers, workoutReplyBody,
+  altMessageBody, canForwardWorkoutChangeRequest, canSeeWorkoutChangeRequest, parseAltMessage, parseStudentThread, parseWorkoutReply, parseVoiceWorkoutBatch, parseWorkoutChangeNote, stripWorkoutMarkers, workoutReplyBody,
   withWorkoutValidity, workoutChangeNote, workoutSavedAnnouncement, workoutValidity, type VoiceExercise,
 } from "@/lib/professor";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
@@ -375,8 +375,8 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
   }
 
   return (
-    <main className="min-h-screen bg-[#080808] pb-20 text-white">
-      <header className="bg-[#111] px-3 py-2">
+    <main className="flex h-dvh flex-col overflow-hidden bg-[#080808] text-white">
+      <header className="shrink-0 bg-[#111] px-3 py-2">
         <div className="mx-auto flex max-w-3xl items-center gap-3">
           <button aria-label={tab === "hoje" ? "Sair" : "Voltar para a tela Hoje"}
             onClick={() => { if (tab !== "hoje") { setSelectedStudent(null); setTab("hoje"); } else onLogout(); }}
@@ -394,7 +394,7 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
         </div>
       </header>
 
-      <div className="mx-auto max-w-3xl space-y-2 px-3 py-2">
+      <div className={"mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-2 px-3 py-2 " + (tab === "hoje" ? "overflow-hidden" : "overflow-y-auto")}>
         {tab === "hoje" && (
           <HojeTab
             me={me} todayClasses={todayClasses} classes={classes}
@@ -423,7 +423,7 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
         )}
       </div>
 
-      <nav className="fixed inset-x-0 bottom-0 border-t border-white/10 bg-[#111]">
+      <nav className="shrink-0 border-t border-white/10 bg-[#111]">
         <div className="mx-auto grid max-w-3xl grid-cols-5">
           {tabs.map(({ id, label, icon: Icon }) => (
             <button key={id} onClick={() => setTab(id)}
@@ -470,10 +470,11 @@ async function sendAltMessage(target: Parameters<typeof altMessageBody>[0], titl
   if (error) throw error;
 }
 
-function ChangeRequestConversation({ me, request, studentName }: any) {
+function ChangeRequestConversation({ me, request, studentName, requestText }: any) {
   const qc = useQueryClient();
   const [reply, setReply] = useState("");
   const [sending, setSending] = useState(false);
+  const [open, setOpen] = useState(false);
   const { data: goal } = useQuery({
     queryKey: ["professor-student-thread", request.student_id],
     queryFn: async () => {
@@ -484,7 +485,37 @@ function ChangeRequestConversation({ me, request, studentName }: any) {
     },
     refetchInterval: 15000,
   });
-  const comments = parseStudentThread(goal?.note).messages;
+  // Respostas já enviadas neste pedido: quem já respondeu não vê a mesma
+  // conversa aberta de novo — fica só o selo "Respondido" e o que falta
+  // é montar o treino (responder não encerra o pedido).
+  const { data: replies = [] } = useQuery({
+    queryKey: ["professor-change-replies", request.id],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("announcements")
+        .select("id,title,body,created_at")
+        .like("body", `%ALT_RESPOSTA_TROCA:${request.id}%`)
+        .order("created_at", { ascending: true }).limit(30);
+      if (error) throw error;
+      return (data ?? []).map((r: any) => ({ id: r.id, at: r.created_at, text: parseWorkoutReply(r.body).text }));
+    },
+    refetchInterval: 15000,
+  });
+  const norm = (t: string) => t.trim().toLowerCase().replace(/\s+/g, " ");
+  const seen = new Set<string>();
+  // Sem repetir: comentário igual ao texto do pedido (ou repetido) sai.
+  const comments = parseStudentThread(goal?.note).messages.filter((m: any) => {
+    const key = norm(m.text);
+    if (!key || key === norm(requestText ?? "") || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const lastCommentAt = comments.length ? new Date(comments[comments.length - 1].at).getTime() : 0;
+  const lastReplyAt = replies.length ? new Date(replies[replies.length - 1].at).getTime() : 0;
+  const answered = replies.length > 0 && lastReplyAt >= lastCommentAt;
+  const thread = [
+    ...comments.map((m: any) => ({ who: studentName.split(" ")[0], at: m.at, text: m.text, mine: false })),
+    ...replies.map((m: any) => ({ who: "Você", at: m.at, text: m.text, mine: true })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
   async function sendReply() {
     if (!reply.trim()) { toast.error("Escreva a resposta para o aluno."); return; }
     setSending(true);
@@ -496,43 +527,59 @@ function ChangeRequestConversation({ me, request, studentName }: any) {
       });
       if (error) throw error;
       setReply("");
+      setOpen(false);
       toast.success(`${studentName.split(" ")[0]} recebeu sua resposta no aplicativo dele.`);
+      qc.invalidateQueries({ queryKey: ["professor-change-replies", request.id] });
       qc.invalidateQueries({ queryKey: ["professor-change-requests"] });
     } catch (e) { toast.error(errMsg(e)); } finally { setSending(false); }
   }
   return (
     <div className="mt-2">
-      {comments.length > 0 && (
-        <div className="space-y-1.5 rounded-lg bg-[#151515] p-2.5">
-          <p className="text-xs font-bold text-zinc-400">Comentários de {studentName.split(" ")[0]}</p>
-          {comments.map((m: any, i: number) => (
-            <p key={i} className="whitespace-pre-wrap text-sm text-zinc-200">
-              <span className="text-[11px] font-bold text-[#facc15]">{new Date(m.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>{" "}
-              {m.text}
-            </p>
-          ))}
+      <div className="flex items-center gap-2">
+        {answered && (
+          <span className="rounded-full bg-emerald-400/15 px-2 py-1 text-[11px] font-black text-emerald-300">
+            Respondido ✓ · falta montar o treino
+          </span>
+        )}
+        <button onClick={() => setOpen((v) => !v)} aria-expanded={open}
+          className="ml-auto flex items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1.5 text-xs font-black text-[#facc15]">
+          {open ? "Fechar conversa" : answered ? "Responder de novo" : "Responder"}
+          <ChevronDown size={14} className={"transition-transform " + (open ? "rotate-180" : "")} />
+        </button>
+      </div>
+      {open && (
+        <div className="mt-2">
+          {thread.length > 0 && (
+            <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-lg bg-[#151515] p-2.5">
+              {thread.map((m: any, i: number) => (
+                <p key={i} className="whitespace-pre-wrap text-sm text-zinc-200">
+                  <span className={"text-[11px] font-bold " + (m.mine ? "text-emerald-300" : "text-[#facc15]")}>{m.who}</span>{" "}
+                  {m.text}
+                </p>
+              ))}
+            </div>
+          )}
+          <textarea value={reply} onChange={(e) => setReply(e.target.value)} maxLength={500} rows={2}
+            placeholder={`Responder para ${studentName.split(" ")[0]} no aplicativo dele…`}
+            className="mt-2 w-full rounded-lg border border-white/15 bg-[#151515] p-2.5 text-sm text-white" />
+          <button onClick={() => void sendReply()} disabled={sending || !reply.trim()}
+            className="mt-1.5 w-full rounded-lg border border-[#facc15] px-3 py-2 text-sm font-black text-[#facc15] disabled:opacity-50">
+            Enviar resposta
+          </button>
         </div>
       )}
-      <textarea value={reply} onChange={(e) => setReply(e.target.value)} maxLength={500} rows={2}
-        placeholder={`Responder para ${studentName.split(" ")[0]} no aplicativo dele…`}
-        className="mt-2 w-full rounded-lg border border-white/15 bg-[#151515] p-2.5 text-sm text-white" />
-      <button onClick={() => void sendReply()} disabled={sending || !reply.trim()}
-        className="mt-1.5 rounded-lg border border-[#facc15] px-3 py-2 text-sm font-black text-[#facc15] disabled:opacity-50">
-        Enviar resposta
-      </button>
     </div>
   );
 }
 
-
 function HojeButton({ icon: Icon, label, hint, badge, open, onClick }: any) {
   return (
     <button onClick={onClick} aria-expanded={open}
-      className={"flex items-center gap-2 rounded-xl border p-2.5 text-left " +
+      className={"flex h-full min-h-[58px] items-center gap-2.5 rounded-xl border p-3 text-left " +
         (open ? "border-[#facc15] bg-[#facc15]/10" : "border-white/10 bg-[#151515]")}>
-      <Icon className="shrink-0 text-[#facc15]" size={19} />
+      <Icon className="shrink-0 text-[#facc15]" size={22} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-black leading-tight">{label}</span>
+        <span className="block truncate text-[15px] font-black leading-tight">{label}</span>
         {hint ? <span className="block truncate text-[11px] text-zinc-400">{hint}</span> : null}
       </span>
       {badge > 0 && <span className="shrink-0 rounded-full bg-red-500 px-1.5 text-[11px] font-black text-white">{badge}</span>}
@@ -584,11 +631,15 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
     }
     return "terça e quinta, às 19:30";
   })();
+  // Recado/aviso vazio não ocupa a frente: o botão só aparece quando há
+  // alguma coisa (recados e avisos continuam na aba Mais). Aviso da
+  // academia o administrador chama direto no WhatsApp.
+  const activeOpen = (open === "recados" && recados.length === 0) || (open === "avisos" && avisos.length === 0) ? null : open;
   return (
-    <>
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       {/* O que mais usa, tudo na primeira tela, sem rolar: check-ins
           compactos lado a lado e LIBERAR CATRACA logo abaixo. */}
-      <section className="rounded-xl border border-white/10 bg-[#151515] p-2.5">
+      <section className="shrink-0 rounded-xl border border-white/10 bg-[#151515] p-2.5">
         <h2 className="mb-1.5 flex items-center gap-1.5 text-sm font-extrabold"><BadgeCheck className="text-[#facc15]" size={16} /> Check-ins</h2>
         <PartnerCheckins validatorName={me.name} compact />
         <button onClick={() => void release()} disabled={releasing}
@@ -597,23 +648,33 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
         </button>
       </section>
 
-      {/* Botões específicos: cada assunto fechado, abre só o tocado. */}
-      <div className="grid grid-cols-2 gap-2">
-        <HojeButton icon={Music} label="Música" hint="tocar e volume" open={open === "musica"} onClick={() => toggle("musica")} />
-        <HojeButton icon={CalendarClock} label="Aulas" hint={todayClasses.length ? `${todayClasses.length} hoje` : `Muay Thai ${muayNext}`} open={open === "aulas"} onClick={() => toggle("aulas")} />
-        <HojeButton icon={Users} label="Na academia" hint={`${nowStudents.length} agora`} open={open === "agora"} onClick={() => toggle("agora")} />
-        <HojeButton icon={Dumbbell} label="Pedidos de treino" hint={changeRequests.length ? "para montar" : "nenhum"} badge={changeRequests.length} open={open === "pedidos"} onClick={() => toggle("pedidos")} />
-        <HojeButton icon={MessageCircle} label="Recados" hint={recados.length ? `${recados.length} da academia` : "nenhum"} open={open === "recados"} onClick={() => toggle("recados")} />
-        <HojeButton icon={Bell} label="Avisos" hint={avisos.length ? `${avisos.length} do seu trabalho` : "em dia"} open={open === "avisos"} onClick={() => toggle("avisos")} />
+      {/* Botões específicos: cada assunto fechado, abre só o tocado.
+          Sem nada aberto, os botões preenchem o resto da tela — nada de
+          espaço preto embaixo nem rolar para cima e para baixo. */}
+      <div className={"grid grid-cols-2 gap-2 " + (activeOpen ? "shrink-0" : "min-h-0 flex-1 auto-rows-fr")}>
+        <HojeButton icon={Music} label="Música" hint="tocar e volume" open={activeOpen === "musica"} onClick={() => toggle("musica")} />
+        <HojeButton icon={CalendarClock} label="Aulas" hint={todayClasses.length ? `${todayClasses.length} hoje` : `Muay Thai ${muayNext}`} open={activeOpen === "aulas"} onClick={() => toggle("aulas")} />
+        <HojeButton icon={Users} label="Na academia" hint={`${nowStudents.length} agora`} open={activeOpen === "agora"} onClick={() => toggle("agora")} />
+        <HojeButton icon={Dumbbell} label="Pedidos de treino" hint={changeRequests.length ? "para montar" : "nenhum"} badge={changeRequests.length} open={activeOpen === "pedidos"} onClick={() => toggle("pedidos")} />
+        {recados.length > 0 && (
+          <HojeButton icon={MessageCircle} label="Recados" hint={`${recados.length} da academia`} open={activeOpen === "recados"} onClick={() => toggle("recados")} />
+        )}
+        {avisos.length > 0 && (
+          <HojeButton icon={Bell} label="Avisos" hint={`${avisos.length} do seu trabalho`} open={activeOpen === "avisos"} onClick={() => toggle("avisos")} />
+        )}
       </div>
 
-      {open === "musica" && (
+      {/* Assunto aberto ocupa o resto da tela e rola só por dentro. */}
+      {activeOpen && (
+      <div className="min-h-0 flex-1 overflow-y-auto">
+
+      {activeOpen === "musica" && (
         <Card title="Música da academia" icon={Music}>
           <GymMusicRemote byName={me.name} />
         </Card>
       )}
 
-      {open === "aulas" && (
+      {activeOpen === "aulas" && (
       <Card title="Aulas" icon={CalendarClock}>
         {todayClasses.length ? (
           <div className="space-y-2">
@@ -633,7 +694,7 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
       </Card>
       )}
 
-      {open === "agora" && (
+      {activeOpen === "agora" && (
       <Card title={`Na academia agora (${nowStudents.length})`} icon={Users}>
         {nowStudents.length ? (
           <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">{nowStudents.map(({ student, enteredAt }: any) => (
@@ -645,26 +706,33 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
       </Card>
       )}
 
-      {open === "pedidos" && (changeRequests.length > 0 ? (
+      {activeOpen === "pedidos" && (changeRequests.length > 0 ? (
         <Card title={`Pedidos de troca de treino (${changeRequests.length})`} icon={Dumbbell}>
-          <p className="mb-2 text-xs text-zinc-400">Responder não encerra: só montar o treino.</p>
           <div className="space-y-2">{changeRequests.map((r: any) => {
             const parsed = parseWorkoutChangeNote(r.note);
             const student = { id: r.student_id, name: r.students?.name ?? "Aluno", matricula: r.students?.matricula ?? "—", photo_url: r.students?.photo_url ?? null };
             return (
-              <div key={r.id} className="rounded-lg bg-black p-3">
-                <StudentRow s={student as Student}
-                  hint={`pediu em ${new Date(r.created_at).toLocaleDateString("pt-BR")}${parsed.professorName ? ` · para ${parsed.professorName.split(" ")[0]}` : " · sem professor escolhido"}`}
-                  onClick={() => onOpenStudent(student, "treino")} />
-                {parsed.text && <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-300">“{parsed.text}”</p>}
-                <ChangeRequestConversation me={me} request={r} studentName={student.name} />
-                <div className="mt-2 flex flex-wrap items-center gap-2">
+              <div key={r.id} className="rounded-xl border border-white/10 bg-black p-2.5">
+                <div className="flex items-center gap-2.5">
+                  {student.photo_url
+                    ? <img src={student.photo_url} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover" />
+                    : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#facc15]/15 font-black text-[#facc15]">{student.name.slice(0, 1)}</span>}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] font-black leading-tight">{student.name}</span>
+                    <span className="block truncate text-[11px] text-zinc-400">
+                      pediu em {new Date(r.created_at).toLocaleDateString("pt-BR")}{parsed.professorName ? ` · para ${parsed.professorName.split(" ")[0]}` : " · sem professor escolhido"}
+                    </span>
+                  </span>
                   <button onClick={() => onOpenStudent(student, "treino")}
-                    className="rounded-lg bg-[#facc15] px-3 py-2 text-sm font-black text-black">Montar treino</button>
+                    className="shrink-0 rounded-lg bg-[#facc15] px-3 py-2 text-sm font-black text-black">Montar treino</button>
+                </div>
+                {parsed.text && <p className="mt-2 line-clamp-2 whitespace-pre-wrap text-sm text-zinc-300">“{parsed.text}”</p>}
+                <ChangeRequestConversation me={me} request={r} studentName={student.name} requestText={parsed.text} />
+                <div className="mt-2 flex flex-wrap items-center gap-2">
                   {canForwardWorkoutChangeRequest(me) && team.filter((t: any) => t.id !== parsed.professorId).length > 0 && (
                     <select defaultValue="" aria-label="Encaminhar para outro professor"
                       onChange={(e) => { const t = team.find((x: any) => x.id === e.target.value); if (t) void forward(r, t); e.currentTarget.value = ""; }}
-                      className="rounded-lg border border-white/20 bg-[#151515] px-3 py-2 text-sm font-bold">
+                      className="w-full rounded-lg border border-white/20 bg-[#151515] px-3 py-2 text-sm font-bold">
                       <option value="">Encaminhar para…</option>
                       {team.filter((t: any) => t.id !== parsed.professorId).map((t: any) => (
                         <option key={t.id} value={t.id}>{t.full_name}</option>
@@ -682,7 +750,7 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
         </Card>
       ))}
 
-      {open === "recados" && (recados.length > 0 ? (
+      {activeOpen === "recados" && (recados.length > 0 ? (
         <Card title="Recados da academia" icon={MessageCircle}>
           <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5">{recados.map((r: any) => (
             <article key={r.id} className="rounded-lg bg-black p-3">
@@ -697,7 +765,7 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
         </Card>
       ))}
 
-      {open === "avisos" && (
+      {activeOpen === "avisos" && (
       <Card title={`Avisos do seu trabalho (${avisos.length})`} icon={Bell}>
         {avisos.length ? (
           <div className="max-h-80 space-y-1.5 overflow-y-auto pr-0.5">{avisos.map((a: any, i: number) => (
@@ -706,7 +774,9 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
         ) : <p className="text-sm text-zinc-400">Nenhum aviso: treinos e avaliações dos seus alunos estão em dia.</p>}
       </Card>
       )}
-    </>
+      </div>
+      )}
+    </div>
   );
 }
 
