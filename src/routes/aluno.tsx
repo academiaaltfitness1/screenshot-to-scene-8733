@@ -350,7 +350,10 @@ function StudentPortal() {
 
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-4">
         {regular && tab === "home" && (<>
-          {/* Player da promoção logo depois das boas-vindas. */}
+          {/* Mensagens acima do player: botão vermelho piscando chamando
+              o aluno para abrir; ele só abre e fecha, não tira. */}
+          {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} mode="mensagens" />}
+          {/* Promoção fixa logo depois: player e descrição ficam, sem X. */}
           {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} mode="promocao" />}
           {/* Treino e sessões em destaque, logo depois da promoção — é o
               mais importante da Home, não fica por último embaixo de tudo. */}
@@ -364,8 +367,6 @@ function StudentPortal() {
             </button>
             {openBills[0] && <p className="mt-3 text-sm text-amber-300">Próximo vencimento: {new Date(openBills[openBills.length - 1].due_date + "T12:00:00").toLocaleDateString("pt-BR")}</p>}
           </section>
-          {/* Caixa única de mensagens, fechada, com alerta piscando. */}
-          {profile?.id && <StudentFinanceAnnouncements studentId={profile.id} bills={bills as any} mode="mensagens" />}
         </>)}
 
         {tab === "pagamentos" && (<>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Copy, Megaphone, MessageCircle, Upload, Wallet, X } from "lucide-react";
+import { ChevronDown, Copy, Megaphone, MessageCircle, Upload, Wallet } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase-app";
@@ -49,33 +49,10 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
       ? current.filter((id) => id !== announcementId)
       : [...current, announcementId]);
   }
-  // Mensagem visualizada pode ser fechada no X e some do aplicativo,
-  // sem ficar ali para sempre. Fica guardado só neste aparelho, por
-  // aluno, sem apagar nada do banco.
-  const dismissedKey = "alt-aluno-avisos-fechados-" + studentId;
-  const [dismissedIds, setDismissedIds] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem(dismissedKey);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
-    } catch { return []; }
-  });
-  function dismissAnnouncement(announcementId: string) {
-    setDismissedIds((current) => {
-      const next = current.includes(announcementId) ? current : [...current, announcementId].slice(-200);
-      try { localStorage.setItem(dismissedKey, JSON.stringify(next)); } catch { /* segue fechado nesta abertura */ }
-      return next;
-    });
-    // Fechar também conta como visualizada.
-    if (!readIds.has(announcementId)) void markRead(announcementId);
-  }
-  const closeButton = (announcementId: string) => (
-    <button type="button" onClick={() => dismissAnnouncement(announcementId)}
-      aria-label="Fechar esta mensagem" title="Fechar esta mensagem"
-      className="ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/20 text-zinc-300">
-      <X size={15} />
-    </button>
-  );
+  // Promoção e mensagens são fixas na Home (pedido do Ademar): o aluno
+  // não tira nem o player/descrição nem os recados — mensagem ele só
+  // abre e fecha a caixa. Por isso não há X e fechamento antigo guardado
+  // neste aparelho não esconde mais nada.
   const { data: pix } = useQuery({
     queryKey: ["student-pix-details"],
     enabled: showPayments,
@@ -121,13 +98,6 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
     },
     refetchInterval: 30000,
   });
-  async function markRead(announcementId: string) {
-    const { error } = await supabase.from("announcement_reads").insert({
-      announcement_id: announcementId, student_id: studentId,
-    });
-    if (error) return;
-    await qc.invalidateQueries({ queryKey: ["student-announcement-reads"] });
-  }
   const { data: proofs = [] } = useQuery({
     queryKey: ["student-payment-proofs"],
     enabled: showPayments,
@@ -179,7 +149,7 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
   // sem expor contato pessoal de ninguém.
   const readIds = new Set(reads.map((r) => r.announcement_id));
   const visibleAnnouncements = announcements
-    .filter((a) => !dismissedIds.includes(a.id) && (!a.ends_at || new Date(a.ends_at) > new Date()) && announcementVisibleToStudent(a.body, studentId, myClassIds))
+    .filter((a) => (!a.ends_at || new Date(a.ends_at) > new Date()) && announcementVisibleToStudent(a.body, studentId, myClassIds))
     // Mensagem nova primeiro: o aluno abre o aplicativo e já vê que tem aviso.
     .sort((a, b) => Number(readIds.has(a.id)) - Number(readIds.has(b.id)))
     // A mesma promoção publicada duas vezes aparece uma vez só, num bloco
@@ -240,7 +210,6 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
           <h3 className={"min-w-0 flex-1 break-words font-black leading-snug " + (big ? "text-lg" : "text-sm font-bold")}>{a.title}</h3>
           {a.pinned && <span className="shrink-0 rounded bg-[#facc15] px-2 py-0.5 text-[10px] font-black text-black">IMPORTANTE</span>}
           {!readIds.has(a.id) && <span className="shrink-0 rounded bg-red-500 px-2 py-0.5 text-[10px] font-black text-white">NOVO</span>}
-          {closeButton(a.id)}
         </div>
       );
       const bodyBlock = (a: (typeof visibleAnnouncements)[number], openLabel: string) => {
@@ -276,17 +245,18 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
             </div>
           </section>;
         })}
-        {showMessages && messages.length > 0 && <section className="overflow-hidden rounded-xl border border-white/10 bg-[#151515]">
+        {showMessages && messages.length > 0 && <section className="overflow-hidden rounded-xl border-2 border-red-500 bg-[#151515]">
+          {/* Caixa acima do player, botão inteiro vermelho piscando com a
+              quantidade, para o aluno abrir — ele só abre e fecha, não tira. */}
           <button type="button" onClick={() => setMessagesOpen((v) => !v)} aria-expanded={messagesOpen}
-            className="flex w-full items-center gap-2 p-3 text-left font-extrabold">
-            <Megaphone className="text-[#facc15]" size={18} />
+            className={"flex w-full items-center gap-2 bg-red-600 p-3.5 text-left font-black text-white " + (messagesOpen ? "" : "animate-pulse")}>
+            <Megaphone size={20} />
             <span>Mensagens para você</span>
-            {newMessages > 0
-              ? <span className="animate-pulse rounded-full bg-red-500 px-2.5 py-0.5 text-xs font-black text-white">
-                  {newMessages} {newMessages === 1 ? "nova" : "novas"}
-                </span>
-              : <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-black text-zinc-300">{messages.length}</span>}
-            <ChevronDown size={18} className={"ml-auto shrink-0 text-zinc-400 transition-transform " + (messagesOpen ? "rotate-180" : "")} />
+            <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-black text-red-700">
+              {messages.length} {messages.length === 1 ? "mensagem" : "mensagens"}
+              {newMessages > 0 ? " · " + newMessages + (newMessages === 1 ? " nova" : " novas") : ""}
+            </span>
+            <ChevronDown size={20} className={"ml-auto shrink-0 transition-transform " + (messagesOpen ? "rotate-180" : "")} />
           </button>
           {messagesOpen && (
             <div className="divide-y divide-white/5 px-3 pb-2">{messages.map(messageArticle)}</div>

@@ -79,7 +79,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
         <h1 className="text-xl font-semibold tracking-tight text-foreground">Esta página não carregou</h1>
         <p className="mt-2 text-sm text-muted-foreground">{recovering ? "Atualizando o aplicativo para a versão nova…" : "Toque em Tentar novamente para limpar a cópia guardada e abrir a versão nova. Não precisa baixar nada de novo."}</p>
         {detail && <p className="mt-2 break-words text-xs text-muted-foreground">{detail.slice(0, 180)}</p>}
-        <p className="mt-1 text-[11px] text-muted-foreground">ALT FITNESS · abertura v29</p>
+        <p className="mt-1 text-[11px] text-muted-foreground">ALT FITNESS · abertura v30</p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
