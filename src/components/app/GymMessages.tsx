@@ -167,6 +167,16 @@ const DEFAULTS: Config = {
       time: "",
       daily: false,
     },
+    {
+      id: "trajes-calcados",
+      title: "Trajes e calçados adequados",
+      text: "Atenção! Prezados alunos: a Academia ALT FITNESS não se responsabiliza por acidentes decorrentes do uso de trajes inadequados durante a prática de atividades físicas. Orientamos que utilizem calçados e vestimentas apropriadas para garantir a segurança e o bem-estar de todos.",
+      time: "",
+      daily: false,
+      // Pronta para anunciar quando ele mandar; só entra no anúncio
+      // automático se ele marcar a caixinha.
+      auto: false,
+    },
   ],
   autoEnabled: false,
   volume: 400,

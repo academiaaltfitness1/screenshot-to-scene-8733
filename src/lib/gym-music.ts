@@ -52,6 +52,20 @@ export interface MusicState {
   blocked?: boolean;
 }
 
+/** Tempo da música para a barra do player minimizado (ex.: 1:05). */
+export function formatTrackTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const total = Math.floor(seconds);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** Ponto escolhido ao arrastar a barra, sempre dentro da música. */
+export function clampSeekTime(seconds: number, duration: number): number {
+  if (!Number.isFinite(seconds)) return 0;
+  if (!Number.isFinite(duration) || duration <= 0) return Math.max(0, seconds);
+  return Math.min(duration, Math.max(0, seconds));
+}
+
 /** As playlists que já existiam como atalhos, agora de verdade. */
 export const DEFAULT_PLAYLISTS: GymPlaylist[] = [
   { id: "treino-academia", name: "Treino academia", searchTerm: "playlist treino academia", tracks: [], updatedBy: "" },

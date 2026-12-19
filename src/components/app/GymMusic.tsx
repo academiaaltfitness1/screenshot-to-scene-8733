@@ -12,8 +12,9 @@ import { isPhoneLike } from "@/lib/device";
 import { supabase } from "@/integrations/supabase/client";
 import { searchYoutubeVideos } from "@/lib/youtube.functions";
 import {
-  DEFAULT_PLAYLISTS, PLAYLIST_LOG_TITLE, addTrackToPlaylist, applyPlaylistOp, createPlaylist,
-  deletePlaylist, ensurePlaylists, mergeSeedPlaylists, newPlaylistOpId, parsePlaylistOp,
+  DEFAULT_PLAYLISTS, PLAYLIST_LOG_TITLE, addTrackToPlaylist, applyPlaylistOp, clampSeekTime,
+  createPlaylist, deletePlaylist, ensurePlaylists, formatTrackTime, mergeSeedPlaylists,
+  newPlaylistOpId, parsePlaylistOp,
   playlistOpBody, playlistOpReflected, reconstructPlaylists, removeFromQueue,
   removeTrackFromPlaylist, renamePlaylist, shuffleTracks, upcomingQueue,
   type GymPlaylist, type MusicState, type MusicTrack, type PlaylistOp,
@@ -196,6 +197,10 @@ export function GymMusicHost() {
   const playerReadyRef = useRef(false);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const duckedRef = useRef(false);
+  // Posição real da música para a barra arrastável do player minimizado.
+  const [progress, setProgress] = useState({ current: 0, duration: 0 });
+  const [scrubTime, setScrubTime] = useState<number | null>(null);
+  const scrubTimeRef = useRef<number | null>(null);
   // Alterações do diário da playlist já aplicadas neste computador.
   const appliedOpsRef = useRef<Set<string> | null>(null);
   const syncingPlaylistsRef = useRef(false);
@@ -648,36 +653,134 @@ export function GymMusicHost() {
     return () => { cancelled = true; };
   }, [isHost, state.enabled, applyState, playAt]);
 
+  // Barra do minimizado: lê a posição real do player. Enquanto ele arrasta
+  // com o mouse, a barra acompanha a mão e só pula ao soltar.
+  const currentTrackId = state.queue[state.index]?.id ?? "";
+  useEffect(() => {
+    scrubTimeRef.current = null;
+    setScrubTime(null);
+    setProgress({ current: 0, duration: 0 });
+  }, [currentTrackId]);
+
+  useEffect(() => {
+    if (!isHost || !state.enabled) return;
+    const readProgress = () => {
+      const player = playerRef.current;
+      if (!player || !playerReadyRef.current) return;
+      try {
+        const duration = Number(player.getDuration?.() ?? 0);
+        const current = Number(player.getCurrentTime?.() ?? 0);
+        setProgress({
+          current: clampSeekTime(current, duration),
+          duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+        });
+      } catch { /* player ainda carregando */ }
+    };
+    readProgress();
+    const timer = window.setInterval(readProgress, 500);
+    return () => window.clearInterval(timer);
+  }, [isHost, state.enabled, currentTrackId]);
+
+  const seekToScrub = () => {
+    const target = scrubTimeRef.current;
+    scrubTimeRef.current = null;
+    setScrubTime(null);
+    if (target == null) return;
+    const player = playerRef.current;
+    if (!player || !playerReadyRef.current) return;
+    const seconds = clampSeekTime(target, progress.duration);
+    try {
+      player.seekTo(seconds, true);
+      // Arrastar a barra não muda o estado: pausada continua pausada.
+      if (!stateRef.current.playing) player.pauseVideo();
+      setProgress((p) => ({ ...p, current: seconds }));
+    } catch { /* ignore */ }
+  };
+
   if (!isHost || !state.enabled) return null;
   const track = state.queue[state.index];
 
+  const shownTime = scrubTime ?? progress.current;
   return (
-    <div className="fixed bottom-3 right-3 z-40 flex items-center gap-2 rounded-xl border border-white/15 bg-black/90 p-2 text-white shadow-xl">
-      <div ref={hostRef} className="h-[54px] w-24 overflow-hidden rounded-md [&_iframe]:h-full [&_iframe]:w-full" />
-      <div className="min-w-0 max-w-[180px]">
-        <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-[#facc15]">
-          <Music size={12} /> Música da academia
-        </p>
-        <p className="truncate text-xs font-bold">{track?.title ?? "Nada tocando"}</p>
-        <p className="truncate text-[11px] text-zinc-400">
-          {state.playing ? "Tocando" : "Pausada"}
-          {state.updatedBy ? ` · ${state.updatedBy}` : ""}
-        </p>
+    <div className="fixed bottom-3 right-3 z-40 w-[360px] max-w-[calc(100vw-24px)] rounded-xl border border-white/15 bg-black/90 p-2 text-white shadow-xl">
+      <div className="flex items-center gap-2">
+        <div ref={hostRef} className="h-[54px] w-24 shrink-0 overflow-hidden rounded-md [&_iframe]:h-full [&_iframe]:w-full" />
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-[#facc15]">
+            <Music size={12} /> Música da academia
+          </p>
+          <p className="truncate text-xs font-bold">{track?.title ?? "Nada tocando"}</p>
+          <p className="truncate text-[11px] text-zinc-400">
+            {state.playing ? "Tocando" : "Pausada"}
+            {state.updatedBy ? ` · ${state.updatedBy}` : ""}
+          </p>
+        </div>
+        <button
+          aria-label="Música anterior"
+          title={state.index > 0 ? "Música anterior" : "Voltar ao começo da música"}
+          disabled={!track}
+          onClick={() => {
+            if (state.index > 0) {
+              handleCommand({ action: "prev", by: "Recepção" });
+              return;
+            }
+            const player = playerRef.current;
+            if (player && playerReadyRef.current) {
+              try {
+                player.seekTo(0, true);
+                if (!stateRef.current.playing) player.pauseVideo();
+                setProgress((p) => ({ ...p, current: 0 }));
+              } catch { /* ignore */ }
+            }
+          }}
+          className="rounded-lg border border-white/20 p-2 disabled:cursor-not-allowed disabled:opacity-35"
+        >
+          <SkipBack size={16} />
+        </button>
+        <button
+          aria-label={state.playing ? "Pausar música" : "Tocar música"}
+          onClick={() => handleCommand({ action: state.playing ? "pause" : "play", by: "Recepção" })}
+          className="rounded-lg bg-[#facc15] p-2 text-black"
+        >
+          {state.playing ? <Pause size={16} /> : <Play size={16} />}
+        </button>
+        <button
+          aria-label="Próxima música"
+          title="Próxima música"
+          disabled={state.index >= state.queue.length - 1}
+          onClick={() => handleCommand({ action: "next", by: "Recepção" })}
+          className="rounded-lg border border-white/20 p-2 disabled:cursor-not-allowed disabled:opacity-35"
+        >
+          <SkipForward size={16} />
+        </button>
       </div>
-      <button
-        aria-label={state.playing ? "Pausar música" : "Tocar música"}
-        onClick={() => handleCommand({ action: state.playing ? "pause" : "play", by: "Recepção" })}
-        className="rounded-lg bg-[#facc15] p-2 text-black"
-      >
-        {state.playing ? <Pause size={16} /> : <Play size={16} />}
-      </button>
-      <button
-        aria-label="Próxima música"
-        onClick={() => handleCommand({ action: "next", by: "Recepção" })}
-        className="rounded-lg border border-white/20 p-2"
-      >
-        <SkipForward size={16} />
-      </button>
+      <div className="mt-1.5 flex items-center gap-2 px-0.5">
+        <span className="w-9 text-right text-[11px] tabular-nums text-zinc-300">
+          {formatTrackTime(shownTime)}
+        </span>
+        <input
+          type="range"
+          aria-label="Barra de progresso da música"
+          title="Arraste para avançar ou voltar um pouco na música"
+          min={0}
+          max={Math.max(progress.duration, 0)}
+          step={0.1}
+          value={Math.min(shownTime, Math.max(progress.duration, 0))}
+          disabled={!track || progress.duration <= 0}
+          onChange={(event) => {
+            const seconds = clampSeekTime(Number(event.target.value), progress.duration);
+            scrubTimeRef.current = seconds;
+            setScrubTime(seconds);
+          }}
+          onPointerUp={seekToScrub}
+          onKeyUp={seekToScrub}
+          onBlur={seekToScrub}
+          className="h-5 min-w-0 flex-1 cursor-pointer accent-[#facc15] disabled:cursor-not-allowed disabled:opacity-40"
+        />
+        <span className="w-9 text-[11px] tabular-nums text-zinc-300">
+          {formatTrackTime(progress.duration)}
+        </span>
+      </div>
     </div>
   );
 }

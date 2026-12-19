@@ -4,9 +4,11 @@ import {
   SEED_PLAYLISTS,
   addTrackToPlaylist,
   applyPlaylistOp,
+  clampSeekTime,
   createPlaylist,
   deletePlaylist,
   ensurePlaylists,
+  formatTrackTime,
   parsePlaylistOp,
   playlistOpBody,
   playlistOpReflected,
@@ -34,6 +36,21 @@ const baseState = (over: Partial<MusicState> = {}): MusicState => ({
   playlists: [],
   activePlaylistId: "",
   ...over,
+});
+
+describe("barra de progresso do player minimizado", () => {
+  it("mostra o tempo atual e a duração em minutos e segundos", () => {
+    expect(formatTrackTime(0)).toBe("0:00");
+    expect(formatTrackTime(65.9)).toBe("1:05");
+    expect(formatTrackTime(600)).toBe("10:00");
+    expect(formatTrackTime(Number.NaN)).toBe("0:00");
+  });
+
+  it("arrastar para frente ou para trás fica dentro da música", () => {
+    expect(clampSeekTime(30, 180)).toBe(30);
+    expect(clampSeekTime(-5, 180)).toBe(0);
+    expect(clampSeekTime(999, 180)).toBe(180);
+  });
 });
 
 describe("playlists da academia", () => {
