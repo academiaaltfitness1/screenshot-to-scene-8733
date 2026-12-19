@@ -171,6 +171,9 @@ export interface VoiceExercise {
   rest: string;
   /** Técnica falada: "bi-set", "tri-set", "super-set", "drop-set", "cluster-set". */
   technique?: string;
+  /** Posição falada na ficha (0 = exercício 1): "exercício 1 leg press",
+   *  "o primeiro é leg press" — entra naquela posição, começando pelo 1. */
+  position?: number;
 }
 
 /** Posição falada na ficha: índice (0 = primeiro) ou o último exercício. */
@@ -262,9 +265,35 @@ interface RawVoiceExercise extends VoiceExercise {
   explicitReps: boolean;
 }
 
+/** Nome falado do aparelho, do jeito que o reconhecimento costuma entregar:
+ *  "legue press", "cadeira estensora", "meza flexora" viram o nome certo. */
+function fixExerciseNames(text: string): string {
+  return text
+    .replace(/\b(legue|legui|leigue|leg)\s*(press|pres)\b/g, "leg press")
+    .replace(/\bcadeira\s+(estensora|extenssora|estenssora|extensora)\b/g, "cadeira extensora")
+    .replace(/\b(mesa|meza)\s+(flexsora|flesora|flexora)\b/g, "mesa flexora")
+    .replace(/\bleg press\s+(45|quarenta e cinco)\s*(graus|grau)?\b/g, "leg press 45°");
+}
+
 function parseVoiceExercise(raw: string): RawVoiceExercise | null {
+  // Posição falada no começo: "exercício 1 leg press", "o primeiro é
+  // leg press", "terceiro exercício mesa flexora" — entra naquela posição.
+  let position: number | undefined;
+  let spoken = normalize(raw);
+  const posMatch = spoken.match(/^(?:o\s+|a\s+)?(?:exercicio\s+(?:numero\s+)?(\d+)|(\d+)\s*(?:o|a)?\s+exercicio|(primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta|sexto|sexta)(?:\s+exercicio)?)\b\s*(?:e\s+)?/);
+  if (posMatch) {
+    const ordinals: Record<string, number> = {
+      primeiro: 0, primeira: 0, segundo: 1, segunda: 1, terceiro: 2, terceira: 2,
+      quarto: 3, quarta: 3, quinto: 4, quinta: 4, sexto: 5, sexta: 5,
+    };
+    position = posMatch[1] ? Number(posMatch[1]) - 1
+      : posMatch[2] ? Number(posMatch[2]) - 1
+      : ordinals[posMatch[3]];
+    if (position != null && position >= 0) spoken = spoken.slice(posMatch[0].length);
+    else position = undefined;
+  }
   // Técnica e frases de ligação saem do nome do exercício.
-  const text = normalize(raw)
+  const text = fixExerciseNames(spoken)
     .replace(/\b(bi|tri|super|drop|cluster)[\s-]?set\b/g, " ")
     .replace(/\b(vai ser|combinando|combina|junto|exercicio com exercicio|um|uma)\b/g, " ")
     .replace(/\s+/g, " ")
@@ -387,6 +416,7 @@ function parseVoiceExercise(raw: string): RawVoiceExercise | null {
     rest: rest || "60s",
     explicitSets: !!sets,
     explicitReps: !!reps,
+    ...(position != null ? { position } : {}),
   };
 }
 
@@ -411,11 +441,14 @@ const ORDINALS: Record<string, VoicePosition> = {
   decimo: 9, decima: 9, ultimo: "last", ultima: "last", anterior: "last",
 };
 const ORD = Object.keys(ORDINALS).join("|");
-const DEST = `${ORD}|final|comeco|inicio`;
+// Posição falada por extenso ou por número: "segundo", "exercício 3", "no 1".
+const POS = `${ORD}|\\d+`;
+const DEST = `${POS}|final|comeco|inicio`;
 
 function destPosition(word: string): VoicePosition {
   if (word === "final") return "last";
   if (word === "comeco" || word === "inicio") return 0;
+  if (/^\d+$/.test(word)) return Math.max(0, Number(word) - 1);
   return ORDINALS[word];
 }
 
@@ -438,23 +471,28 @@ export function parseVoiceWorkoutAdjustment(raw: string): { command: VoiceComman
 
   let m: RegExpMatchArray | null;
   // Trocar de lugar: "troca o segundo com o último"
-  if ((m = plain.match(new RegExp(`^(?:troca|troque|inverte|inverta)\\s+(?:o\\s+|a\\s+)?(${ORD})\\s+(?:exercicio\\s+)?com\\s+(?:o\\s+|a\\s+)?(${ORD})\\b`)))) {
-    return done({ type: "swap", a: ORDINALS[m[1]], b: ORDINALS[m[2]] }, m);
+  if ((m = plain.match(new RegExp(`^(?:troca|troque|inverte|inverta)\\s+(?:o\\s+|a\\s+)?(${POS})\\s+(?:exercicio\\s+)?com\\s+(?:o\\s+|a\\s+)?(${POS})\\b`)))) {
+    return done({ type: "swap", a: destPosition(m[1]), b: destPosition(m[2]) }, m);
   }
   // Reordenar: "coloque esse segundo exercício no último", "coloque o
   // último no primeiro", "passa esse exercício para o final"
-  if ((m = plain.match(new RegExp(`^(?:coloca|coloque|manda|mande|move|mova|passa|passe|troca|troque|muda|mude|joga|jogue)\\s+(?:esse\\s+|este\\s+|o\\s+|a\\s+)?(${ORD})?\\s*(?:exercicio\\s+)?(?:no|na|para o|para a|pra o|pra a|pro|pra|para)\\s+(?:o\\s+|a\\s+)?(${DEST})\\b`)))) {
-    return done({ type: "move", from: m[1] ? ORDINALS[m[1]] : "last", to: destPosition(m[2]) }, m);
+  if ((m = plain.match(new RegExp(`^(?:coloca|coloque|manda|mande|move|mova|passa|passe|troca|troque|muda|mude|joga|jogue)\\s+(?:esse\\s+|este\\s+|o\\s+|a\\s+)?(${POS})?\\s*(?:exercicio\\s+)?(?:no|na|para o|para a|pra o|pra a|pro|pra|para)\\s+(?:o\\s+|a\\s+)?(${DEST})\\b`)))) {
+    return done({ type: "move", from: m[1] ? destPosition(m[1]) : "last", to: destPosition(m[2]) }, m);
   }
-  if ((m = plain.match(new RegExp(`^(?:esse\\s+|este\\s+|o\\s+|a\\s+)?(${ORD})?\\s*exercicio\\s+(?:vai|passa|fica)\\s+(?:para o|para a|pro|pra|no|na|para)\\s+(?:o\\s+|a\\s+)?(${DEST})\\b`)))) {
-    return done({ type: "move", from: m[1] ? ORDINALS[m[1]] : "last", to: destPosition(m[2]) }, m);
+  if ((m = plain.match(new RegExp(`^(?:esse\\s+|este\\s+|o\\s+|a\\s+)?(${POS})?\\s*exercicio\\s+(?:vai|passa|fica)\\s+(?:para o|para a|pro|pra|no|na|para)\\s+(?:o\\s+|a\\s+)?(${DEST})\\b`)))) {
+    return done({ type: "move", from: m[1] ? destPosition(m[1]) : "last", to: destPosition(m[2]) }, m);
   }
   // Apagar um exercício, nas duas ordens de fala.
-  if ((m = plain.match(new RegExp(`^(?:o\\s+|a\\s+)?exercicio\\s+(${ORD})\\s+(?:apaga|apague|exclui|exclua|tira|tire|remove|remova)(?:\\s+(?:ele|ela))?\\b`)))) {
-    return done({ type: "remove", index: ORDINALS[m[1]] }, m);
+  if ((m = plain.match(new RegExp(`^(?:o\\s+|a\\s+)?exercicio\\s+(${POS})\\s+(?:apaga|apague|exclui|exclua|tira|tire|remove|remova)(?:\\s+(?:ele|ela))?\\b`)))) {
+    return done({ type: "remove", index: destPosition(m[1]) }, m);
   }
-  if ((m = plain.match(new RegExp(`^(?:apaga|apague|exclui|exclua|remove|remova|tira|tire)\\s+(?:esse\\s+|este\\s+|o\\s+|a\\s+)?(${ORD})\\s*(?:exercicio)?\\b`)))) {
-    return done({ type: "remove", index: ORDINALS[m[1]] }, m);
+  if ((m = plain.match(new RegExp(`^(?:apaga|apague|exclui|exclua|remove|remova|tira|tire)\\s+(?:esse\\s+|este\\s+|o\\s+|a\\s+)?(?:exercicio\\s+(?:numero\\s+)?)?(${POS})\\s*(?:exercicio)?\\b`)))) {
+    return done({ type: "remove", index: destPosition(m[1]) }, m);
+  }
+  // "apague" sozinho tira o exercício atual/último — não apaga a ficha
+  // toda (isso é "apaga tudo").
+  if ((m = plain.match(/^(?:apaga|apague|exclui|exclua|remove|remova|tira|tire)(?:\s+(?:ai|isso|por favor))?$/))) {
+    return done({ type: "remove", index: "last" }, m);
   }
   if ((m = plain.match(/^(?:apaga|apague|exclui|exclua|remove|remova|tira|tire)\s+(?:esse|este)\s+exercicio\b/))) {
     return done({ type: "remove", index: "last" }, m);
@@ -467,9 +505,14 @@ export function parseVoiceWorkoutAdjustment(raw: string): { command: VoiceComman
     const name = m[1].trim();
     if (name && name !== "exercicio") return { command: { type: "remove", index: "last", name }, rest: "" };
   }
-  // Voltar para um exercício: "volta lá no segundo exercício"
-  if ((m = plain.match(new RegExp(`^(?:volta|voltar|vai|retorna|mostra|mostre)\\s+(?:la\\s+|aqui\\s+)?(?:no|na|para o|para a|pro|pra|o|a)?\\s*(${ORD})\\s*(?:exercicio)?\\b`)))) {
-    return done({ type: "focus", index: ORDINALS[m[1]] }, m);
+  // Voltar para um exercício: "volte no exercício 1", "volta lá no
+  // segundo exercício", "exercício 3", "começa pelo exercício 1" — o
+  // próximo ditado entra naquela posição.
+  if ((m = plain.match(new RegExp(`^(?:volta|volte|voltar|vai|retorna|retorne|mostra|mostre|comeca|comece|comecar|inicia|inicie)\\s+(?:la\\s+|aqui\\s+)?(?:pelo|pela|no|na|para o|para a|pro|pra|do|da|o|a)?\\s*(?:exercicio\\s+(?:numero\\s+)?)?(${POS})\\s*(?:exercicio)?\\b`)))) {
+    return done({ type: "focus", index: destPosition(m[1]) }, m);
+  }
+  if ((m = plain.match(new RegExp(`^(?:o\\s+|a\\s+)?exercicio\\s+(?:numero\\s+)?(${POS})$`)))) {
+    return done({ type: "focus", index: destPosition(m[1]) }, m);
   }
   // Desfazer: "volta", "desfaz", "não, volta"
   if ((m = plain.match(/^(?:nao\s+|ops\s+)?(?:volta|voltar|desfaz|desfazer|desfaca)(?:\s+(?:ai|isso|um|o ultimo|a ultima|por favor))?\b/))) {

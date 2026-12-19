@@ -20,6 +20,7 @@ import {
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
 import { PartnerCheckins } from "@/components/app/PartnerCheckins";
+import { ExerciseIllustration } from "@/components/aluno/StudentWorkoutExecution";
 import { GymMusicRemote } from "@/components/app/GymMusic";
 import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
 import { registerAppServiceWorker } from "@/lib/service-worker";
@@ -661,6 +662,34 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, unrea
       return (data ?? []).filter((t) => /professor|instrutor|admin/i.test(t.cargo ?? ""));
     },
   });
+  // Excluir mensagem/pedido: sai da lista de vez, com confirmação.
+  async function deleteRequest(request: any, studentName: string) {
+    if (!confirm(`Excluir a mensagem de ${studentName}? O pedido sai da lista.`)) return;
+    const { error } = await (supabase as any).from("student_workout_review_requests")
+      .delete().eq("id", request.id);
+    if (error) {
+      // Sem permissão de apagar a linha: encerra o pedido, que sai da
+      // lista de pendentes do mesmo jeito.
+      const { error: updateError } = await (supabase as any).from("student_workout_review_requests")
+        .update({ status: "atendido", reviewed_by: me.id, reviewed_at: new Date().toISOString() })
+        .eq("id", request.id).eq("status", "pendente");
+      if (updateError) { toast.error("Não foi possível excluir a mensagem."); return; }
+    }
+    toast.success("Mensagem excluída.");
+    qc.invalidateQueries({ queryKey: ["professor-change-requests"] });
+  }
+  // Recado excluído some neste aparelho (não apaga para os outros).
+  const [hiddenRecados, setHiddenRecados] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(`alt-professor-recados-excluidos-${me.id}`) ?? "[]"); }
+    catch { return []; }
+  });
+  const visibleRecados = recados.filter((r: any) => !hiddenRecados.includes(r.id));
+  function deleteRecado(id: string) {
+    const next = [...new Set([...hiddenRecados, id])].slice(-200);
+    setHiddenRecados(next);
+    try { localStorage.setItem(`alt-professor-recados-excluidos-${me.id}`, JSON.stringify(next)); } catch { /* segue */ }
+    toast.success("Recado excluído neste aparelho.");
+  }
   async function forward(request: any, professor: { id: string; full_name: string }) {
     // Só o administrador dispara o pedido para outro professor.
     if (!canForwardWorkoutChangeRequest(me)) return;
@@ -686,7 +715,7 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, unrea
   // Recado/aviso vazio não ocupa a frente: o botão só aparece quando há
   // alguma coisa (recados e avisos continuam na aba Mais). Aviso da
   // academia o administrador chama direto no WhatsApp.
-  const activeOpen = (open === "recados" && recados.length === 0) || (open === "avisos" && avisos.length === 0) ? null : open;
+  const activeOpen = (open === "recados" && visibleRecados.length === 0) || (open === "avisos" && avisos.length === 0) ? null : open;
   // Abrir Pedidos marca como lido: o selinho vermelho some, o pedido
   // continua lá até montar o treino.
   useEffect(() => { if (activeOpen === "pedidos") onOpenPedidos?.(); }, [activeOpen]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -728,8 +757,8 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, unrea
         <HojeButton icon={CalendarClock} label="Aulas" hint={todayClasses.length ? `${todayClasses.length} hoje` : `Muay Thai ${muayNext}`} open={false} onClick={() => toggle("aulas")} />
         <HojeButton icon={Users} label="Na academia" hint={`${nowStudents.length} agora`} open={false} onClick={() => toggle("agora")} />
         <HojeButton icon={Dumbbell} label="Pedidos de treino" hint={unreadChangeRequests ? `${unreadChangeRequests} novo(s)` : changeRequests.length ? "para montar" : "nenhum"} badge={unreadChangeRequests} open={false} onClick={() => toggle("pedidos")} />
-        {recados.length > 0 && (
-          <HojeButton icon={MessageCircle} label="Recados" hint={`${recados.length} da academia`} open={false} onClick={() => toggle("recados")} />
+        {visibleRecados.length > 0 && (
+          <HojeButton icon={MessageCircle} label="Recados" hint={`${visibleRecados.length} da academia`} open={false} onClick={() => toggle("recados")} />
         )}
         {avisos.length > 0 && (
           <HojeButton icon={Bell} label="Avisos" hint={`${avisos.length} do seu trabalho`} open={false} onClick={() => toggle("avisos")} />
@@ -800,6 +829,8 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, unrea
                   </span>
                   <button onClick={() => onOpenStudent(student, "treino")}
                     className="shrink-0 rounded-lg bg-[#facc15] px-3 py-2 text-sm font-black text-black">Montar treino</button>
+                  <button aria-label={`Excluir mensagem de ${student.name}`} onClick={() => void deleteRequest(r, student.name)}
+                    className="shrink-0 rounded-lg border border-red-400/40 px-2.5 py-2 text-sm font-black text-red-400">Excluir</button>
                 </div>
                 {parsed.text && <p className="mt-2 line-clamp-2 whitespace-pre-wrap text-sm text-zinc-300">“{parsed.text}”</p>}
                 <ChangeRequestConversation me={me} request={r} studentName={student.name} requestText={parsed.text} />
@@ -825,11 +856,11 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, unrea
         </Card>
       ))}
 
-      {activeOpen === "recados" && (recados.length > 0 ? (
+      {activeOpen === "recados" && (visibleRecados.length > 0 ? (
         <Card title="Recados da academia" icon={MessageCircle}>
-          <div className="space-y-1.5">{recados.map((r: any) => (
+          <div className="space-y-1.5">{visibleRecados.map((r: any) => (
             <article key={r.id} className="rounded-lg bg-black p-3">
-              <p className="font-bold">{r.title}</p>
+              <div className="flex items-start gap-2"><p className="min-w-0 flex-1 font-bold">{r.title}</p><button aria-label="Excluir recado" onClick={() => deleteRecado(r.id)} className="shrink-0 rounded border border-white/15 px-2 py-1 text-xs font-bold text-red-400">Excluir</button></div>
               <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{r.parsed.text}</p>
             </article>
           ))}</div>
@@ -1024,6 +1055,11 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
   // antes mesmo de a frase fechar. Ao fechar, entra de verdade nos campos.
   const [voicePreview, setVoicePreview] = useState<VoiceExercise[]>([]);
   const [lastAdded, setLastAdded] = useState(-1);
+  // Posição onde o próximo exercício ditado entra: "volte no exercício
+  // 1" / "começa pelo 1" coloca o cursor ali; sem cursor, entra no fim.
+  const [voiceCursor, setVoiceCursor] = useState<number | null>(null);
+  const voiceCursorRef = useRef<number | null>(null);
+  voiceCursorRef.current = voiceCursor;
   // "Volta" desfaz a última mexida por voz na ficha.
   const undoStackRef = useRef<{ plan: WorkoutDraft[]; idx: number }[]>([]);
   const previewRef = useRef<HTMLDivElement | null>(null);
@@ -1133,15 +1169,25 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
         continue;
       }
       if (cmd.type === "focus" || cmd.type === "remove" || cmd.type === "move" || cmd.type === "swap") {
-        if (!planNow.length) { toast.error("A ficha ainda não tem exercício."); continue; }
+        if (!planNow.length) planNow = [{ letter: "A", name: "Treino A", notes: "", validUntil: "", exercises: [] }];
         const idx = Math.min(idxNow, planNow.length - 1);
         const list = planNow[idx].exercises;
-        if (!list.length) { toast.error("A ficha ainda não tem exercício."); continue; }
+        if (!list.length && cmd.type !== "focus") { toast.error("A ficha ainda não tem exercício."); continue; }
+        if (!list.length && cmd.type === "focus") {
+          // Ficha vazia: "começa pelo exercício 1" só posiciona o cursor.
+          voiceCursorRef.current = 0;
+          setVoiceCursor(0);
+          toast.success("Começando pelo exercício 1. Pode ditar.");
+          continue;
+        }
         if (cmd.type === "focus") {
           const at = resolvePos(cmd.index, list.length);
           if (at < 0 || at >= list.length) { toast.error(`Não achei esse exercício. A ficha tem ${list.length}.`); continue; }
           focusIdx = at;
-          toast.success(`${at + 1}º exercício: ${list[at].exercise}`);
+          // O próximo ditado entra nesta posição, começando por ela.
+          voiceCursorRef.current = at;
+          setVoiceCursor(at);
+          toast.success(`${at + 1}º exercício: ${list[at].exercise}. O próximo que ditar entra aqui.`);
           continue;
         }
         if (cmd.type === "remove") {
@@ -1155,7 +1201,9 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
           planNow = planNow.map((w, i) => i === idx ? { ...w, exercises: list.filter((_, j) => j !== at) } : w);
           cleared = true;
           focusIdx = Math.min(at, list.length - 2);
-          toast.success(`Apaguei ${removed.exercise}. Pode ditar de novo.`);
+          voiceCursorRef.current = at;
+          setVoiceCursor(at);
+          toast.success(`Apaguei o ${at + 1}º (${removed.exercise}). O próximo que ditar entra aqui.`);
           continue;
         }
         if (cmd.type === "move") {
@@ -1189,6 +1237,8 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
       }
       if (cmd.type === "clear") {
         planNow = planNow.map((w) => ({ ...w, exercises: [] }));
+        voiceCursorRef.current = 0;
+        setVoiceCursor(0);
         cleared = true;
         continue;
       }
@@ -1196,11 +1246,28 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
       if (!planNow.length) planNow = [{ letter: "A", name: "Treino A", notes: "", validUntil: "", exercises: [] }];
       const idx = Math.min(idxNow, planNow.length - 1);
       const notes = cmd.exercise.technique ? `[[ALT_TECHNIQUE:${cmd.exercise.technique}:${group}]]` : "";
-      const { technique: _t, ...exercise } = cmd.exercise;
-      lastIdx = planNow[idx].exercises.length;
-      planNow = planNow.map((w, i) => i === idx ? { ...w, exercises: [...w.exercises, { ...exercise, notes }] } : w);
+      const { technique: _t, position, ...exercise } = cmd.exercise;
+      // Posição falada ("exercício 1 leg press") ou cursor ("volte no
+      // exercício 1") manda: entra naquela posição, substituindo o que
+      // estava ali. Sem posição, entra no fim, na sequência.
+      const target = position ?? voiceCursorRef.current;
+      const current = planNow[idx].exercises;
+      if (target != null && target < current.length) {
+        lastIdx = target;
+        planNow = planNow.map((w, i) => i === idx
+          ? { ...w, exercises: current.map((e, j) => j === target ? { ...exercise, notes } : e) } : w);
+      } else {
+        lastIdx = current.length;
+        planNow = planNow.map((w, i) => i === idx ? { ...w, exercises: [...w.exercises, { ...exercise, notes }] } : w);
+      }
+      // O cursor anda para o próximo: ditar em seguida continua a
+      // sequência a partir da posição onde ele mandou começar.
+      if (target != null) {
+        voiceCursorRef.current = lastIdx + 1;
+        setVoiceCursor(lastIdx + 1);
+      }
       added++;
-      toast.success(`${exercise.exercise} ${exercise.sets}×${exercise.reps}${exercise.load ? " " + exercise.load : ""}${cmd.exercise.technique ? " · " + cmd.exercise.technique.toUpperCase() : ""}`);
+      toast.success(`${lastIdx + 1}º · ${exercise.exercise} ${exercise.sets}×${exercise.reps}${exercise.load ? " " + exercise.load : ""}${cmd.exercise.technique ? " · " + cmd.exercise.technique.toUpperCase() : ""}`);
     }
     if (added || cleared || commands.some((c) => c.type === "workout")) {
       planRef.current = planNow;
@@ -1393,11 +1460,12 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
             <details className="mt-1.5">
               <summary className="cursor-pointer text-xs font-bold text-zinc-400">Como falar o treino</summary>
               <p className="mt-1 text-xs text-zinc-400">
-                Fale um por um: “supino reto dez a quinze repetições”, “o segundo é um crucifixo
-                de dez a quinze”, “elevação lateral bi-set com elevação frontal”. Cada um entra
-                direto nos campos da ficha. Ajustes por voz: “volta” desfaz, “apague esse
-                exercício”, “volta lá no segundo exercício”, “coloque o segundo no último”,
-                “coloque o último no primeiro”. “Salvar o treino” salva e “apaga tudo” limpa.
+                Fale um por um: “exercício 1 leg press”, “exercício 2 cadeira extensora”,
+                “exercício 3 mesa flexora”, “cadeira extensora bi-set com mesa flexora”.
+                Cada um entra direto nos campos da ficha, na posição falada. Ajustes por
+                voz: “volte no exercício 1”, “exercício 3”, “apague” tira o atual,
+                “apague o exercício 3”, “volta” desfaz. “Salvar o treino” salva e
+                “apaga tudo” limpa a ficha e recomeça pelo 1.
               </p>
             </details>
             <div className="mt-2 rounded-xl border border-[#facc15]/30 bg-black p-2.5">
@@ -1481,10 +1549,23 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                       if (!tech) return null;
                       const partners = active.exercises.filter((x) => x.notes.includes(`:${tech[2]}]]`));
                       if (partners.length < 2) return null;
+                      const isFirst = partners[0] === e;
                       return (
-                        <p className="mb-1 rounded bg-[#facc15]/15 px-2 py-0.5 text-[11px] font-black text-[#facc15]">
-                          {tech[1].toUpperCase()} — combinação: {partners.map((x) => x.exercise).join(" + ")} (executar juntos)
-                        </p>
+                        <>
+                          <p className="mb-1 rounded bg-[#facc15]/15 px-2 py-0.5 text-[11px] font-black text-[#facc15]">
+                            {tech[1].toUpperCase()} — combinação: {partners.map((x) => x.exercise).join(" + ")} (executar juntos)
+                          </p>
+                          {isFirst && (
+                            <div className={`mb-1 grid gap-1.5 ${partners.length > 2 ? "grid-cols-3" : "grid-cols-2"}`}>
+                              {partners.map((x, pi) => (
+                                <div key={pi}>
+                                  <p className="truncate text-center text-[11px] font-black text-[#facc15]">{pi + 1}. {x.exercise}</p>
+                                  <ExerciseIllustration exercise={x.exercise} compact bare />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
                       );
                     })()}
                     <div className="flex items-center gap-1.5">
@@ -1520,7 +1601,7 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                   <div key={"voz" + k} ref={k === 0 ? previewRef : undefined}
                     className="rounded-lg border-2 border-dashed border-[#facc15] bg-[#facc15]/10 p-2">
                     <p className="text-xs font-black text-[#facc15]">OUVINDO — ENTRANDO NA FICHA</p>
-                    <p className="font-semibold">{e.exercise}{e.technique ? ` · ${e.technique.toUpperCase()}` : ""}</p>
+                    <p className="font-semibold">{(e.position ?? ((voiceCursor ?? active?.exercises.length ?? 0) + k)) + 1}º · {e.exercise}{e.technique ? ` · ${e.technique.toUpperCase()}` : ""}</p>
                     <p className="text-sm text-zinc-300">{e.sets} séries × {e.reps} repetições{e.load ? ` · ${e.load}` : ""} · descanso {e.rest}</p>
                   </div>
                 ))}
@@ -1539,7 +1620,7 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
               {voicePreview.map((e, k) => (
                 <div key={"voz" + k} className="rounded-lg border-2 border-dashed border-[#facc15] bg-[#facc15]/10 p-2">
                   <p className="text-xs font-black text-[#facc15]">OUVINDO — ENTRANDO NA FICHA</p>
-                  <p className="font-semibold">{e.exercise}{e.technique ? ` · ${e.technique.toUpperCase()}` : ""}</p>
+                  <p className="font-semibold">{(e.position ?? ((voiceCursor ?? active?.exercises.length ?? 0) + k)) + 1}º · {e.exercise}{e.technique ? ` · ${e.technique.toUpperCase()}` : ""}</p>
                   <p className="text-sm text-zinc-300">{e.sets} séries × {e.reps} repetições{e.load ? ` · ${e.load}` : ""} · descanso {e.rest}</p>
                 </div>
               ))}

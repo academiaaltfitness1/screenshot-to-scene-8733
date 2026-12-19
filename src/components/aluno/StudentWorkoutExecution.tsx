@@ -32,6 +32,7 @@ const EXERCISE_SEARCH_ALIASES: Record<string, string[]> = {
   "remada baixa": ["seated cable row", "seated row"],
   "remada curvada": ["bent over barbell row", "barbell bent over row"],
   "leg press 45": ["45 degree leg press", "leg press"],
+  "leg press": ["leg press"],
   "cadeira extensora": ["leg extension"],
   "mesa flexora": ["lying leg curl", "leg curl"],
   "stiff": ["romanian deadlift"],
@@ -56,7 +57,7 @@ function normalizeExerciseName(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { exercise: string; videoUrl?: string | null; compact?: boolean }) {
+export function ExerciseIllustration({ exercise, videoUrl, compact = false, bare = false }: { exercise: string; videoUrl?: string | null; compact?: boolean; bare?: boolean }) {
   const [showVideo, setShowVideo] = useState(false);
   const { data: library = [], isLoading } = useQuery<ExerciseMediaRecord[]>({
     queryKey: ["repdb-exercise-illustrations"],
@@ -107,18 +108,18 @@ export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { 
 
   return (
     <div className="mt-2 rounded-lg border border-white/10 bg-[#101010] p-2">
-      <p className="mb-1 text-[10px] font-bold uppercase tracking-wide text-[#facc15]">Demonstração</p>
+      {!bare && <p className="mb-1 text-[10px] font-bold uppercase tracking-wide text-[#facc15]">Demonstração</p>}
       <style>{"@keyframes alt-exercise-loop { 0%, 42% { opacity: 1; } 50%, 92% { opacity: 0; } 100% { opacity: 1; } } @keyframes alt-exercise-loop-reverse { 0%, 42% { opacity: 0; } 50%, 92% { opacity: 1; } 100% { opacity: 0; } }"}</style>
       <div className={`relative mx-auto aspect-square w-full ${compact ? "max-w-[110px]" : "max-w-[150px]"} overflow-hidden rounded-lg bg-white`}>
         {(startPath || mainPath) && <img src={imageBase + (startPath || mainPath)} alt={exercise + " — posição inicial"} loading="lazy" className="absolute inset-0 h-full w-full object-contain" style={{ animation: peakPath ? "alt-exercise-loop 2.4s ease-in-out infinite" : "none" }} />}
         {peakPath && <img src={imageBase + peakPath} alt={exercise + " — posição final"} loading="lazy" className="absolute inset-0 h-full w-full object-contain" style={{ animation: "alt-exercise-loop-reverse 2.4s ease-in-out infinite" }} />}
       </div>
-      <p className="mt-1 text-center text-[9px] text-zinc-600">Ilustração em loop · <a href="https://repdb.co" target="_blank" rel="noreferrer" className="underline">RepDB</a></p>
+      {!bare && <p className="mt-1 text-center text-[9px] text-zinc-600">Ilustração em loop · <a href="https://repdb.co" target="_blank" rel="noreferrer" className="underline">RepDB</a></p>}
       {youtubeEmbedUrl && showVideo && <div className="mx-auto mt-2 aspect-video w-full max-w-[240px] overflow-hidden rounded-md bg-black"><iframe src={youtubeEmbedUrl} title={`Vídeo demonstrativo de ${exercise}`} className="h-full w-full" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /></div>}
-      <div className="mt-1.5 flex flex-wrap justify-center gap-1.5">
+      {!bare && <div className="mt-1.5 flex flex-wrap justify-center gap-1.5">
         {youtubeEmbedUrl && <button type="button" onClick={() => setShowVideo(v => !v)} className="inline-flex items-center gap-1 rounded-full border border-[#facc15]/50 px-2.5 py-1 text-[11px] font-bold text-[#facc15]"><Youtube size={13} /> {showVideo ? "Fechar vídeo" : "Vídeo do professor"}</button>}
         <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(exercise + " execução correta")}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-full border border-white/20 px-2.5 py-1 text-[11px] font-bold text-zinc-200" aria-label={`Buscar vídeo demonstrativo de ${exercise} no YouTube`}><Youtube size={13} /> YouTube</a>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -354,6 +355,16 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
                       </li>
                     ))}
                   </ol>
+                  {/* Bi-set/tri-set: ilustração de TODOS os exercícios
+                      da combinação, lado a lado, numeradas. */}
+                  <div className={`mt-2 grid gap-1.5 ${linked.length > 2 ? "grid-cols-3" : "grid-cols-2"}`}>
+                    {linked.map((item, k) => (
+                      <div key={item.id}>
+                        <p className="truncate text-center text-[11px] font-black text-[#facc15]">{k + 1}. {item.exercise}</p>
+                        <ExerciseIllustration exercise={item.exercise} compact bare />
+                      </div>
+                    ))}
+                  </div>
                 </>
               : technique.type === "drop-set"
                 ? <p className="mt-1 text-xs text-zinc-200">Ao terminar a série, reduza a carga e continue conforme a orientação do professor.</p>
@@ -362,7 +373,14 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
                   : null}
           </div>;
         })()}
-        <ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} />
+        {(() => {
+          // Combinado já mostrou as ilustrações de todos lado a lado
+          // no bloco da técnica; aqui só o exercício sozinho.
+          const t = readTechnique(ex.notes);
+          const linked = t.group ? activeWorkout.workout_exercises.filter(item => readTechnique(item.notes).group === t.group) : [];
+          const combined = linked.length > 1 && ["bi-set", "tri-set", "super-set"].includes(t.type);
+          return combined ? null : <ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} />;
+        })()}
         {(() => {
           const total = setCount(ex);
           const current = Math.min(currentSet[ex.id] ?? 0, total - 1);

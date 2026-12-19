@@ -63,7 +63,7 @@ describe("treino por voz", () => {
       { type: "exercise", exercise: { exercise: "Supino reto", sets: "3", reps: "10–15", load: "", rest: "60s" } },
     ]);
     expect(parseVoiceWorkoutBatch("o segundo é um crucifixo de dez a quinze repetições")).toEqual([
-      { type: "exercise", exercise: { exercise: "Crucifixo", sets: "3", reps: "10–15", load: "", rest: "60s" } },
+      { type: "exercise", exercise: { exercise: "Crucifixo", sets: "3", reps: "10–15", load: "", rest: "60s", position: 1 } },
     ]);
     expect(parseVoiceWorkoutBatch("próximo é um pulley frente de dez a quinze repetições")).toEqual([
       { type: "exercise", exercise: { exercise: "Pulley frente", sets: "3", reps: "10–15", load: "", rest: "60s" } },
@@ -116,6 +116,45 @@ describe("ajustes por voz na ficha", () => {
     expect(parseVoiceWorkoutBatch("volta lá no segundo exercício")).toEqual([{ type: "focus", index: 1 }]);
     expect(parseVoiceWorkoutBatch("o segundo é um crucifixo de dez a quinze repetições"))
       .toMatchObject([{ type: "exercise", exercise: { exercise: "Crucifixo" } }]);
+  });
+  it("aparelhos de perna do jeito que o reconhecimento entrega", () => {
+    expect(parseVoiceWorkoutBatch("leg press quatro séries de doze"))
+      .toMatchObject([{ type: "exercise", exercise: { exercise: "Leg press", sets: "4", reps: "12" } }]);
+    expect(parseVoiceWorkoutBatch("legue press 45 graus três de quinze"))
+      .toMatchObject([{ type: "exercise", exercise: { exercise: "Leg press 45°", sets: "3", reps: "15" } }]);
+    expect(parseVoiceWorkoutBatch("cadeira extensora três de quinze"))
+      .toMatchObject([{ type: "exercise", exercise: { exercise: "Cadeira extensora", sets: "3", reps: "15" } }]);
+    expect(parseVoiceWorkoutBatch("cadeira estensora três de quinze"))
+      .toMatchObject([{ type: "exercise", exercise: { exercise: "Cadeira extensora" } }]);
+    expect(parseVoiceWorkoutBatch("mesa flexora três de doze"))
+      .toMatchObject([{ type: "exercise", exercise: { exercise: "Mesa flexora", sets: "3", reps: "12" } }]);
+    expect(parseVoiceWorkoutBatch("meza flexora três de doze"))
+      .toMatchObject([{ type: "exercise", exercise: { exercise: "Mesa flexora" } }]);
+    // Bi-set de perna: os dois combinados, cada um com seu nome certo.
+    expect(parseVoiceWorkoutBatch("cadeira extensora bi-set com mesa flexora quatro de doze"))
+      .toMatchObject([
+        { type: "exercise", exercise: { exercise: "Cadeira extensora", technique: "bi-set" } },
+        { type: "exercise", exercise: { exercise: "Mesa flexora", technique: "bi-set" } },
+      ]);
+  });
+  it("começando pelo 1: posição falada entra naquela posição", () => {
+    expect(parseVoiceWorkoutBatch("exercício 1 leg press, exercício 2 cadeira extensora, exercício 3 mesa flexora"))
+      .toMatchObject([
+        { type: "exercise", exercise: { exercise: "Leg press", position: 0 } },
+        { type: "exercise", exercise: { exercise: "Cadeira extensora", position: 1 } },
+        { type: "exercise", exercise: { exercise: "Mesa flexora", position: 2 } },
+      ]);
+    expect(parseVoiceWorkoutBatch("o primeiro é leg press"))
+      .toMatchObject([{ type: "exercise", exercise: { exercise: "Leg press", position: 0 } }]);
+  });
+  it("volte no exercício 1, exercício 3 e apague sozinho", () => {
+    expect(parseVoiceWorkoutBatch("volte no exercício 1")).toEqual([{ type: "focus", index: 0 }]);
+    expect(parseVoiceWorkoutBatch("volta no exercício 3")).toEqual([{ type: "focus", index: 2 }]);
+    expect(parseVoiceWorkoutBatch("exercício 3")).toEqual([{ type: "focus", index: 2 }]);
+    expect(parseVoiceWorkoutBatch("começa pelo exercício 1")).toEqual([{ type: "focus", index: 0 }]);
+    expect(parseVoiceWorkoutBatch("apague")).toEqual([{ type: "remove", index: "last" }]);
+    expect(parseVoiceWorkoutBatch("apague o exercício 3")).toEqual([{ type: "remove", index: 2 }]);
+    expect(parseVoiceWorkoutBatch("apaga tudo")).toEqual([{ type: "clear" }]);
   });
   it("reordena: segundo no último, último no primeiro, troca de lugar", () => {
     expect(parseVoiceWorkoutBatch("coloque esse segundo exercício no último"))
