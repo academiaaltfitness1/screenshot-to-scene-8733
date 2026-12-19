@@ -196,6 +196,14 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
     try { return JSON.parse(localStorage.getItem(`alt-professor-recados-vistos-${me.id}`) ?? "[]"); }
     catch { return []; }
   });
+  // Pedidos de troca já lidos neste aparelho (assinatura = pedido +
+  // último comentário do aluno): pedido lido ou já respondido não
+  // continua contando no selinho vermelho. O pedido continua em
+  // Pedidos até montar o treino — só o número some.
+  const [seenChangeRequests, setSeenChangeRequests] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(`alt-professor-pedidos-vistos-${me.id}`) ?? "[]"); }
+    catch { return []; }
+  });
   const today = todayISO();
 
   const { data: students = [] } = useQuery({
@@ -308,11 +316,50 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
   const myChangeRequests = changeRequests.filter((r: any) =>
     canSeeWorkoutChangeRequest(me, parseWorkoutChangeNote(r.note).professorId));
 
+  // Respostas já enviadas e comentários do aluno, para saber quais
+  // pedidos já foram respondidos (não contam mais no selinho).
+  const changeRequestIds = myChangeRequests.map((r: any) => r.id).join(",");
+  const { data: changeThread = { replies: [] as any[], goals: [] as any[] } } = useQuery({
+    queryKey: ["professor-change-answered", changeRequestIds],
+    enabled: myChangeRequests.length > 0,
+    queryFn: async () => {
+      const studentIds = [...new Set(myChangeRequests.map((r: any) => r.student_id))];
+      const [replies, goals] = await Promise.all([
+        supabase.from("announcements").select("body,created_at")
+          .like("body", "%ALT_RESPOSTA_TROCA:%")
+          .order("created_at", { ascending: false }).limit(100),
+        supabase.from("student_goals").select("student_id,note").in("student_id", studentIds),
+      ]);
+      return { replies: replies.data ?? [], goals: goals.data ?? [] };
+    },
+    refetchInterval: 30000,
+  });
+  const changeRequestState = myChangeRequests.map((r: any) => {
+    const requestText = parseWorkoutChangeNote(r.note).text;
+    const norm = (t: string) => t.trim().toLowerCase().replace(/\s+/g, " ");
+    const goal = changeThread.goals.find((g: any) => g.student_id === r.student_id);
+    const comments = parseStudentThread(goal?.note).messages
+      .filter((m: any) => norm(m.text) && norm(m.text) !== norm(requestText ?? ""));
+    const lastCommentAt = comments.length ? comments[comments.length - 1].at : "";
+    const replies = changeThread.replies.filter((a: any) => parseWorkoutReply(a.body).requestId === r.id);
+    const lastReplyAt = replies.length ? replies[0].created_at : "";
+    const answered = !!lastReplyAt && (!lastCommentAt || lastReplyAt >= lastCommentAt);
+    return { id: r.id, signature: `${r.id}:${lastCommentAt}`, answered };
+  });
+  const unreadChangeRequests = changeRequestState
+    .filter((r) => !r.answered && !seenChangeRequests.includes(r.signature)).length;
+  function markChangeRequestsSeen() {
+    const signatures = changeRequestState.map((r) => r.signature);
+    if (!signatures.some((sig) => !seenChangeRequests.includes(sig))) return;
+    const next = [...new Set([...seenChangeRequests, ...signatures])].slice(-200);
+    setSeenChangeRequests(next);
+    try { localStorage.setItem(`alt-professor-pedidos-vistos-${me.id}`, JSON.stringify(next)); } catch { /* segue */ }
+  }
   const newRecados = recados.filter((r: any) => !seenRecados.includes(r.id));
-  const hojeBadge = myChangeRequests.length + newRecados.length;
+  const hojeBadge = unreadChangeRequests + newRecados.length;
   // Abrir a tela Hoje mostra os recados: eles deixam de ser novos e o
-  // selinho some. Pedido de troca continua contando até ser atendido
-  // (montar o treino) — responder a mensagem não encerra o pedido.
+  // selinho some. Pedido de troca lido ou respondido também sai do
+  // selinho, mas continua em Pedidos até montar o treino.
   useEffect(() => {
     if (tab !== "hoje" || newRecados.length === 0) return;
     const next = [...new Set([...seenRecados, ...recados.map((r: any) => r.id)])].slice(-200);
@@ -399,6 +446,7 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
           <HojeTab
             me={me} todayClasses={todayClasses} classes={classes}
             nowStudents={nowStudents} changeRequests={myChangeRequests}
+            unreadChangeRequests={unreadChangeRequests} onOpenPedidos={markChangeRequestsSeen}
             avisos={avisos} recados={recados} onOpenStudent={openStudent}
             onGoAulas={() => setTab("aulas")}
           />
@@ -530,6 +578,7 @@ function ChangeRequestConversation({ me, request, studentName, requestText }: an
       setOpen(false);
       toast.success(`${studentName.split(" ")[0]} recebeu sua resposta no aplicativo dele.`);
       qc.invalidateQueries({ queryKey: ["professor-change-replies", request.id] });
+      qc.invalidateQueries({ queryKey: ["professor-change-answered"] });
       qc.invalidateQueries({ queryKey: ["professor-change-requests"] });
     } catch (e) { toast.error(errMsg(e)); } finally { setSending(false); }
   }
@@ -588,11 +637,14 @@ function HojeButton({ icon: Icon, label, hint, badge, open, onClick }: any) {
   );
 }
 
-function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, avisos, recados, onOpenStudent, onGoAulas }: any) {
+function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, unreadChangeRequests, onOpenPedidos, avisos, recados, onOpenStudent, onGoAulas }: any) {
   const [releasing, setReleasing] = useState(false);
   // Uma coisa aberta por vez: o principal fica numa tela, sem rolar.
   const [open, setOpen] = useState<string | null>(null);
-  const toggle = (id: string) => setOpen((cur) => (cur === id ? null : id));
+  // Entrar numa opção mostra SÓ ela, em tela cheia do assunto; voltar
+  // para ver as outras opções. Nada de botões na frente com o
+  // conteúdo espremido embaixo.
+  const toggle = (id: string) => setOpen(id);
   async function release() {
     setReleasing(true);
     try {
@@ -635,6 +687,26 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
   // alguma coisa (recados e avisos continuam na aba Mais). Aviso da
   // academia o administrador chama direto no WhatsApp.
   const activeOpen = (open === "recados" && recados.length === 0) || (open === "avisos" && avisos.length === 0) ? null : open;
+  // Abrir Pedidos marca como lido: o selinho vermelho some, o pedido
+  // continua lá até montar o treino.
+  useEffect(() => { if (activeOpen === "pedidos") onOpenPedidos?.(); }, [activeOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openTitle = ({ musica: "Música", aulas: "Aulas", agora: "Na academia agora", pedidos: "Pedidos de treino", recados: "Recados", avisos: "Avisos" } as Record<string, string>)[activeOpen ?? ""] ?? "";
+  if (activeOpen) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        <div className="flex shrink-0 items-center gap-2">
+          <button onClick={() => setOpen(null)}
+            className="flex items-center gap-1 rounded-lg border border-white/15 px-2.5 py-2 text-sm font-bold text-[#facc15]">
+            <ArrowLeft size={18} /> Voltar
+          </button>
+          <h2 className="truncate text-lg font-black">{openTitle}</h2>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {renderOpenSection()}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       {/* O que mais usa, tudo na primeira tela, sem rolar: check-ins
@@ -651,22 +723,25 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
       {/* Botões específicos: cada assunto fechado, abre só o tocado.
           Sem nada aberto, os botões preenchem o resto da tela — nada de
           espaço preto embaixo nem rolar para cima e para baixo. */}
-      <div className={"grid grid-cols-2 gap-2 " + (activeOpen ? "shrink-0" : "min-h-0 flex-1 auto-rows-fr")}>
-        <HojeButton icon={Music} label="Música" hint="tocar e volume" open={activeOpen === "musica"} onClick={() => toggle("musica")} />
-        <HojeButton icon={CalendarClock} label="Aulas" hint={todayClasses.length ? `${todayClasses.length} hoje` : `Muay Thai ${muayNext}`} open={activeOpen === "aulas"} onClick={() => toggle("aulas")} />
-        <HojeButton icon={Users} label="Na academia" hint={`${nowStudents.length} agora`} open={activeOpen === "agora"} onClick={() => toggle("agora")} />
-        <HojeButton icon={Dumbbell} label="Pedidos de treino" hint={changeRequests.length ? "para montar" : "nenhum"} badge={changeRequests.length} open={activeOpen === "pedidos"} onClick={() => toggle("pedidos")} />
+      <div className="grid min-h-0 flex-1 auto-rows-fr grid-cols-2 gap-2">
+        <HojeButton icon={Music} label="Música" hint="tocar e volume" open={false} onClick={() => toggle("musica")} />
+        <HojeButton icon={CalendarClock} label="Aulas" hint={todayClasses.length ? `${todayClasses.length} hoje` : `Muay Thai ${muayNext}`} open={false} onClick={() => toggle("aulas")} />
+        <HojeButton icon={Users} label="Na academia" hint={`${nowStudents.length} agora`} open={false} onClick={() => toggle("agora")} />
+        <HojeButton icon={Dumbbell} label="Pedidos de treino" hint={unreadChangeRequests ? `${unreadChangeRequests} novo(s)` : changeRequests.length ? "para montar" : "nenhum"} badge={unreadChangeRequests} open={false} onClick={() => toggle("pedidos")} />
         {recados.length > 0 && (
-          <HojeButton icon={MessageCircle} label="Recados" hint={`${recados.length} da academia`} open={activeOpen === "recados"} onClick={() => toggle("recados")} />
+          <HojeButton icon={MessageCircle} label="Recados" hint={`${recados.length} da academia`} open={false} onClick={() => toggle("recados")} />
         )}
         {avisos.length > 0 && (
-          <HojeButton icon={Bell} label="Avisos" hint={`${avisos.length} do seu trabalho`} open={activeOpen === "avisos"} onClick={() => toggle("avisos")} />
+          <HojeButton icon={Bell} label="Avisos" hint={`${avisos.length} do seu trabalho`} open={false} onClick={() => toggle("avisos")} />
         )}
       </div>
 
-      {/* Assunto aberto ocupa o resto da tela e rola só por dentro. */}
-      {activeOpen && (
-      <div className="min-h-0 flex-1 overflow-y-auto">
+    </div>
+  );
+
+  function renderOpenSection() {
+    return (
+      <>
 
       {activeOpen === "musica" && (
         <Card title="Música da academia" icon={Music}>
@@ -697,7 +772,7 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
       {activeOpen === "agora" && (
       <Card title={`Na academia agora (${nowStudents.length})`} icon={Users}>
         {nowStudents.length ? (
-          <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">{nowStudents.map(({ student, enteredAt }: any) => (
+          <div className="space-y-1.5">{nowStudents.map(({ student, enteredAt }: any) => (
             <StudentRow key={student.id} s={student}
               hint={`entrou às ${new Date(enteredAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`}
               onClick={() => onOpenStudent(student)} />
@@ -752,7 +827,7 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
 
       {activeOpen === "recados" && (recados.length > 0 ? (
         <Card title="Recados da academia" icon={MessageCircle}>
-          <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5">{recados.map((r: any) => (
+          <div className="space-y-1.5">{recados.map((r: any) => (
             <article key={r.id} className="rounded-lg bg-black p-3">
               <p className="font-bold">{r.title}</p>
               <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{r.parsed.text}</p>
@@ -768,16 +843,15 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
       {activeOpen === "avisos" && (
       <Card title={`Avisos do seu trabalho (${avisos.length})`} icon={Bell}>
         {avisos.length ? (
-          <div className="max-h-80 space-y-1.5 overflow-y-auto pr-0.5">{avisos.map((a: any, i: number) => (
+          <div className="space-y-1.5">{avisos.map((a: any, i: number) => (
             <StudentRow key={i} s={a.student} hint={a.text} onClick={() => onOpenStudent(a.student)} />
           ))}</div>
         ) : <p className="text-sm text-zinc-400">Nenhum aviso: treinos e avaliações dos seus alunos estão em dia.</p>}
       </Card>
       )}
-      </div>
-      )}
-    </div>
-  );
+      </>
+    );
+  }
 }
 
 function AlunosTab({ me, students, allCount, myCount, onlyMine, setOnlyMine, search, setSearch, selected, onSelect, onGoTreino }: any) {
@@ -1299,10 +1373,10 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
     active && updWorkout({ exercises: active.exercises.map((e, j) => j === k ? { ...e, ...patch } : e) });
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2">
       <Card title="Treino do aluno" icon={Dumbbell}>
         <select value={selected?.id ?? ""} onChange={(e) => onSelect(students.find((s: Student) => s.id === e.target.value) ?? null)}
-          className="w-full rounded-lg border border-white/15 bg-black p-3">
+          className="w-full rounded-lg border border-white/15 bg-black p-2.5 text-sm font-semibold">
           <option value="">Escolha o aluno…</option>
           {students.map((s: Student) => <option key={s.id} value={s.id}>{s.matricula} — {s.name}</option>)}
         </select>
@@ -1313,24 +1387,23 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
               hint="Ouvindo… fale exercício por exercício e veja entrando na ficha. Termine com “salvar o treino” e o aluno já visualiza."
               onInterim={previewVoice}
               onFinal={applyVoice}
-              className="mt-3 w-full p-4 text-lg"
+              className="mt-2 w-full p-3 text-base"
               heardClassName="text-sm text-zinc-300"
             />
-            <p className="mt-2 text-sm text-zinc-400">
-              Fale um por um: “supino reto dez a quinze repetições”, “o segundo é um crucifixo
-              de dez a quinze”, “elevação lateral bi-set com elevação frontal”. Cada um entra
-              direto nos campos da ficha. Ajustes por voz: “volta” desfaz, “apague esse
-              exercício”, “volta lá no segundo exercício”, “coloque o segundo no último”,
-              “coloque o último no primeiro”. “Salvar o treino” salva e “apaga tudo” limpa.
-            </p>
-            <div className="mt-3 rounded-xl border border-[#facc15]/30 bg-black p-3">
-              <p className="font-black text-[#facc15]">Copiar treino ou usar modelo pré-definido</p>
-              <p className="mt-1 text-sm text-zinc-400">
-                Copie a ficha já montada de outro aluno — inclusive aluno inativo — ou toque
-                num modelo para preencher automaticamente. Depois ajuste e salve para {selected.name.split(" ")[0]}.
+            <details className="mt-1.5">
+              <summary className="cursor-pointer text-xs font-bold text-zinc-400">Como falar o treino</summary>
+              <p className="mt-1 text-xs text-zinc-400">
+                Fale um por um: “supino reto dez a quinze repetições”, “o segundo é um crucifixo
+                de dez a quinze”, “elevação lateral bi-set com elevação frontal”. Cada um entra
+                direto nos campos da ficha. Ajustes por voz: “volta” desfaz, “apague esse
+                exercício”, “volta lá no segundo exercício”, “coloque o segundo no último”,
+                “coloque o último no primeiro”. “Salvar o treino” salva e “apaga tudo” limpa.
               </p>
+            </details>
+            <div className="mt-2 rounded-xl border border-[#facc15]/30 bg-black p-2.5">
+              <p className="text-sm font-black text-[#facc15]">Copiar treino ou usar modelo pré-definido</p>
               <select defaultValue="" onChange={(e) => { void copyFrom(e.target.value); e.target.value = ""; }}
-                className="mt-3 w-full rounded-lg border border-white/15 bg-[#151515] p-3 font-semibold">
+                className="mt-2 w-full rounded-lg border border-white/15 bg-[#151515] p-2.5 text-sm font-semibold">
                 <option value="">Copiar treino de outro aluno…</option>
                 {(copyStudents?.length ? copyStudents : students)
                   .filter((s: Student) => s.id !== selected.id).map((s: Student) => (
@@ -1339,10 +1412,10 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                   </option>
                 ))}
               </select>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mt-2 flex flex-wrap gap-1.5">
                 {Object.entries(TEMPLATES).map(([name, templatePlan]) => (
                   <button key={name} onClick={() => applyTemplate(name, templatePlan)}
-                    className="rounded-lg bg-[#facc15] px-3 py-2.5 text-left font-black text-black">
+                    className="rounded-lg bg-[#facc15] px-2.5 py-2 text-left text-sm font-black text-black">
                     {name}
                     <span className="block text-[11px] font-bold">{workoutTemplateSummary(templatePlan)}</span>
                   </button>
@@ -1350,7 +1423,7 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                 {savedTemplates.map((template) => (
                   <span key={template.id} className="flex overflow-hidden rounded-lg border border-[#facc15]/50">
                     <button onClick={() => applyTemplate(template.name, template.plan)}
-                      className="px-3 py-2.5 text-left font-black text-[#facc15]">
+                      className="px-2.5 py-2 text-left text-sm font-black text-[#facc15]">
                       {template.name}
                       <span className="block text-[11px] font-bold text-zinc-400">
                         {workoutTemplateSummary(template.plan)}{template.updatedBy ? ` · ${template.updatedBy.split(" ")[0]}` : ""}
@@ -1361,18 +1434,15 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                   </span>
                 ))}
               </div>
-              <div className="mt-3 flex gap-2">
+              <div className="mt-2 flex gap-1.5">
                 <input value={templateName} onChange={(e) => setTemplateName(e.target.value)}
                   placeholder="Nome do novo modelo, ex.: ABC iniciante"
-                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#151515] p-3" />
+                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#151515] p-2.5 text-sm" />
                 <button onClick={() => void saveAsTemplate()} disabled={savingTemplate}
-                  className="shrink-0 rounded-lg border border-[#facc15] px-3 py-3 font-black text-[#facc15] disabled:opacity-50">
+                  className="shrink-0 rounded-lg border border-[#facc15] px-2.5 py-2.5 text-sm font-black text-[#facc15] disabled:opacity-50">
                   {savingTemplate ? "Salvando…" : "Salvar ficha como modelo"}
                 </button>
               </div>
-              <p className="mt-2 text-xs text-zinc-500">
-                Pode salvar quantos modelos quiser. Mesmo nome atualiza o modelo existente.
-              </p>
             </div>
           </>
         )}
@@ -1380,10 +1450,10 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
 
       {selected && (
         <Card title={`Ficha de ${selected.name.split(" ")[0]}`} icon={ClipboardList}>
-          <div className="mb-3 flex flex-wrap gap-2">
+          <div className="mb-2 flex flex-wrap gap-1.5">
             {plan.map((w, i) => (
               <button key={i} onClick={() => setActiveIdx(i)}
-                className={"rounded-lg px-4 py-2 font-black " + (i === activeIdx ? "bg-[#facc15] text-black" : "border border-white/15")}>
+                className={"rounded-lg px-3.5 py-1.5 font-black " + (i === activeIdx ? "bg-[#facc15] text-black" : "border border-white/15")}>
                 {w.letter}
               </button>
             ))}
@@ -1391,53 +1461,59 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
               const letter = String.fromCharCode(65 + plan.length);
               setPlan([...plan, { letter, name: `Treino ${letter}`, notes: "", validUntil: "", exercises: [] }]);
               setActiveIdx(plan.length);
-            }} className="rounded-lg border border-dashed border-white/25 px-4 py-2 font-bold">+ Treino</button>
+            }} className="rounded-lg border border-dashed border-white/25 px-3.5 py-1.5 text-sm font-bold">+ Treino</button>
           </div>
           {active ? (
             <>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-1.5">
                 <input value={active.name} onChange={(e) => updWorkout({ name: e.target.value })} placeholder="Nome do treino"
-                  className="rounded-lg border border-white/15 bg-black p-3" />
-                <label className="text-xs text-zinc-400">Validade
+                  className="rounded-lg border border-white/15 bg-black p-2 text-sm font-semibold" />
+                <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">Validade
                   <input type="date" value={active.validUntil} onChange={(e) => updWorkout({ validUntil: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-white/15 bg-black p-2.5 text-sm text-white" />
+                    className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black p-2 text-sm text-white" />
                 </label>
               </div>
-              <div className="mt-3 space-y-2">
+              <div className="mt-2 space-y-1.5">
                 {active.exercises.map((e, k) => (
-                  <div key={k} id={`alt-prof-ex-${k}`} className={"rounded-lg bg-black p-2 " + (k === lastAdded ? "ring-2 ring-[#facc15]" : "")}>
+                  <div key={k} id={`alt-prof-ex-${k}`} className={"rounded-lg bg-black p-1.5 " + (k === lastAdded ? "ring-2 ring-[#facc15]" : "")}>
                     {(() => {
                       const tech = e.notes.match(/^\[\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\]\]/);
                       if (!tech) return null;
                       const partners = active.exercises.filter((x) => x.notes.includes(`:${tech[2]}]]`));
                       if (partners.length < 2) return null;
                       return (
-                        <p className="mb-1.5 rounded bg-[#facc15]/15 px-2 py-1 text-xs font-black text-[#facc15]">
+                        <p className="mb-1 rounded bg-[#facc15]/15 px-2 py-0.5 text-[11px] font-black text-[#facc15]">
                           {tech[1].toUpperCase()} — combinação: {partners.map((x) => x.exercise).join(" + ")} (executar juntos)
                         </p>
                       );
                     })()}
-                    <div className="flex gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-5 shrink-0 text-center text-xs font-black text-zinc-500">{k + 1}</span>
                       <input list="alt-exercicios" value={e.exercise} onChange={(ev) => updEx(k, { exercise: ev.target.value })}
-                        placeholder="Exercício" className="min-w-0 flex-1 rounded border border-white/15 bg-[#151515] p-2 font-semibold" />
+                        placeholder="Exercício" className="min-w-0 flex-1 rounded border border-white/15 bg-[#151515] p-1.5 text-sm font-semibold" />
                       <button aria-label="Remover exercício" onClick={() => updWorkout({ exercises: active.exercises.filter((_, j) => j !== k) })}
-                        className="rounded border border-white/15 px-2 text-red-400"><Trash2 size={16} /></button>
+                        className="rounded border border-white/15 px-1.5 py-1.5 text-red-400"><Trash2 size={15} /></button>
                     </div>
-                    <div className="mt-2 grid grid-cols-4 gap-2 text-center text-xs text-zinc-400">
+                    <div className="mt-1 grid grid-cols-4 gap-1.5 pl-6 text-center text-[10px] leading-tight text-zinc-500">
                       {(["sets", "reps", "load", "rest"] as const).map((field) => (
                         <label key={field}>{field === "sets" ? "Séries" : field === "reps" ? "Reps" : field === "load" ? "Carga" : "Descanso"}
                           <input value={e[field]} onChange={(ev) => updEx(k, { [field]: ev.target.value })}
-                            className="mt-1 w-full rounded border border-white/15 bg-[#151515] p-2 text-center text-sm text-white" />
+                            className="mt-0.5 w-full rounded border border-white/15 bg-[#151515] p-1 text-center text-sm font-semibold text-white" />
                         </label>
                       ))}
                     </div>
-                    <input value={e.notes.replace(/^\[\[ALT_TECHNIQUE:[^\]]+\]\]\s*\|?\s*/, "")}
-                      onChange={(ev) => {
-                        const marker = e.notes.match(/^\[\[ALT_TECHNIQUE:[^\]]+\]\]/)?.[0];
-                        updEx(k, { notes: marker ? `${marker}${ev.target.value ? " | " + ev.target.value : ""}` : ev.target.value });
-                      }}
-                      placeholder="Observação para o aluno (ex.: cuidar do joelho)"
-                      className="mt-2 w-full rounded border border-white/10 bg-[#151515] p-2 text-sm" />
+                    <details className="mt-1 pl-6">
+                      <summary className="cursor-pointer text-[11px] font-bold text-zinc-500">
+                        Observação{e.notes.replace(/^\[\[ALT_TECHNIQUE:[^\]]+\]\]\s*\|?\s*/, "") ? `: ${e.notes.replace(/^\[\[ALT_TECHNIQUE:[^\]]+\]\]\s*\|?\s*/, "")}` : ""}
+                      </summary>
+                      <input value={e.notes.replace(/^\[\[ALT_TECHNIQUE:[^\]]+\]\]\s*\|?\s*/, "")}
+                        onChange={(ev) => {
+                          const marker = e.notes.match(/^\[\[ALT_TECHNIQUE:[^\]]+\]\]/)?.[0];
+                          updEx(k, { notes: marker ? `${marker}${ev.target.value ? " | " + ev.target.value : ""}` : ev.target.value });
+                        }}
+                        placeholder="Observação para o aluno (ex.: cuidar do joelho)"
+                        className="mt-1 w-full rounded border border-white/10 bg-[#151515] p-1.5 text-sm" />
+                    </details>
                   </div>
                 ))}
                 {voicePreview.map((e, k) => (
@@ -1450,10 +1526,13 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                 ))}
                 <datalist id="alt-exercicios">{EXERCISE_SUGGESTIONS.map((s) => <option key={s} value={s} />)}</datalist>
                 <button onClick={() => updWorkout({ exercises: [...active.exercises, { exercise: "", sets: "3", reps: "12", load: "", rest: "60s", notes: "" }] })}
-                  className="w-full rounded-lg border border-dashed border-white/25 p-3 font-bold">+ Exercício</button>
+                  className="w-full rounded-lg border border-dashed border-white/25 p-2 text-sm font-bold">+ Exercício</button>
               </div>
-              <textarea value={active.notes} onChange={(e) => updWorkout({ notes: e.target.value })} rows={2}
-                placeholder="Observações do treino" className="mt-3 w-full rounded-lg border border-white/15 bg-black p-3" />
+              <details className="mt-2">
+                <summary className="cursor-pointer text-xs font-bold text-zinc-400">Observações do treino{active.notes ? `: ${active.notes}` : ""}</summary>
+                <textarea value={active.notes} onChange={(e) => updWorkout({ notes: e.target.value })} rows={2}
+                  placeholder="Observações do treino" className="mt-1 w-full rounded-lg border border-white/15 bg-black p-2 text-sm" />
+              </details>
             </>
           ) : voicePreview.length ? (
             <div ref={previewRef} className="space-y-2">
@@ -1467,16 +1546,16 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
             </div>
           ) : <p className="text-sm text-zinc-400">Sem ficha ainda. Use a voz, um modelo pronto ou “+ Treino”.</p>}
           <button onClick={() => void save()} disabled={saving}
-            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-4 text-lg font-black text-black disabled:opacity-50">
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-3 text-base font-black text-black disabled:opacity-50">
             {saving ? <Loader2 className="animate-spin" /> : <Save />} Salvar treino
           </button>
-          <p className="mt-2 text-center text-xs text-zinc-500">Ao salvar, o aluno recebe no aplicativo o aviso da nova periodização com seu nome. A ficha anterior fica no histórico.</p>
         </Card>
       )}
 
       {selected && doneLogs.length > 0 && (
-        <Card title="O que o aluno fez" icon={ClipboardList}>
-          <div className="space-y-1 text-sm">
+        <details className="rounded-xl border border-white/10 bg-[#151515] p-3">
+          <summary className="cursor-pointer text-sm font-extrabold">O que o aluno fez ({doneLogs.length})</summary>
+          <div className="mt-2 space-y-1 text-sm">
             {doneLogs.slice(0, 20).map((l: any, i: number) => (
               <p key={i} className="flex justify-between rounded bg-black p-2">
                 <span>{l.exercise_name}</span>
@@ -1484,7 +1563,7 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
               </p>
             ))}
           </div>
-        </Card>
+        </details>
       )}
     </div>
   );
@@ -1546,7 +1625,7 @@ function AulasTab({ me, myClasses, allClasses, students, attendance }: any) {
                               <span className="block text-xs text-zinc-400">Matrícula {s.matricula} · {classCount(s.id)} aula(s) registradas</span>
                             </span>
                             <button onClick={() => void togglePresence(c, s.id, isPresent)}
-                              className={"rounded-lg px-4 py-2 font-black " + (isPresent ? "bg-emerald-500 text-black" : "border border-white/20")}>
+                              className={"rounded-lg px-3.5 py-1.5 font-black " + (isPresent ? "bg-emerald-500 text-black" : "border border-white/20")}>
                               {isPresent ? "✓ Presente" : "Presença"}
                             </button>
                           </div>
