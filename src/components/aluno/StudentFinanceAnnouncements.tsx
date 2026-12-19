@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { supabase } from "@/lib/supabase-app";
 import { buildPixPayload } from "@/lib/pix";
 import { announcementVisibleToStudent, parseAltMessage } from "@/lib/professor";
+import { absenceMessageStillValid, billingAlert } from "@/lib/student-alerts";
 
 type Bill = { id: string; description: string; amount: number; due_date: string; paid_at: string | null };
 
@@ -55,7 +56,7 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
   // neste aparelho não esconde mais nada.
   const { data: pix } = useQuery({
     queryKey: ["student-pix-details"],
-    enabled: showPayments,
+    enabled: showPayments || showMessages,
     queryFn: async () => {
       const { data, error } = await supabase.rpc("aluno_pix");
       if (error) throw error;
@@ -67,12 +68,12 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
     enabled: showAnnouncements,
     queryFn: async () => {
       let { data, error } = await supabase.from("announcements")
-        .select("id,title,body,pinned,starts_at,ends_at,media_path,media_type")
+        .select("id,title,body,pinned,starts_at,ends_at,media_path,media_type,created_at")
         .lte("starts_at", new Date().toISOString())
         .order("pinned", { ascending: false }).order("starts_at", { ascending: false });
       if (error) {
         const fallback = await supabase.from("announcements")
-          .select("id,title,body,pinned,starts_at,ends_at")
+          .select("id,title,body,pinned,starts_at,ends_at,created_at")
           .lte("starts_at", new Date().toISOString())
           .order("pinned", { ascending: false }).order("starts_at", { ascending: false });
         if (fallback.error) throw fallback.error;
@@ -145,11 +146,26 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
       return (data ?? []).map((r) => r.class_id);
     },
   });
+  // Última passagem na catraca: a mensagem de ausência de 7 dias some
+  // sozinha quando ele volta a treinar.
+  const { data: lastAttendanceAt = null } = useQuery({
+    queryKey: ["student-last-attendance", studentId],
+    enabled: showMessages,
+    queryFn: async () => {
+      const { data } = await supabase.from("attendance")
+        .select("occurred_at").eq("allowed", true)
+        .order("occurred_at", { ascending: false }).limit(1);
+      return data?.[0]?.occurred_at ?? null;
+    },
+    refetchInterval: 60000,
+  });
   // Mensagem do professor direcionada: só aparece para o aluno/turma dela,
   // sem expor contato pessoal de ninguém.
   const readIds = new Set(reads.map((r) => r.announcement_id));
   const visibleAnnouncements = announcements
-    .filter((a) => (!a.ends_at || new Date(a.ends_at) > new Date()) && announcementVisibleToStudent(a.body, studentId, myClassIds))
+    .filter((a) => (!a.ends_at || new Date(a.ends_at) > new Date()) && announcementVisibleToStudent(a.body, studentId, myClassIds)
+      // Ausência de 7 dias: voltou e passou na catraca, some sozinha.
+      && (!a.body?.includes("[[ALT_AUSENCIA:") || absenceMessageStillValid((a as any).created_at, lastAttendanceAt)))
     // Mensagem nova primeiro: o aluno abre o aplicativo e já vê que tem aviso.
     .sort((a, b) => Number(readIds.has(a.id)) - Number(readIds.has(b.id)))
     // A mesma promoção publicada duas vezes aparece uma vez só, num bloco
@@ -204,7 +220,11 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
       // não se repete no meio dos recados.
       const promotionTitles = new Set(withMedia.map((a) => a.title?.trim().toLowerCase()));
       const messages = visibleAnnouncements.filter((a) => !a.media_url && !promotionTitles.has(a.title?.trim().toLowerCase()));
-      const newMessages = messages.filter((a) => !readIds.has(a.id)).length;
+      // Alerta automático de mensalidade (3, 2, 1 dia, hoje, atraso),
+      // calculado das mensalidades em aberto: pagou, some sozinho.
+      const dueAlert = showMessages ? billingAlert(bills) : null;
+      const totalMessages = messages.length + (dueAlert ? 1 : 0);
+      const newMessages = messages.filter((a) => !readIds.has(a.id)).length + (dueAlert ? 1 : 0);
       const titleRow = (a: (typeof visibleAnnouncements)[number], big = false) => (
         <div className="flex flex-wrap items-center gap-2">
           <h3 className={"min-w-0 flex-1 break-words font-black leading-snug " + (big ? "text-lg" : "text-sm font-bold")}>{a.title}</h3>
@@ -245,21 +265,38 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
             </div>
           </section>;
         })}
-        {showMessages && messages.length > 0 && <section className="overflow-hidden rounded-xl border-2 border-red-500 bg-[#151515]">
+        {showMessages && totalMessages > 0 && <section className="overflow-hidden rounded-lg border border-red-500 bg-[#151515]">
           {/* Caixa acima do player, botão inteiro vermelho piscando com a
               quantidade, para o aluno abrir — ele só abre e fecha, não tira. */}
           <button type="button" onClick={() => setMessagesOpen((v) => !v)} aria-expanded={messagesOpen}
-            className={"flex w-full items-center gap-2 bg-red-600 p-3.5 text-left font-black text-white " + (messagesOpen ? "" : "animate-pulse")}>
-            <Megaphone size={20} />
-            <span>Mensagens para você</span>
-            <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-black text-red-700">
-              {messages.length} {messages.length === 1 ? "mensagem" : "mensagens"}
+            className={"flex w-full items-center gap-1.5 bg-red-600 px-2.5 py-1.5 text-left text-[13px] font-black leading-tight text-white " + (messagesOpen ? "" : "animate-pulse")}>
+            <Megaphone size={15} className="shrink-0" />
+            <span className="truncate">Mensagens para você</span>
+            <span className="shrink-0 rounded-full bg-white px-2 py-px text-[11px] font-black text-red-700">
+              {totalMessages} {totalMessages === 1 ? "mensagem" : "mensagens"}
               {newMessages > 0 ? " · " + newMessages + (newMessages === 1 ? " nova" : " novas") : ""}
             </span>
-            <ChevronDown size={20} className={"ml-auto shrink-0 transition-transform " + (messagesOpen ? "rotate-180" : "")} />
+            <ChevronDown size={16} className={"ml-auto shrink-0 transition-transform " + (messagesOpen ? "rotate-180" : "")} />
           </button>
           {messagesOpen && (
-            <div className="divide-y divide-white/5 px-3 pb-2">{messages.map(messageArticle)}</div>
+            <div className="divide-y divide-white/5 px-3 pb-2">
+              {dueAlert && <article className="py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="min-w-0 flex-1 break-words text-sm font-bold">{dueAlert.title}</h3>
+                  <span className="shrink-0 rounded bg-red-500 px-2 py-0.5 text-[10px] font-black text-white">NOVO</span>
+                </div>
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm text-zinc-300">{dueAlert.text}</p>
+                {pix?.pix_key ? <div className="mt-2 rounded-lg bg-black p-2.5">
+                  <p className="break-all text-sm text-zinc-200">Chave Pix: <strong>{pix.pix_key}</strong></p>
+                  <button type="button" onClick={() => { void navigator.clipboard.writeText(String(pix.pix_key)); toast.success("Chave Pix copiada."); }}
+                    className="mt-1.5 inline-flex items-center gap-1.5 rounded bg-[#facc15] px-2.5 py-1.5 text-xs font-bold text-black">
+                    <Copy size={13} /> Copiar chave Pix
+                  </button>
+                  <p className="mt-1.5 text-[11px] text-zinc-500">Confira o nome do recebedor no aplicativo do banco. Na aba Pagamentos tem o QR com o valor exato e o envio do comprovante.</p>
+                </div> : <p className="mt-1 text-xs text-zinc-400">A chave Pix ainda não foi configurada pela academia; fale na recepção.</p>}
+              </article>}
+              {messages.map(messageArticle)}
+            </div>
           )}
         </section>}
       </>;

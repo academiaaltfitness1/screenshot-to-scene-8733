@@ -53,7 +53,7 @@ export function StudentGoalProgress({ studentId }: { studentId: string }) {
  * dele e a resposta aparece aqui e na Home do aluno. */
 export function RequestWorkoutChange({ studentId, bare = false }: { studentId: string; bare?: boolean }) {
   const client = useQueryClient();
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState("Olá, professor! Gostaria de revisar e trocar meu treino. Pode montar um treino novo para mim?");
   const [professor, setProfessor] = useState<{ id: string; full_name: string } | null>(null);
   const [sending, setSending] = useState(false);
   const { data: team = [], isLoading: teamLoading } = useQuery({
@@ -172,7 +172,7 @@ export function RequestWorkoutChange({ studentId, bare = false }: { studentId: s
       </div>
     )}
     <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} rows={3}
-      placeholder={pending ? `Escreva para ${chosenName ?? "o professor"}: o que você quer mudar no treino?` : "O que você quer? Ex.: tirar o agachamento, focar em pernas…"}
+      placeholder={pending ? `Escreva para ${chosenName ?? "o professor"}: o que você quer mudar no treino?` : "Mensagem sugerida acima — altere como quiser. Ex.: tirar o agachamento, focar em pernas…"}
       className="mt-2 w-full rounded-lg border border-white/15 bg-black p-2.5 text-sm text-white" />
     <button type="button" onClick={() => void send()} disabled={sending || (!pending && !professor)}
       className="mt-2 w-full rounded-lg bg-[#facc15] px-4 py-3 font-black text-black disabled:opacity-50">

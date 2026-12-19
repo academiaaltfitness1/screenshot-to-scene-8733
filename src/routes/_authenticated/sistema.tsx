@@ -50,7 +50,7 @@ function SistemaPage() {
           gym_name: f.gym_name ?? "",
           phone: f.phone ?? "",
           address: f.address ?? "",
-          pix_key: f.pix_key ?? "",
+          pix_key: (f.pix_key ?? "").trim(),
           tolerance_days: Number(f.tolerance_days ?? 5),
           bill_alert_days: Number(f.bill_alert_days ?? 3),
           welcome_message: f.welcome_message ?? "Bem-vindo",
@@ -156,7 +156,7 @@ function SistemaPage() {
         </section>
         <section className="grid gap-3 sm:grid-cols-2">
           <h3 className="text-lg font-bold sm:col-span-2">Financeiro</h3>
-          {text("pix_key", "Chave Pix", "Aparece no app do aluno para renovação.")}
+          {text("pix_key", "Chave Pix da academia (editável)", "É esta chave que aparece para o aluno no alerta de mensalidade, na aba Pagamentos e no QR Pix. Para trocar, apague, escreva a nova e toque em Salvar — vale na hora para todos os alunos.")}
           {text("bill_alert_days", "Avisar contas com quantos dias de antecedência")}
         </section>
         <section className="grid gap-3 sm:grid-cols-2">
