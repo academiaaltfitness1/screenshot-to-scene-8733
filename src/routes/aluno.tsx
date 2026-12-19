@@ -72,9 +72,12 @@ function StudentPortal() {
   const [showQr, setShowQr] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
   useEffect(() => { try { setPhoto(localStorage.getItem("alt-aluno-foto")); } catch {} }, []);
+  // signedIn começa null ("ainda conferindo"): enabled só aceita sim/não.
+  // Passar null derrubava a abertura inteira em "Esta página não carregou"
+  // no celular e na recepção (19/12/2026). Por isso: signedIn === true.
   const { data: profile, isLoading: profileLoading, isError: profileError, refetch: refetchProfile } = useQuery({
     queryKey: ["student-portal-profile"],
-    enabled: signedIn,
+    enabled: signedIn === true,
     retry: 1,
     queryFn: async () => {
       const { data, error } = await supabase.rpc("aluno_me").abortSignal(AbortSignal.timeout(12000));
@@ -85,7 +88,7 @@ function StudentPortal() {
   });
   const { data: pix } = useQuery({
     queryKey: ["student-pix-details"],
-    enabled: signedIn,
+    enabled: signedIn === true,
     retry: 1,
     queryFn: async () => {
       const { data, error } = await supabase.rpc("aluno_pix").abortSignal(AbortSignal.timeout(12000));
@@ -106,7 +109,7 @@ function StudentPortal() {
   useEffect(() => { if (blocked) setTab("pagamentos"); }, [blocked]);
   const { data: workouts = [] } = useQuery({
     queryKey: ["student-portal-workouts", profile?.id],
-    enabled: signedIn && regular && !!profile?.id,
+    enabled: signedIn === true && regular && !!profile?.id,
     queryFn: async () => {
       const { data, error } = await supabase.from("workouts")
         .select("id,letter,name,notes,workout_exercises(id,exercise,sets,reps,load,rest,sort_order,video_url,notes)")
@@ -117,7 +120,7 @@ function StudentPortal() {
   });
   const { data: bills = [] } = useQuery({
     queryKey: ["student-portal-bills", profile?.id],
-    enabled: signedIn && !!profile?.id,
+    enabled: signedIn === true && !!profile?.id,
     queryFn: async () => {
       const { data, error } = await supabase.from("receivables")
         .select("id,description,amount,due_date,paid_at").eq("student_id", profile!.id).order("due_date", { ascending: false }).limit(30);
@@ -129,7 +132,7 @@ function StudentPortal() {
 
   const { data: doneSessions = [] } = useQuery({
     queryKey: ["student-done-sessions", profile?.id],
-    enabled: signedIn && regular && !!profile?.id,
+    enabled: signedIn === true && regular && !!profile?.id,
     queryFn: async () => {
       const { data, error } = await supabase.from("workout_sessions")
         .select("id,letter,status,finished_at").eq("status", "concluido")
@@ -140,7 +143,7 @@ function StudentPortal() {
   });
   const { data: previousWorkouts = [] } = useQuery({
     queryKey: ["student-previous-workouts", profile?.id],
-    enabled: signedIn && regular && tab === "treino" && !!profile?.id,
+    enabled: signedIn === true && regular && tab === "treino" && !!profile?.id,
     queryFn: async () => {
       const { data, error } = await supabase.from("workouts")
         .select("id,letter,name,notes,created_at,workout_exercises(id,exercise,sets,reps,load,rest,sort_order,notes)")
