@@ -51,6 +51,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   const app = typeof window === "undefined" ? "principal" : appFromPathname(window.location.pathname);
   const [recovering, setRecovering] = useState(false);
   useEffect(() => {
+    removeBootScreen();
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
     if (typeof window === "undefined") return;
     // Pedaço antigo depois de publicar, ou qualquer falha abrindo o ALT
@@ -125,10 +126,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700;800&display=swap",
-      },
+      // A fonte NÃO entra como stylesheet no head: numa rede lenta ela
+      // segurava a primeira pintura e o ALT Aluno ficava preso na tela
+      // preta do tubarão. Ela carrega por trás, no script da abertura.
       { rel: "stylesheet", href: appCss },
       { rel: "icon", type: "image/png", href: "/favicon.png" },
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
@@ -140,6 +140,30 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   errorComponent: ErrorComponent,
 });
 
+// Abertura que pinta na hora, direto no HTML, sem depender do programa
+// carregar: se qualquer pedaço travar, o aluno vê "Carregando…" e, em
+// 10 segundos, o botão de tentar de novo — nunca só o tubarão preto sem
+// texto nem saída. Some assim que o aplicativo monta. Só aparece no
+// ALT Aluno/Professor; na recepção não cobre a tela de trabalho.
+const BOOT_SCRIPT = `
+(function () {
+  var l = document.createElement("link");
+  l.rel = "stylesheet";
+  l.href = "https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700;800&display=swap";
+  document.head.appendChild(l);
+  var path = location.pathname;
+  if (path.indexOf("/aluno") !== 0 && path.indexOf("/professor") !== 0) return;
+  var boot = document.getElementById("alt-boot");
+  if (boot) boot.style.display = "flex";
+  var retry = document.getElementById("alt-boot-retry");
+  if (retry) retry.onclick = function () { location.reload(); };
+  setTimeout(function () {
+    var btn = document.getElementById("alt-boot-retry");
+    if (btn && document.getElementById("alt-boot")) btn.style.display = "block";
+  }, 10000);
+})();
+`;
+
 function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="pt-BR">
@@ -147,11 +171,54 @@ function RootShell({ children }: { children: ReactNode }) {
         <HeadContent />
       </head>
       <body>
+        <div
+          id="alt-boot"
+          style={{
+            display: "none",
+            position: "fixed",
+            inset: 0,
+            zIndex: 9999,
+            background: "#000",
+            color: "#fff",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 14,
+            textAlign: "center",
+            padding: 24,
+            fontFamily: "sans-serif",
+          }}
+        >
+          <div style={{ fontSize: 34, fontWeight: 900 }}>
+            ALT <span style={{ color: "#facc15" }}>FITNESS</span>
+          </div>
+          <div style={{ color: "#d4d4d8", fontWeight: 700 }}>Carregando seu aplicativo…</div>
+          <button
+            id="alt-boot-retry"
+            style={{
+              display: "none",
+              background: "#facc15",
+              color: "#000",
+              border: 0,
+              borderRadius: 8,
+              padding: "12px 20px",
+              fontWeight: 900,
+              fontSize: 16,
+            }}
+          >
+            Tentar novamente
+          </button>
+        </div>
+        <script dangerouslySetInnerHTML={{ __html: BOOT_SCRIPT }} />
         {children}
         <Scripts />
       </body>
     </html>
   );
+}
+
+function removeBootScreen() {
+  try { document.getElementById("alt-boot")?.remove(); } catch { /* segue */ }
 }
 
 function RootComponent() {
@@ -162,7 +229,7 @@ function RootComponent() {
   const previousApp = useRef(app);
   // Procura versão nova já na abertura, antes da tela do aplicativo: se a
   // tela do aluno falhar ao carregar, a atualização não depende dela.
-  useEffect(() => { registerAppServiceWorker(app); }, [app]);
+  useEffect(() => { removeBootScreen(); registerAppServiceWorker(app); }, [app]);
   useEffect(() => {
     if (previousApp.current !== app) {
       previousApp.current = app;

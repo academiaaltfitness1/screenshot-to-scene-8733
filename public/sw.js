@@ -1,14 +1,19 @@
 // ALT principal, ALT Professor e ALT Aluno têm service worker, escopo e
 // cache separados (?app=principal|professor|aluno). Um aplicativo nunca
-// serve a tela nem os arquivos guardados do outro: o service worker do
-// principal tem escopo "/" e, sem a checagem do cliente abaixo, ele
-// interceptava também os arquivos do ALT Aluno e servia pedaço antigo da
-// cópia dele, prendendo o aluno na tela "Esta página não carregou" mesmo
-// depois de limpar o cache do aluno.
+// serve a tela guardada do outro.
+//
+// Abertura nunca espera a rede para sempre: em 2026-12-19 o ALT Aluno
+// ficou preso na tela preta do tubarão (abertura do Android, antes de a
+// página desenhar) porque a navegação era "rede primeiro" sem limite de
+// tempo — numa rede lenta a resposta nunca chegava e nada pintava na
+// tela. Agora a navegação espera a rede só um instante; se demorar, abre
+// a cópia guardada deste aplicativo e atualiza por trás. Arquivo com
+// nome versionado (/assets/) vem da cópia guardada na hora.
 const APP = new URL(self.location.href).searchParams.get("app") || "principal";
-const VERSION = "v13";
+const VERSION = "v14";
 const CACHE = `alt-${APP}-${VERSION}`;
 const SHELL = APP === "principal" ? "/" : `/${APP}`;
+const NAV_NETWORK_WAIT_MS = 1800;
 
 function appFromPathname(pathname) {
   if (pathname === "/aluno" || pathname.startsWith("/aluno/")) return "aluno";
@@ -16,36 +21,63 @@ function appFromPathname(pathname) {
   return "principal";
 }
 
-/** Aplicativo dono da página que fez o pedido (não do arquivo pedido). */
-async function clientApp(e) {
-  const id = e.clientId || e.resultingClientId;
-  if (!id) return null;
-  try {
-    const client = await self.clients.get(id);
-    return client ? appFromPathname(new URL(client.url).pathname) : null;
-  } catch {
-    return null;
-  }
+function offlinePage() {
+  return new Response(
+    "<!doctype html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\">" +
+      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+      "<title>ALT FITNESS</title></head>" +
+      "<body style=\"margin:0;background:#000;color:#fff;font-family:sans-serif;" +
+      "display:flex;min-height:100vh;flex-direction:column;align-items:center;" +
+      "justify-content:center;gap:16px;text-align:center;padding:24px\">" +
+      "<h1 style=\"margin:0\">ALT <span style=\"color:#facc15\">FITNESS</span></h1>" +
+      "<p style=\"margin:0;color:#d4d4d8\">A conexão está lenta. Toque para tentar de novo.</p>" +
+      "<button onclick=\"location.reload()\" style=\"background:#facc15;color:#000;border:0;" +
+      "border-radius:8px;padding:12px 20px;font-weight:900;font-size:16px\">Tentar novamente</button>" +
+      "</body></html>",
+    { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } },
+  );
 }
 
-self.addEventListener("install", (e) => { self.skipWaiting(); });
-self.addEventListener("activate", (e) => {
+self.addEventListener("install", (e) => {
+  self.skipWaiting();
   e.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys
-        // Apaga o cache compartilhado antigo e versões velhas deste
-        // aplicativo, sem tocar no cache atual dos outros dois.
-        .filter((k) => k.startsWith("alt-fitness-") || (k.startsWith(`alt-${APP}-`) && k !== CACHE))
-        .map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
+    caches.open(CACHE)
+      .then((cache) => cache.add(SHELL))
+      .catch(() => undefined),
   );
+});
+
+self.addEventListener("activate", (e) => {
+  e.waitUntil((async () => {
+    // Traz a cópia guardada da versão anterior deste aplicativo para a
+    // nova antes de apagar a velha: a primeira abertura depois de
+    // atualizar não pode depender de baixar tudo de novo na rede lenta.
+    const cache = await caches.open(CACHE);
+    const keys = await caches.keys();
+    for (const key of keys) {
+      if (!key.startsWith(`alt-${APP}-`) || key === CACHE) continue;
+      try {
+        const old = await caches.open(key);
+        for (const req of await old.keys()) {
+          if (!(await cache.match(req))) {
+            const res = await old.match(req);
+            if (res) await cache.put(req, res);
+          }
+        }
+      } catch { /* segue sem migrar esta cópia */ }
+    }
+    await Promise.all(keys
+      .filter((k) => k.startsWith("alt-fitness-") || (k.startsWith(`alt-${APP}-`) && k !== CACHE))
+      .map((k) => caches.delete(k)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener("fetch", (e) => {
   const request = e.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return; // Supabase/API: rede, sem cache
+  if (url.origin !== self.location.origin) return;
   if (url.pathname === "/sw.js") return;
 
   const owner = appFromPathname(url.pathname);
@@ -53,61 +85,53 @@ self.addEventListener("fetch", (e) => {
     || url.pathname.startsWith("/assets/")
     || /\.(?:js|css|png|jpg|jpeg|webp|svg|ico|woff2?|webmanifest)$/.test(url.pathname);
 
-  // Navegação de outro aplicativo não passa pelo cache deste.
   if (request.mode === "navigate" && owner !== APP) return;
-  // Chamadas do próprio sistema (server functions etc.) nunca vão ao cache.
   if (!isStatic && request.mode !== "navigate") return;
 
   e.respondWith((async () => {
-    // Página de outro aplicativo: rede direta, nunca a cópia guardada
-    // deste. Era isso que misturava principal e aluno no mesmo aparelho.
-    const pageApp = await clientApp(e);
-    if (pageApp && pageApp !== APP) return fetch(request);
+    const cache = await caches.open(CACHE);
 
     if (request.mode === "navigate") {
-      try {
-        const res = await fetch(request);
-        if (!res.ok) {
-          // Servidor devolveu erro: a cópia guardada abre melhor que a
-          // tela de erro presa no "Tentar novamente".
-          const cache = await caches.open(CACHE);
-          return (await cache.match(request)) || (await cache.match(SHELL)) || res;
+      const cached = (await cache.match(request)) || (await cache.match(SHELL))
+        || (await caches.match(request)) || (await caches.match(SHELL));
+      const network = fetch(request).then(async (res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          await cache.put(request, copy.clone()).catch(() => undefined);
+          await cache.put(SHELL, copy).catch(() => undefined);
         }
-        const copy = res.clone();
-        caches.open(CACHE).then(async (c) => {
-          await c.put(request, copy.clone());
-          await c.put(SHELL, copy);
-        }).catch(() => undefined);
         return res;
-      } catch {
-        const cache = await caches.open(CACHE);
-        return (await cache.match(request)) || (await cache.match(SHELL))
-          || new Response("Sem conexão. Abra o aplicativo com internet uma vez.", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+      });
+      e.waitUntil(network.catch(() => undefined));
+      if (!cached) {
+        try {
+          const res = await network;
+          return res.ok ? res : offlinePage();
+        } catch {
+          return offlinePage();
+        }
       }
+      const fast = await Promise.race([
+        network.catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve(null), NAV_NETWORK_WAIT_MS)),
+      ]);
+      return fast && fast.ok ? fast : cached;
     }
 
-    // Arquivos com nome versionado (/assets/): cache primeiro e atualização
-    // por trás. Ícone/manifest: rede primeiro para a identidade nova chegar.
-    // Se faltar na rede e no cache, devolve erro — nunca HTML no lugar de
-    // script/estilo, que era o que derrubava a abertura em "Tentar novamente".
-    const cache = await caches.open(CACHE);
-    const hit = await cache.match(request);
+    const hit = (await cache.match(request)) || (await caches.match(request));
     const network = fetch(request).then((res) => {
       if (res.ok && res.type === "basic") void cache.put(request, res.clone()).catch(() => undefined);
-      // Arquivo da versão anterior que não existe mais: erro limpo para
-      // o aplicativo recarregar na versão nova, nunca HTML de erro no
-      // lugar de script/estilo.
       if (!res.ok && url.pathname.startsWith("/assets/")) return new Response("", { status: 504 });
       return res;
     });
-    if (hit && url.pathname.startsWith("/assets/")) {
-      void network.catch(() => undefined);
+    if (hit) {
+      e.waitUntil(network.catch(() => undefined));
       return hit;
     }
     try {
       return await network;
     } catch {
-      return hit || new Response("", { status: 504 });
+      return new Response("", { status: 504 });
     }
   })());
 });
