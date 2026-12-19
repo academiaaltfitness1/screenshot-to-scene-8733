@@ -189,6 +189,13 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [onlyMine, setOnlyMine] = useState(true);
   const [search, setSearch] = useState("");
+  // Recados já vistos neste aparelho: o selinho da casinha só conta
+  // recado NOVO e pedido de troca pendente de verdade — aviso de
+  // trabalho (treino vencendo, aniversário) não entra no selinho.
+  const [seenRecados, setSeenRecados] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(`alt-professor-recados-vistos-${me.id}`) ?? "[]"); }
+    catch { return []; }
+  });
   const today = todayISO();
 
   const { data: students = [] } = useQuery({
@@ -287,6 +294,19 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
     const chosen = parseWorkoutChangeNote(r.note).professorId;
     return me.isAdmin || !chosen || chosen === me.id;
   });
+
+  const newRecados = recados.filter((r: any) => !seenRecados.includes(r.id));
+  const hojeBadge = myChangeRequests.length + newRecados.length;
+  // Abrir a tela Hoje mostra os recados: eles deixam de ser novos e o
+  // selinho some. Pedido de troca continua contando até ser atendido
+  // (montar o treino) — responder a mensagem não encerra o pedido.
+  useEffect(() => {
+    if (tab !== "hoje" || newRecados.length === 0) return;
+    const next = [...new Set([...seenRecados, ...recados.map((r: any) => r.id)])].slice(-200);
+    setSeenRecados(next);
+    try { localStorage.setItem(`alt-professor-recados-vistos-${me.id}`, JSON.stringify(next)); } catch { /* segue */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, recados.length]);
 
   const myClasses = classes.filter((c) => c.instructor_id === me.id);
   const visibleStudents = useMemo(() => {
@@ -396,8 +416,8 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
             <button key={id} onClick={() => setTab(id)}
               className={"relative flex flex-col items-center gap-1 py-3 text-[11px] font-bold " + (tab === id ? "text-[#facc15]" : "text-zinc-400")}>
               <Icon size={21} />{label}
-              {id === "hoje" && avisos.length + myChangeRequests.length > 0 && (
-                <span className="absolute right-3 top-1 rounded-full bg-red-500 px-1.5 text-[10px] font-black text-white">{avisos.length + myChangeRequests.length}</span>
+              {id === "hoje" && hojeBadge > 0 && (
+                <span className="absolute right-3 top-1 rounded-full bg-red-500 px-1.5 text-[10px] font-black text-white">{hojeBadge}</span>
               )}
             </button>
           ))}
@@ -576,7 +596,7 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
 
       {changeRequests.length > 0 && (
         <Card title={`Pedidos de troca de treino (${changeRequests.length})`} icon={Dumbbell}>
-          <p className="mb-2 text-xs text-zinc-400">Alunos que pediram troca de treino pelo aplicativo{me.isAdmin ? ". Você pode montar ou encaminhar para outro professor" : " para você"}.</p>
+          <p className="mb-2 text-xs text-zinc-400">Alunos que pediram troca de treino pelo aplicativo{me.isAdmin ? ". Você pode montar ou encaminhar para outro professor" : " para você"}. Responder mantém o pedido pendente (e o número vermelho na casinha) até o treino novo ser montado.</p>
           <div className="space-y-2">{changeRequests.map((r: any) => {
             const parsed = parseWorkoutChangeNote(r.note);
             const student = { id: r.student_id, name: r.students?.name ?? "Aluno", matricula: r.students?.matricula ?? "—", photo_url: r.students?.photo_url ?? null };
