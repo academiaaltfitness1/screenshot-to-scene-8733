@@ -8,7 +8,7 @@
 // nome — mostrando tudo acontecendo, sem tela preta. Excluir pede
 // confirmação antes, salvo quando a própria tela já está pedindo.
 
-import { parseVoiceDateValue, spokenDigits, spokenMoney, spokenNumber } from "@/lib/voice-agent";
+import { parseVoiceDateValue, spokenDigits, spokenEmail, spokenMoney, spokenNumber } from "@/lib/voice-agent";
 
 export function normalizeVoiceLabel(text: string): string {
   return text
@@ -477,7 +477,7 @@ async function setFieldValue(field: VoiceScreenField, valueText: string): Promis
   } else if (labelNorm === "cpf") {
     value = formatCpfDigits(spokenDigits(valueText));
   } else if (type === "email" || labelNorm.includes("mail")) {
-    value = normalizeVoiceLabel(valueText).replace(/\s+arroba\s+/g, "@").replace(/\s+ponto\s+/g, ".").replace(/\s+/g, "");
+    value = spokenEmail(valueText);
   } else {
     value = valueText.trim();
   }

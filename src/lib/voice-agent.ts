@@ -115,6 +115,50 @@ export function spokenDigits(text: string): string {
   return out;
 }
 
+const EMAIL_SYMBOLS: Record<string, string> = {
+  underline: "_", underscore: "_", anderline: "_", under: "_",
+  arroba: "@", ponto: ".", hifen: "-", traco: "-", barra: "/",
+  mais: "+", cerquilha: "#",
+};
+
+/** E-mail ditado: "guitar underline vinte e dois arroba hotmail ponto com"
+ *  vira guitar_22@hotmail.com. Símbolo falado é símbolo, não a palavra:
+ *  underline/underscore = _, arroba = @, ponto = ., hífen/traço = -,
+ *  barra = /. Número por extenso entra como número ("vinte e dois" = 22,
+ *  "dois dois" = 22), e o resto junta sem espaço, como e-mail é. */
+export function spokenEmail(raw: string): string {
+  const tokens = stripAccents(raw.toLowerCase())
+    .replace(/@/g, " arroba ")
+    .split(/[^a-z0-9._\-+/]+/)
+    .filter(Boolean);
+  let out = "";
+  let i = 0;
+  const isNumberWord = (t: string | undefined) =>
+    t != null && (DIGIT_WORDS[t] != null || HUNDRED_WORDS[t] != null);
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (EMAIL_SYMBOLS[token] != null) {
+      out += EMAIL_SYMBOLS[token];
+      i += 1;
+    } else if (isNumberWord(token)) {
+      // Grupo de números falado junto: "vinte e dois", "dois dois",
+      // "cento e vinte e tres" — um número só, pela mesma leitura do RG.
+      const group: string[] = [];
+      while (i < tokens.length && (isNumberWord(tokens[i]) || (tokens[i] === "e" && isNumberWord(tokens[i + 1])))) {
+        group.push(tokens[i]);
+        i += 1;
+      }
+      out += spokenDigits(group.join(" "));
+    } else {
+      out += token;
+      i += 1;
+    }
+  }
+  // Sem cortar símbolo das pontas: pedaço ditado em pausa pode começar
+  // com "underline..." ou "ponto com" e o símbolo é parte do e-mail.
+  return out.replace(/\.{2,}/g, ".");
+}
+
 function formatCpf(digits: string): string {
   const d = digits.replace(/\D/g, "").slice(0, 11);
   if (d.length !== 11) return d;
@@ -149,7 +193,7 @@ const LABELS: { key: FieldKey; re: RegExp }[] = [
   { key: "whatsapp", re: /\bwhats\s?app\b|\btelefone\b|\bcelular\b/gi },
   { key: "cpf", re: /\bcpf\b/gi },
   { key: "rg", re: /\brg\b/gi },
-  { key: "email", re: /\be-?mail\b/gi },
+  { key: "email", re: /\be-?mail\b|\bimeio\b|\bcorreio eletr[ôo]nico\b/gi },
   { key: "birth", re: /\bdata de nascimento\b|\bnascimento\b|\bnasceu(?:\s+em)?\b/gi },
   { key: "gender", re: /\bsexo\b/gi },
   { key: "status", re: /\bstatus\b|\bsitua[çc][ãa]o\b/gi },
@@ -392,12 +436,7 @@ export function parseVoiceStudentRegistration(raw: string): VoiceStudentDraft {
   const whatsapp = values.get("whatsapp");
   if (whatsapp) draft.whatsapp = formatWhatsapp(spokenDigits(whatsapp));
   const email = values.get("email");
-  if (email) {
-    draft.email = stripAccents(email.toLowerCase())
-      .replace(/\s+arroba\s+/g, "@")
-      .replace(/\s+ponto\s+/g, ".")
-      .replace(/\s+/g, "");
-  }
+  if (email) draft.email = spokenEmail(email);
   const birth = values.get("birth");
   if (birth) draft.birth_date = parseBirth(birth);
   const gender = values.get("gender");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseVoiceFieldFocus, parseVoiceFieldSegments, parseVoiceIntent, parseVoiceStudentRegistration, spokenDigits, voiceValueForField } from "./voice-agent";
+import { parseVoiceFieldFocus, parseVoiceFieldSegments, parseVoiceIntent, parseVoiceStudentRegistration, spokenDigits, spokenEmail, voiceValueForField } from "./voice-agent";
 
 describe("cadastro de aluno por voz", () => {
   it("preenche nome, endereço, referência, WhatsApp, CPF e RG ditados", () => {
@@ -270,6 +270,19 @@ describe("menu e tela pelo nome falado, com ou sem abre", () => {
     expect(voiceValueForField("rg", segments[0].value).rg).toBe("12345");
     expect(voiceValueForField("address", segments[2].value, "number").number).toBe("123");
     expect(voiceValueForField("address", segments[5].value, "zip").zip).toBe("08600000");
+  });
+
+  it("e-mail com símbolos e número falados: underline, arroba, ponto", () => {
+    // Exemplo do Ademar: símbolo falado é símbolo, não a palavra escrita.
+    expect(spokenEmail("guitar underline vinte e dois arroba hotmail ponto com"))
+      .toBe("guitar_22@hotmail.com");
+    expect(voiceValueForField("email", "guitar underline vinte e dois arroba hotmail ponto com").email)
+      .toBe("guitar_22@hotmail.com");
+    expect(spokenEmail("theo ponto gomes hífen dois dois arroba gmail ponto com ponto br"))
+      .toBe("theo.gomes-22@gmail.com.br");
+    // Pedaço ditado depois da pausa começa com o símbolo e ele fica.
+    expect(spokenEmail("underline vinte e dois")).toBe("_22");
+    expect(spokenEmail("ponto com")).toBe(".com");
   });
 
   it("e-mail falado sozinho foca o campo e-mail", () => {
