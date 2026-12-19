@@ -32,10 +32,10 @@ export const Route = createFileRoute("/_authenticated/avaliacao")({
 
 type Assessment = Tables<"assessments">;
 const MEASURES: [keyof Assessment, string][] = [
-  ["weight", "Peso (kg)"],
+  ["weight", "Peso corporal (kg)"],
   ["height", "Altura (m)"],
   ["body_fat", "% Gordura"],
-  ["muscle_mass", "Massa magra (kg)"],
+  ["muscle_mass", "Massa magra — ossos, músculos e vísceras (kg)"],
   ["chest", "Tórax (cm)"],
   ["waist", "Cintura (cm)"],
   ["abdomen", "Abdômen (cm)"],

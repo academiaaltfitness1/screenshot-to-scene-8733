@@ -13,6 +13,7 @@ import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { Field, SearchBox, SituationBadge, EmptyRow, grid } from "@/components/app/common";
 import { StudentPhoto } from "@/components/app/StudentPhoto";
 import { FacialAccess } from "@/components/app/FacialAccess";
+import { StudentAssessmentTab } from "@/components/app/StudentAssessmentTab";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -1175,6 +1176,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
             {!isNew && !professor && <TabsTrigger value="matricula">Matrícula</TabsTrigger>}
             {!isNew && <TabsTrigger value="horario">Horário</TabsTrigger>}
             {!isNew && <TabsTrigger value="frequencia">Frequência</TabsTrigger>}
+            {!isNew && <TabsTrigger value="avaliacao">Avaliação</TabsTrigger>}
             {!isNew && !professor && <TabsTrigger value="contato">Contato</TabsTrigger>}
             <TabsTrigger value="adicionais">Adicionais</TabsTrigger>
             <TabsTrigger value="acesso">Acesso / Catraca</TabsTrigger>
@@ -1299,6 +1301,11 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
           {!isNew && f.id && (
             <TabsContent value="frequencia" className="mt-3">
               <StudentAttendanceTab studentId={f.id} />
+            </TabsContent>
+          )}
+          {!isNew && f.id && (
+            <TabsContent value="avaliacao" className="mt-3">
+              <StudentAssessmentTab studentId={f.id} gender={f.gender} birthDate={f.birth_date} />
             </TabsContent>
           )}
           {!isNew && (

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { supabase } from "@/lib/supabase-app";
 import { appendStudentThread, parseStudentThread, parseWorkoutChangeNote, parseWorkoutReply, workoutChangeNote } from "@/lib/professor";
 
-export function StudentGoalProgress({ studentId }: { studentId: string }) {
+export function StudentGoalProgress({ studentId: _studentId }: { studentId: string }) {
   const client = useQueryClient();
   const weekStart = new Date();
   weekStart.setHours(0,0,0,0);
@@ -43,7 +43,7 @@ export function StudentGoalProgress({ studentId }: { studentId: string }) {
       {parseStudentThread(data?.goal?.note).cleanNote && <p className="mt-2 text-sm text-zinc-400">{parseStudentThread(data?.goal?.note).cleanNote}</p>}
       {data?.reached && <p className="mt-3 flex items-center gap-2 font-bold text-emerald-400"><Trophy size={17}/> Meta semanal alcançada. Parabéns!</p>}
     </> : <p className="text-sm text-zinc-400">O professor ainda não definiu uma meta semanal.</p>}
-    <div className="mt-4 border-t border-white/10 pt-3"><RequestWorkoutChange studentId={studentId} bare /></div>
+    {/* Pedir revisão/troca de treino mora só na aba Treino, sem repetir aqui. */}
   </section>;
 }
 

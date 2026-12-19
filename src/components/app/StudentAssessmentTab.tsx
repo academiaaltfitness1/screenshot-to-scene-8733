@@ -1,0 +1,234 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { supabase } from "@/lib/supabase-app";
+import { Field } from "@/components/app/common";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { fmtDate, errMsg } from "@/lib/format";
+import { todayISO } from "@/lib/access";
+import {
+  POLLOCK7_SITES, ageFromBirthDate, bodyFatParameter, parseNeckCm, parsePollockNote,
+  pollock7, type PollockSex,
+} from "@/lib/pollock";
+
+const num = (v?: string) => (v?.trim() ? Number(v.replace(",", ".")) : null);
+const fmt = (v: number | null | undefined, casas = 1) =>
+  v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
+
+const CIRCUNFERENCIAS: [string, string][] = [
+  ["pescoco", "Pescoço (cm)"], ["chest", "Tórax (cm)"],
+  ["arm_right", "Braço dir. (cm)"], ["arm_left", "Braço esq. (cm)"],
+  ["waist", "Cintura (cm)"], ["abdomen", "Abdômen (cm)"], ["hip", "Quadril (cm)"],
+  ["thigh_right", "Coxa dir. (cm)"], ["thigh_left", "Coxa esq. (cm)"],
+  ["calf", "Panturrilha (cm)"],
+];
+
+/** Aba Avaliação dentro do cadastro do aluno (ALT principal): a equipe
+ * lança peso, Pollock 7 dobras e circunferências; o aluno só visualiza
+ * o resultado e a evolução no aplicativo dele. */
+export function StudentAssessmentTab({ studentId, gender, birthDate }: {
+  studentId: string; gender?: string | null; birthDate?: string | null;
+}) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState<Record<string, string>>({ assessed_at: todayISO() });
+  const [sexo, setSexo] = useState<PollockSex>("masculino");
+  const [idade, setIdade] = useState("");
+  const [dobras, setDobras] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setSexo(/^(f|fem|mulher)/i.test(gender ?? "") ? "feminino" : "masculino");
+    const age = ageFromBirthDate(birthDate);
+    setIdade(age ? String(age) : "");
+  }, [studentId, gender, birthDate]);
+
+  const { data: rows = [], isLoading } = useQuery({
+    queryKey: ["assessments", studentId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("assessments").select("*")
+        .eq("student_id", studentId).order("assessed_at", { ascending: false }).limit(24);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const latest: any = rows[0] ?? null;
+  const previous: any = rows[1] ?? null;
+
+  const peso = num(form.weight);
+  const pollock = pollock7(
+    Object.fromEntries(POLLOCK7_SITES.map(([key]) => [key, num(dobras[key])])),
+    sexo, Number(idade) || 0, peso,
+  );
+  const percentual = pollock?.percentualGordura ?? num(form.body_fat);
+  const parametro = percentual != null ? bodyFatParameter(percentual, sexo) : null;
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const pescoco = num(form.pescoco);
+      const pollockNote = pollock
+        ? `Pollock 7 dobras (${sexo}, ${idade} anos): ${POLLOCK7_SITES.map(([key, label]) => `${label.replace(" (mm)", "")} ${dobras[key]}mm`).join(", ")} · soma ${pollock.soma}mm · densidade ${pollock.densidade} · ${pollock.percentualGordura}% de gordura${pollock.massaMagra ? ` · massa magra ${pollock.massaMagra}kg` : ""}. [[ALT_POLLOCK7:${JSON.stringify({ sexo, idade: Number(idade), dobras, soma: pollock.soma, densidade: pollock.densidade, percentualGordura: pollock.percentualGordura, pescoco })}]]`
+        : pescoco ? `[[ALT_NECK:${pescoco}]]` : "";
+      const payload: Record<string, unknown> = {
+        student_id: studentId,
+        assessed_at: form.assessed_at || todayISO(),
+        weight: peso,
+        height: num(form.height),
+        body_fat: percentual,
+        muscle_mass: num(form.muscle_mass) ?? pollock?.massaMagra ?? null,
+        notes: `${form.notes ?? ""}${pollockNote ? ` ${pollockNote}` : ""}`.trim() || null,
+      };
+      for (const [key] of CIRCUNFERENCIAS) {
+        if (key !== "pescoco") payload[key] = num(form[key]);
+      }
+      const { data: u } = await supabase.auth.getUser();
+      const { error } = await supabase.from("assessments")
+        .insert({ ...payload, created_by: u.user?.id ?? null } as never);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Avaliação salva. O aluno já visualiza no aplicativo dele.");
+      setForm({ assessed_at: todayISO() }); setDobras({});
+      qc.invalidateQueries({ queryKey: ["assessments", studentId] });
+      qc.invalidateQueries({ queryKey: ["professor-assessments", studentId] });
+      qc.invalidateQueries({ queryKey: ["professor-assessments-meta"] });
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  const delta = (a: any, b: any, key: string) =>
+    a?.[key] != null && b?.[key] != null ? Number(a[key]) - Number(b[key]) : null;
+  const comparativo: [string, number | null, string, boolean][] = latest && previous ? [
+    ["Peso corporal", delta(latest, previous, "weight"), "kg", false],
+    ["% de gordura", delta(latest, previous, "body_fat"), "pontos", true],
+    ["Massa magra", delta(latest, previous, "muscle_mass"), "kg", false],
+    ["Cintura", delta(latest, previous, "waist"), "cm", true],
+    ["Abdômen", delta(latest, previous, "abdomen"), "cm", true],
+  ] : [];
+
+  const input = (key: string, label: string, value: string, onChange: (v: string) => void) => (
+    <Field key={key} label={label}>
+      <Input inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} />
+    </Field>
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-md border border-border bg-card/60 p-3">
+        <p className="text-sm font-semibold">Nova avaliação física — Pollock 7 dobras</p>
+        <p className="text-xs text-muted-foreground">
+          A equipe lança aqui; o aluno só visualiza o resultado, o parâmetro do corpo atlético e a evolução no ALT Aluno.
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <Field label="Data">
+            <Input type="date" value={form.assessed_at ?? todayISO()} onChange={(e) => setForm({ ...form, assessed_at: e.target.value })} />
+          </Field>
+          {input("weight", "Peso corporal (kg)", form.weight ?? "", (v) => setForm({ ...form, weight: v }))}
+          {input("height", "Altura (cm)", form.height ?? "", (v) => setForm({ ...form, height: v }))}
+          {input("muscle_mass", "Massa magra (kg)", form.muscle_mass ?? "", (v) => setForm({ ...form, muscle_mass: v }))}
+          <p className="col-span-2 self-end pb-1 text-[11px] leading-tight text-muted-foreground sm:col-span-4">
+            Massa magra = ossos, músculos e vísceras (tudo que não é gordura). Em branco, calcula pelo Pollock.
+          </p>
+          <Field label="Sexo">
+            <Select value={sexo} onValueChange={(v) => setSexo(v as PollockSex)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="masculino">Masculino</SelectItem>
+                <SelectItem value="feminino">Feminino</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Idade (anos)">
+            <Input inputMode="numeric" value={idade} onChange={(e) => setIdade(e.target.value.replace(/\D/g, ""))} />
+          </Field>
+          {POLLOCK7_SITES.map(([key, label]) =>
+            input(key, label, dobras[key] ?? "", (v) => setDobras({ ...dobras, [key]: v })))}
+          {input("body_fat", "% Gordura (sem Pollock)", form.body_fat ?? "", (v) => setForm({ ...form, body_fat: v }))}
+        </div>
+
+        {pollock ? (
+          <div className="mt-3 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+            {[[`${fmt(pollock.soma)} mm`, "soma das dobras"], [fmt(pollock.densidade, 4), "densidade corporal"],
+              [`${fmt(pollock.percentualGordura)}%`, "gordura corporal"],
+              [pollock.massaMagra ? `${fmt(pollock.massaMagra)} kg` : "—", "massa magra"]].map(([value, label]) => (
+              <div key={label} className="rounded-md bg-secondary p-2.5">
+                <p className="text-xl font-black">{value}</p>
+                <p className="text-[11px] text-muted-foreground">{label}</p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-muted-foreground">Preencha as 7 dobras, a idade e o peso para ver o cálculo na hora.</p>
+        )}
+        {parametro && percentual != null && (
+          <p className="mt-2 rounded-md bg-secondary p-2.5 text-sm">
+            Onde está: <strong>{parametro.atual.label}</strong> ({fmt(percentual)}%).
+            Onde deveria estar (corpo atlético): <strong>{parametro.atletico.min}% a {parametro.atletico.max}%</strong>
+            {parametro.dentroDoAtletico ? " — já está nessa faixa." : parametro.faltam > 0 ? ` — faltam ${fmt(parametro.faltam)} pontos.` : "."}
+          </p>
+        )}
+
+        <p className="mt-4 text-sm font-semibold">Circunferências</p>
+        <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+          {CIRCUNFERENCIAS.map(([key, label]) =>
+            input(key, label, form[key] ?? "", (v) => setForm({ ...form, [key]: v })))}
+        </div>
+        <Field label="Observações" className="mt-3">
+          <Textarea rows={2} value={form.notes ?? ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+        </Field>
+        <Button className="mt-3 w-full" variant="hero" disabled={save.isPending} onClick={() => save.mutate()}>
+          Salvar avaliação
+        </Button>
+      </div>
+
+      <div className="rounded-md border border-border bg-card/60 p-3">
+        <p className="text-sm font-semibold">Histórico e evolução</p>
+        {isLoading ? <p className="mt-2 text-sm text-muted-foreground">Carregando…</p>
+        : rows.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">Nenhuma avaliação registrada ainda.</p>
+        : (<>
+          {comparativo.some(([, d]) => d != null) && (
+            <div className="mt-2 rounded-md bg-secondary p-2.5 text-sm">
+              <p className="font-bold">Última × anterior ({fmtDate(previous.assessed_at)} → {fmtDate(latest.assessed_at)})</p>
+              <ul className="mt-1 space-y-0.5">
+                {comparativo.map(([label, d, unit, menorMelhor]) => d == null ? null : (
+                  <li key={label} className="flex justify-between">
+                    <span>{label}</span>
+                    <strong className={d === 0 ? "" : (d < 0) === menorMelhor ? "text-emerald-600" : "text-amber-600"}>
+                      {d > 0 ? "+" : ""}{fmt(d)} {unit}
+                    </strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <ul className="mt-2 space-y-1 text-sm">
+            {rows.map((r: any) => {
+              const p = parsePollockNote(r.notes);
+              const pescoco = parseNeckCm(r.notes);
+              return (
+                <li key={r.id} className="rounded bg-secondary/60 px-2.5 py-2">
+                  <strong>{fmtDate(r.assessed_at)}</strong>
+                  {r.weight != null ? ` · ${fmt(Number(r.weight))} kg` : ""}
+                  {r.body_fat != null ? ` · ${fmt(Number(r.body_fat))}% gordura` : ""}
+                  {r.muscle_mass != null ? ` · massa magra ${fmt(Number(r.muscle_mass))} kg` : ""}
+                  {p ? ` · Pollock soma ${fmt(p.soma)} mm` : ""}
+                  <span className="block text-xs text-muted-foreground">
+                    {[
+                      pescoco ? `pescoço ${fmt(pescoco)}` : null,
+                      r.arm_right ? `braço ${fmt(Number(r.arm_right))}` : null,
+                      r.waist ? `cintura ${fmt(Number(r.waist))}` : null,
+                      r.abdomen ? `abdômen ${fmt(Number(r.abdomen))}` : null,
+                      r.hip ? `quadril ${fmt(Number(r.hip))}` : null,
+                      r.thigh_right ? `coxa ${fmt(Number(r.thigh_right))}` : null,
+                      r.calf ? `panturrilha ${fmt(Number(r.calf))}` : null,
+                    ].filter(Boolean).join(" · ") || "sem circunferências"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </>)}
+      </div>
+    </div>
+  );
+}

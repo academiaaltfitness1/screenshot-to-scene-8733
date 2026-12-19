@@ -49,6 +49,68 @@ export function pollock7(
   };
 }
 
+// Parâmetro de referência do percentual de gordura (faixas ACE):
+// mostra onde o aluno está e onde fica o corpo atlético para o sexo dele.
+export interface BodyFatBand { label: string; min: number; max: number }
+export const BODY_FAT_BANDS: Record<PollockSex, BodyFatBand[]> = {
+  masculino: [
+    { label: "Essencial", min: 2, max: 5 },
+    { label: "Atlético", min: 6, max: 13 },
+    { label: "Em forma", min: 14, max: 17 },
+    { label: "Aceitável", min: 18, max: 24 },
+    { label: "Acima do ideal", min: 25, max: 40 },
+  ],
+  feminino: [
+    { label: "Essencial", min: 10, max: 13 },
+    { label: "Atlético", min: 14, max: 20 },
+    { label: "Em forma", min: 21, max: 24 },
+    { label: "Aceitável", min: 25, max: 31 },
+    { label: "Acima do ideal", min: 32, max: 45 },
+  ],
+};
+
+export function bodyFatParameter(percentual: number, sexo: PollockSex) {
+  const bands = BODY_FAT_BANDS[sexo];
+  const atual = bands.find((b) => percentual <= b.max) ?? bands[bands.length - 1];
+  const atletico = bands[1];
+  const faltam = percentual > atletico.max ? round(percentual - atletico.max) : 0;
+  return { bands, atual, atletico, faltam, dentroDoAtletico: percentual >= atletico.min && percentual <= atletico.max };
+}
+
+// Lê o marcador gravado na observação da avaliação feita pelo professor.
+export function parsePollockNote(notes: string | null | undefined) {
+  const m = notes?.match(/\[\[ALT_POLLOCK7:(\{.*?\})\]\]/);
+  if (!m) return null;
+  try {
+    const parsed = JSON.parse(m[1]);
+    return {
+      sexo: (parsed.sexo === "feminino" ? "feminino" : "masculino") as PollockSex,
+      idade: Number(parsed.idade) || null,
+      dobras: (parsed.dobras ?? {}) as Record<string, string | number>,
+      soma: Number(parsed.soma) || null,
+      densidade: Number(parsed.densidade) || null,
+      pescoco: Number(parsed.pescoco) || null,
+    };
+  } catch { return null; }
+}
+
+// Pescoço não tem coluna própria: mora em marcador na observação.
+export function parseNeckCm(notes: string | null | undefined): number | null {
+  const fromPollock = parsePollockNote(notes)?.pescoco;
+  if (fromPollock) return fromPollock;
+  const m = notes?.match(/\[\[ALT_NECK:([\d.,]+)\]\]/);
+  return m ? Number(m[1].replace(",", ".")) || null : null;
+}
+
+export function cleanAssessmentNotes(notes: string | null | undefined): string {
+  return (notes ?? "")
+    .replace(/\[\[ALT_POLLOCK7:\{.*?\}\]\]/g, "")
+    .replace(/\[\[ALT_NECK:[\d.,]+\]\]/g, "")
+    .replace(/\[\[ALT_FOTO:[^\]]+\]\]/g, "")
+    .replace(/Pollock 7 dobras \([^)]*\):[^.]*\./g, "")
+    .trim();
+}
+
 export function ageFromBirthDate(birthDate: string | null | undefined, today = new Date()): number | null {
   if (!birthDate) return null;
   const born = new Date(`${birthDate.slice(0, 10)}T12:00:00`);

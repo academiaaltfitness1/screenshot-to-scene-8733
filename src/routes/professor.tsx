@@ -23,7 +23,7 @@ import { PartnerCheckins } from "@/components/app/PartnerCheckins";
 import { GymMusicRemote } from "@/components/app/GymMusic";
 import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
 import { registerAppServiceWorker } from "@/lib/service-worker";
-import { POLLOCK7_SITES, ageFromBirthDate, pollock7, type PollockSex } from "@/lib/pollock";
+import { POLLOCK7_SITES, ageFromBirthDate, bodyFatParameter, parseNeckCm, pollock7, type PollockSex } from "@/lib/pollock";
 
 const shark = sharkAsset.url;
 
@@ -1375,8 +1375,9 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
     },
   });
   const fields: [string, string][] = [
-    ["weight", "Peso (kg)"], ["height", "Altura (cm)"], ["body_fat", "Gordura (%)"],
-    ["muscle_mass", "Massa muscular (kg)"], ["chest", "Peito (cm)"], ["waist", "Cintura (cm)"],
+    ["weight", "Peso corporal (kg)"], ["height", "Altura (cm)"], ["body_fat", "Gordura (%)"],
+    ["muscle_mass", "Massa magra — ossos, músculos e vísceras (kg)"], ["pescoco", "Pescoço (cm)"],
+    ["chest", "Tórax (cm)"], ["waist", "Cintura (cm)"],
     ["abdomen", "Abdômen (cm)"], ["hip", "Quadril (cm)"], ["arm_right", "Braço dir. (cm)"],
     ["arm_left", "Braço esq. (cm)"], ["thigh_right", "Coxa dir. (cm)"], ["thigh_left", "Coxa esq. (cm)"],
     ["calf", "Panturrilha (cm)"],
@@ -1392,14 +1393,16 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
         if (uploadError) throw uploadError;
         photoNote = ` [[ALT_FOTO:${path}]]`;
       }
+      const pescoco = form.pescoco ? Number(form.pescoco.replace(",", ".")) : null;
       const pollockNote = pollock
-        ? `Pollock 7 dobras (${sexo}, ${idade} anos): ${POLLOCK7_SITES.map(([key, label]) => `${label.replace(" (mm)", "")} ${dobras[key]}mm`).join(", ")} · soma ${pollock.soma}mm · densidade ${pollock.densidade} · ${pollock.percentualGordura}% de gordura${pollock.massaMagra ? ` · massa magra ${pollock.massaMagra}kg` : ""}. [[ALT_POLLOCK7:${JSON.stringify({ sexo, idade: Number(idade), dobras, soma: pollock.soma, densidade: pollock.densidade, percentualGordura: pollock.percentualGordura })}]]`
-        : "";
+        ? `Pollock 7 dobras (${sexo}, ${idade} anos): ${POLLOCK7_SITES.map(([key, label]) => `${label.replace(" (mm)", "")} ${dobras[key]}mm`).join(", ")} · soma ${pollock.soma}mm · densidade ${pollock.densidade} · ${pollock.percentualGordura}% de gordura${pollock.massaMagra ? ` · massa magra ${pollock.massaMagra}kg` : ""}. [[ALT_POLLOCK7:${JSON.stringify({ sexo, idade: Number(idade), dobras, soma: pollock.soma, densidade: pollock.densidade, percentualGordura: pollock.percentualGordura, pescoco })}]]`
+        : pescoco ? `[[ALT_NECK:${pescoco}]]` : "";
       const payload: Record<string, unknown> = {
         student_id: selected.id, assessed_at: todayISO(), created_by: me.id,
         notes: `${form.notes ?? ""}${pollockNote ? ` ${pollockNote}` : ""}${photoNote}`.trim() || null,
       };
       for (const [key] of fields) {
+        if (key === "pescoco") continue; // sem coluna: vai no marcador da observação
         const value = form[key]?.replace(",", ".");
         payload[key] = value ? Number(value) : null;
       }
@@ -1470,7 +1473,15 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
                     </div>
                   ))}
                 </div>
-              ) : (
+              ) : null}
+              {pollock && (() => { const par = bodyFatParameter(pollock.percentualGordura, sexo); return (
+                <p className="mt-2 rounded-lg bg-[#151515] p-2.5 text-sm">
+                  Onde está: <strong className="text-[#facc15]">{par.atual.label}</strong> ({pollock.percentualGordura}%).
+                  Onde deveria estar (corpo atlético): <strong>{par.atletico.min}% a {par.atletico.max}%</strong>
+                  {par.dentroDoAtletico ? " — já está nessa faixa." : par.faltam > 0 ? ` — faltam ${par.faltam} pontos.` : "."}
+                  {" "}O aluno só visualiza o resultado no aplicativo dele.
+                </p>); })()}
+              {!pollock && (
                 <p className="mt-3 text-sm text-zinc-400">Preencha as 7 dobras e a idade para ver o cálculo{pollock === null && !form.weight ? " (informe o peso acima para massa magra/gorda)" : ""}.</p>
               )}
             </div>
@@ -1505,6 +1516,7 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
             {history.map((h: any) => (
               <p key={h.id} className="rounded bg-black p-2">
                 {fmtDate(h.assessed_at)}{h.weight ? ` · ${h.weight} kg` : ""}{h.body_fat ? ` · ${h.body_fat}% gordura` : ""}
+                {parseNeckCm(h.notes) ? ` · pescoço ${parseNeckCm(h.notes)} cm` : ""}
                 {h.waist ? ` · cintura ${h.waist} cm` : ""}
               </p>
             ))}

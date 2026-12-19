@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageFromBirthDate, pollock7 } from "./pollock";
+import { ageFromBirthDate, bodyFatParameter, cleanAssessmentNotes, parsePollockNote, pollock7 } from "./pollock";
 import { sessionMatchesApp } from "./app-session";
 
 const dobras = { peitoral: 10, axilar: 10, triceps: 10, subescapular: 10, abdominal: 10, suprailiaca: 10, coxa: 10 };
@@ -23,6 +23,26 @@ describe("Pollock 7 dobras", () => {
   it("sem todas as dobras ou idade, não calcula", () => {
     expect(pollock7({ peitoral: 10 }, "masculino", 30)).toBeNull();
     expect(pollock7(dobras, "masculino", 0)).toBeNull();
+  });
+  it("parâmetro atlético: onde está e quanto falta", () => {
+    const homem = bodyFatParameter(18.5, "masculino");
+    expect(homem.atual.label).toBe("Aceitável");
+    expect(homem.atletico).toEqual({ label: "Atlético", min: 6, max: 13 });
+    expect(homem.faltam).toBeCloseTo(5.5, 1);
+    expect(homem.dentroDoAtletico).toBe(false);
+    const mulher = bodyFatParameter(17, "feminino");
+    expect(mulher.atual.label).toBe("Atlético");
+    expect(mulher.dentroDoAtletico).toBe(true);
+    expect(mulher.faltam).toBe(0);
+  });
+  it("lê o marcador Pollock da observação e limpa o texto", () => {
+    const notes = 'Boa evolução. Pollock 7 dobras (masculino, 30 anos): Peitoral 10mm. [[ALT_POLLOCK7:{"sexo":"masculino","idade":30,"dobras":{"peitoral":"10"},"soma":70,"densidade":1.0756,"percentualGordura":10.2}]]';
+    const parsed = parsePollockNote(notes)!;
+    expect(parsed.sexo).toBe("masculino");
+    expect(parsed.soma).toBe(70);
+    expect(parsed.dobras.peitoral).toBe("10");
+    expect(cleanAssessmentNotes(notes)).toBe("Boa evolução.");
+    expect(parsePollockNote("sem marcador")).toBeNull();
   });
   it("idade pela data de nascimento", () => {
     expect(ageFromBirthDate("1996-12-19", new Date("2026-12-18T12:00:00"))).toBe(29);

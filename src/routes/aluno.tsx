@@ -8,6 +8,7 @@ import { ExerciseIllustration, StudentWorkoutExecution } from "@/components/alun
 import { StudentFinanceAnnouncements } from "@/components/aluno/StudentFinanceAnnouncements";
 import { RequestWorkoutChange, StudentGoalProgress } from "@/components/aluno/StudentGoalProgress";
 import { StudentAttendanceHistory } from "@/components/aluno/StudentAttendanceHistory";
+import { StudentPhysicalAssessment } from "@/components/aluno/StudentPhysicalAssessment";
 import { StudentMembershipQr } from "@/components/aluno/StudentMembershipQr";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { stripWorkoutMarkers, workoutValidity } from "@/lib/professor";
@@ -451,7 +452,11 @@ function StudentPortal() {
           </details>
         </>)}
 
-        {tab === "avaliacao" && (<>
+        {regular && tab === "avaliacao" && (<>
+          {/* Avaliação física de verdade primeiro: Pollock 7 dobras, peso,
+              % de gordura e o parâmetro do corpo atlético. Meta depois e
+              frequência fechada, sem repetir o pedido de revisão do Treino. */}
+          {profile?.id && <StudentPhysicalAssessment studentId={profile.id} />}
           {profile?.id && <StudentGoalProgress studentId={profile.id} />}
           <StudentAttendanceHistory />
         </>)}
