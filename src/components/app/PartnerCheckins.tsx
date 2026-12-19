@@ -22,7 +22,7 @@ import {
 // do parceiro só é possível com a integração oficial aprovada de cada um —
 // o caminho está no "Como validar sem sair do ALT".
 
-export function PartnerCheckins({ validatorName }: { validatorName: string }) {
+export function PartnerCheckins({ validatorName, compact = false }: { validatorName: string; compact?: boolean }) {
   const qc = useQueryClient();
   const [registering, setRegistering] = useState<string | null>(null);
   // Parceiro cuja confirmação foi aberta e ainda falta registrar aqui.
@@ -102,6 +102,95 @@ export function PartnerCheckins({ validatorName }: { validatorName: string }) {
   const today = new Date().toDateString();
   const todayLog = log.filter((row) => new Date(row.created_at).toDateString() === today);
 
+  const integration = (
+    <>
+      <button
+        onClick={() => setShowIntegration((v) => !v)}
+        className="flex items-center gap-1 text-sm font-bold text-zinc-300 underline"
+      >
+        Como validar sem sair do ALT
+        <ChevronDown size={16} className={showIntegration ? "rotate-180 transition" : "transition"} />
+      </button>
+      {showIntegration && (
+        <div className="space-y-3 rounded-xl border border-white/10 bg-black/60 p-3 text-sm text-zinc-300">
+          <p>
+            Validar tocando só aqui dentro, sem abrir o site do parceiro, só funciona com a{" "}
+            <strong className="text-zinc-100">integração oficial</strong> de cada parceiro — é ela que
+            confirma de verdade e garante o repasse. Sem ela, qualquer botão aqui seria faz de conta.
+          </p>
+          {PARTNERS.map((partner) => (
+            <div key={partner.id}>
+              <p className="font-extrabold text-white">
+                {partner.label}{" "}
+                <span className="text-xs font-bold text-[#facc15]">
+                  {partner.integration.status === "api-oficial"
+                    ? "— tem integração oficial"
+                    : "— sem API pública encontrada"}
+                </span>
+              </p>
+              <ol className="mt-1 list-decimal space-y-0.5 pl-5">
+                {partner.integration.steps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+            </div>
+          ))}
+          <p className="text-zinc-400">
+            Aprovada a integração de um parceiro, o ALT passa a receber o check-in e validar aqui
+            dentro, com um toque — na recepção, no celular do administrador e no app do professor,
+            sempre na conta da academia. Até lá, o caminho acima é o mais curto e continua valendo
+            de verdade.
+          </p>
+          <p className="rounded-lg bg-white/5 p-2 text-xs text-zinc-300">
+            Endereço do ALT já preparado para receber os check-ins da integração:
+            <span className="mt-1 block break-all font-mono text-[11px] text-[#facc15]">
+              https://screenshot-to-scene-8733.lovable.app/api/public/parceiros/checkin
+            </span>
+            Ele só liga depois que o parceiro aprovar a integração e entregar as credenciais.
+          </p>
+        </div>
+      )}
+    </>
+  );
+
+  // Versão compacta (tela Hoje do professor): os três parceiros lado a
+  // lado, um toque cada, sem empurrar o LIBERAR CATRACA para baixo.
+  if (compact) {
+    return (
+      <div className="space-y-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
+          {PARTNERS.map((partner) => (
+            <div key={partner.id} className="rounded-lg border border-white/15 bg-black p-1.5 text-white">
+              <p className="flex items-center justify-center gap-1 truncate text-[13px] font-black">
+                <BadgeCheck className="shrink-0 text-[#facc15]" size={14} />
+                <span className="truncate">{partner.label.replace(" (Gympass)", "")}</span>
+              </p>
+              <button
+                onClick={() => pending === partner.id ? void registerValidated(partner) : openValidation(partner)}
+                disabled={registering !== null}
+                className={
+                  "mt-1 flex w-full items-center justify-center gap-1 rounded-md px-1 py-2 text-[13px] font-black disabled:opacity-50 " +
+                  (pending === partner.id ? "bg-emerald-400 text-black" : "bg-[#facc15] text-black")
+                }
+              >
+                {registering === partner.id
+                  ? <Loader2 className="animate-spin" size={14} />
+                  : pending === partner.id ? <Check size={14} /> : <ExternalLink size={14} />}
+                {pending === partner.id ? "Registrar" : "Validar"}
+              </button>
+            </div>
+          ))}
+        </div>
+        <p className="text-[11px] text-zinc-500">
+          Validar abre a confirmação do parceiro; ao voltar, o mesmo botão registra.
+          Validados hoje: <strong className="text-zinc-300">{todayLog.length}</strong>
+          {todayLog[0] ? ` · último ${new Date(todayLog[0].created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}
+        </p>
+        {integration}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-2">
       <p className="text-xs text-zinc-400">
@@ -159,52 +248,8 @@ export function PartnerCheckins({ validatorName }: { validatorName: string }) {
         )}
       </div>
 
-      <button
-        onClick={() => setShowIntegration((v) => !v)}
-        className="flex items-center gap-1 text-sm font-bold text-zinc-300 underline"
-      >
-        Como validar sem sair do ALT
-        <ChevronDown size={16} className={showIntegration ? "rotate-180 transition" : "transition"} />
-      </button>
-      {showIntegration && (
-        <div className="space-y-3 rounded-xl border border-white/10 bg-black/60 p-3 text-sm text-zinc-300">
-          <p>
-            Validar tocando só aqui dentro, sem abrir o site do parceiro, só funciona com a{" "}
-            <strong className="text-zinc-100">integração oficial</strong> de cada parceiro — é ela que
-            confirma de verdade e garante o repasse. Sem ela, qualquer botão aqui seria faz de conta.
-          </p>
-          {PARTNERS.map((partner) => (
-            <div key={partner.id}>
-              <p className="font-extrabold text-white">
-                {partner.label}{" "}
-                <span className="text-xs font-bold text-[#facc15]">
-                  {partner.integration.status === "api-oficial"
-                    ? "— tem integração oficial"
-                    : "— sem API pública encontrada"}
-                </span>
-              </p>
-              <ol className="mt-1 list-decimal space-y-0.5 pl-5">
-                {partner.integration.steps.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
-            </div>
-          ))}
-          <p className="text-zinc-400">
-            Aprovada a integração de um parceiro, o ALT passa a receber o check-in e validar aqui
-            dentro, com um toque — na recepção, no celular do administrador e no app do professor,
-            sempre na conta da academia. Até lá, o caminho acima é o mais curto e continua valendo
-            de verdade.
-          </p>
-          <p className="rounded-lg bg-white/5 p-2 text-xs text-zinc-300">
-            Endereço do ALT já preparado para receber os check-ins da integração:
-            <span className="mt-1 block break-all font-mono text-[11px] text-[#facc15]">
-              https://screenshot-to-scene-8733.lovable.app/api/public/parceiros/checkin
-            </span>
-            Ele só liga depois que o parceiro aprovar a integração e entregar as credenciais.
-          </p>
-        </div>
-      )}
+      {integration}
+
     </div>
   );
 }

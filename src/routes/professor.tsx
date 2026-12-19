@@ -299,12 +299,12 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
   }
 
   return (
-    <main className="min-h-screen bg-[#080808] pb-24 text-white">
-      <header className="bg-[#111] px-4 pb-4 pt-5">
+    <main className="min-h-screen bg-[#080808] pb-20 text-white">
+      <header className="bg-[#111] px-4 pb-3 pt-3">
         <div className="mx-auto flex max-w-3xl items-center gap-3">
-          <img src={shark} alt="Mascote ALT FITNESS" className="h-14 w-14 object-contain" />
+          <img src={shark} alt="Mascote ALT FITNESS" className="h-11 w-11 object-contain" />
           <div className="min-w-0">
-            <p className="truncate text-lg font-black leading-tight">{me.name}</p>
+            <p className="truncate text-base font-black leading-tight">{me.name}</p>
             <p className="text-xs text-zinc-400">ALT PROFESSOR · {me.cargo || "Professor"}</p>
           </div>
           <button onClick={onLogout} className="ml-auto flex items-center gap-1 rounded-lg border border-white/15 px-3 py-2 text-sm font-bold">
@@ -313,7 +313,7 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
         </div>
       </header>
 
-      <div className="mx-auto max-w-3xl space-y-4 px-4 py-4">
+      <div className="mx-auto max-w-3xl space-y-3 px-3 py-3">
         {tab === "hoje" && (
           <HojeTab
             me={me} todayClasses={todayClasses} classes={classes}
@@ -362,8 +362,8 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
 
 function Card({ title, icon: Icon, children }: { title: string; icon: any; children: React.ReactNode }) {
   return (
-    <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
-      <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Icon className="text-[#facc15]" size={20} /> {title}</h2>
+    <section className="rounded-xl border border-white/10 bg-[#151515] p-3">
+      <h2 className="mb-2 flex items-center gap-2 text-base font-extrabold"><Icon className="text-[#facc15]" size={18} /> {title}</h2>
       {children}
     </section>
   );
@@ -371,10 +371,10 @@ function Card({ title, icon: Icon, children }: { title: string; icon: any; child
 
 function StudentRow({ s, hint, onClick }: { s: Student; hint?: string; onClick: () => void }) {
   return (
-    <button onClick={onClick} className="flex w-full items-center gap-3 rounded-lg bg-black p-3 text-left">
+    <button onClick={onClick} className="flex w-full items-center gap-2.5 rounded-lg bg-black p-2.5 text-left">
       {s.photo_url
-        ? <img src={s.photo_url} alt="" className="h-11 w-11 rounded-full object-cover" />
-        : <span className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-700 font-black">{s.name.slice(0, 1)}</span>}
+        ? <img src={s.photo_url} alt="" className="h-9 w-9 rounded-full object-cover" />
+        : <span className="flex h-9 w-9 items-center justify-center rounded-full bg-zinc-700 font-black">{s.name.slice(0, 1)}</span>}
       <span className="min-w-0 flex-1">
         <span className="block truncate font-bold">{s.name}</span>
         <span className="block text-xs text-zinc-400">Matrícula {s.matricula}{hint ? ` · ${hint}` : ""}</span>
@@ -408,8 +408,8 @@ function MessageStudentButton({ me, student, hint }: { me: any; student: Student
   }
   if (!open) return (
     <button onClick={() => { setOpen(true); setText(`Oi, ${firstName}! Sentimos sua falta na academia. ${hint ? hint + ". " : ""}Volta a treinar com a gente — qualquer dúvida, me chama aqui pelo aplicativo.`); }}
-      className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-3 font-black text-black">
-      <MessageCircle size={18} /> Mandar mensagem para {firstName} no app
+      className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-2.5 text-sm font-black text-black">
+      <MessageCircle size={16} /> Mandar mensagem para {firstName} no app
     </button>
   );
   return (
@@ -439,11 +439,13 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
   }
   return (
     <>
-      <Card title="Check-ins dos parceiros" icon={BadgeCheck}>
-        <PartnerCheckins validatorName={me.name} />
+      {/* O que mais usa, tudo na primeira tela, sem rolar: check-ins
+          compactos lado a lado e LIBERAR CATRACA logo abaixo. */}
+      <Card title="Check-ins e catraca" icon={BadgeCheck}>
+        <PartnerCheckins validatorName={me.name} compact />
         <button onClick={() => void release()} disabled={releasing}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-4 text-lg font-black text-black disabled:opacity-50">
-          {releasing ? <Loader2 className="animate-spin" /> : <Unlock />} LIBERAR CATRACA
+          className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-3.5 text-base font-black text-black disabled:opacity-50">
+          {releasing ? <Loader2 className="animate-spin" size={20} /> : <Unlock size={20} />} LIBERAR CATRACA
         </button>
       </Card>
 
@@ -455,7 +457,7 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
         {todayClasses.length ? (
           <div className="space-y-2">
             {todayClasses.map((c: any) => (
-              <button key={c.id} onClick={onGoAulas} className="flex w-full items-center justify-between rounded-lg bg-black p-3 text-left">
+              <button key={c.id} onClick={onGoAulas} className="flex w-full items-center justify-between rounded-lg bg-black p-2.5 text-left">
                 <span><strong>{c.name}</strong><small className="block text-zinc-400">{c.modality} · {c.weekdays}</small></span>
                 <span className="font-black text-[#facc15]">{String(c.start_time).slice(0, 5)}</span>
               </button>
@@ -466,7 +468,7 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
 
       <Card title={`Na academia hoje (${todayStudents.length})`} icon={Users}>
         {todayStudents.length ? (
-          <div className="space-y-2">{todayStudents.slice(0, 30).map((s: Student) => (
+          <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">{todayStudents.slice(0, 30).map((s: Student) => (
             <StudentRow key={s.id} s={s} hint="treinou hoje" onClick={() => onOpenStudent(s)} />
           ))}</div>
         ) : <p className="text-sm text-zinc-400">Ninguém passou na catraca ainda hoje.</p>}
@@ -474,7 +476,7 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
 
       {recados.length > 0 && (
         <Card title="Recados da academia" icon={MessageCircle}>
-          <div className="space-y-2">{recados.map((r: any) => (
+          <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5">{recados.map((r: any) => (
             <article key={r.id} className="rounded-lg bg-black p-3">
               <p className="font-bold">{r.title}</p>
               <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{r.parsed.text}</p>
@@ -485,7 +487,7 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
 
       <Card title={`Avisos (${avisos.length})`} icon={Bell}>
         {avisos.length ? (
-          <div className="space-y-2">{avisos.map((a: any, i: number) => (
+          <div className="max-h-80 space-y-1.5 overflow-y-auto pr-0.5">{avisos.map((a: any, i: number) => (
             <div key={i} className="space-y-2">
               <StudentRow s={a.student} hint={a.text} onClick={() => onOpenStudent(a.student)} />
               {a.text.startsWith("Sem treinar") && (
@@ -1447,7 +1449,7 @@ function MensagensSection({ me, students, recados, onBack }: any) {
       </Card>
       {recados.length > 0 && (
         <Card title="Recados da academia para você" icon={Bell}>
-          <div className="space-y-2">{recados.map((r: any) => (
+          <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5">{recados.map((r: any) => (
             <article key={r.id} className="rounded-lg bg-black p-3">
               <p className="font-bold">{r.title}</p>
               <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{r.parsed.text}</p>

@@ -684,6 +684,8 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   const [lastSeenAt, setLastSeenAt] = useState(0);
   const [now, setNow] = useState(Date.now());
   const [tab, setTab] = useState<MusicTab>("tocando");
+  // Controle único: o destino escolhido manda nos botões (celular ou academia).
+  const [destino, setDestino] = useState<"academia" | "celular">("academia");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MusicTrack[]>([]);
   const [searching, setSearching] = useState(false);
@@ -890,6 +892,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   const playLocalTracks = (tracks: MusicTrack[], name: string, startIndex = 0) => {
     if (!tracks.length) return;
     playLocalAt(tracks, startIndex, name);
+    setDestino("celular");
     setTab("tocando");
     toast.success(`Tocando ${name} neste celular — não sai na academia.`);
   };
@@ -1266,7 +1269,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
       <div className={localQueue.length ? "space-y-2 rounded-lg bg-white/5 p-2" : "h-0 overflow-hidden"}>
         <div
           ref={localHostRef}
-          className="mx-auto aspect-video w-full max-w-[320px] overflow-hidden rounded-md [&_iframe]:h-full [&_iframe]:w-full"
+          className="mx-auto aspect-video w-full max-w-[240px] overflow-hidden rounded-md [&_iframe]:h-full [&_iframe]:w-full"
         />
         {localQueue.length > 0 && (
           <>
@@ -1279,54 +1282,15 @@ export function GymMusicRemote({ byName }: { byName: string }) {
               </span>
               Não sai na academia.
             </p>
-            <div className="grid grid-cols-4 gap-1.5">
-              <button
-                aria-label="Música anterior neste celular"
-                onClick={() => playLocalAt(localQueue, Math.max(0, localIndex - 1), localName)}
-                className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-2 text-xs font-bold"
-              >
-                <SkipBack size={15} /> Anterior
+            <div className="flex gap-1.5">
+              <button onClick={() => { setDestino("celular"); setTab("tocando"); }}
+                className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-[#facc15] p-2 text-xs font-black text-black">
+                <Smartphone size={14} /> Controlar neste celular
               </button>
-              <button
-                aria-label={localPlaying ? "Pausar neste celular" : "Tocar neste celular"}
-                onClick={toggleLocal}
-                className="flex items-center justify-center gap-1 rounded-lg bg-[#facc15] p-2 text-xs font-black text-black"
-              >
-                {localPlaying ? <Pause size={15} /> : <Play size={15} />}
-                {localPlaying ? "Pausar" : "Tocar"}
+              <button aria-label="Parar e fechar o player deste celular" onClick={stopLocal}
+                className="flex items-center justify-center gap-1 rounded-lg border border-white/20 px-3 py-2 text-xs font-bold">
+                <X size={14} /> Fechar
               </button>
-              <button
-                aria-label="Próxima música neste celular"
-                onClick={() =>
-                  localIndex + 1 < localQueue.length &&
-                  playLocalAt(localQueue, localIndex + 1, localName)
-                }
-                className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-2 text-xs font-bold"
-              >
-                Próxima <SkipForward size={15} />
-              </button>
-              <button
-                aria-label="Parar e fechar o player deste celular"
-                onClick={stopLocal}
-                className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-2 text-xs font-bold"
-              >
-                <X size={15} /> Fechar
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="flex items-center gap-1 text-xs font-bold text-zinc-200">
-                <Volume2 size={14} className="text-[#facc15]" /> Volume do celular
-              </span>
-              <input
-                aria-label="Volume da música neste celular"
-                type="range"
-                min={0}
-                max={100}
-                value={localVolume}
-                onChange={(e) => changeLocalVolume(Number(e.target.value))}
-                className="min-w-0 flex-1 accent-[#facc15]"
-              />
-              <span className="w-10 text-right text-xs font-black text-[#facc15]">{localVolume}%</span>
             </div>
           </>
         )}
@@ -1351,86 +1315,107 @@ export function GymMusicRemote({ byName }: { byName: string }) {
 
       {tab === "tocando" && (
         <div className="space-y-2">
-          <p className="text-xs font-black uppercase tracking-wide text-zinc-400">
-            Controles da academia (recepção)
-          </p>
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              onClick={() => void send({ action: "prev", by: byName })}
-              className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-2.5 text-sm font-bold"
-            >
-              <SkipBack size={16} /> Anterior
+          {/* Controle único: escolhe o destino e os mesmos botões mandam
+              nele. Nada de dois controles competindo. */}
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-white/5 p-1" role="tablist" aria-label="Onde a música toca">
+            <button role="tab" aria-selected={destino === "academia"} onClick={() => setDestino("academia")}
+              className={`rounded-md px-2 py-2.5 text-sm font-black ${destino === "academia" ? "bg-[#facc15] text-black" : "text-zinc-300"}`}>
+              Na academia
             </button>
-            <button
-              onClick={() => void send({ action: state?.playing ? "pause" : "play", by: byName })}
-              className="flex items-center justify-center gap-1 rounded-lg bg-[#facc15] p-2.5 text-sm font-black text-black"
-            >
-              {state?.playing ? <Pause size={18} /> : <Play size={18} />}
-              {state?.playing ? "Pausar" : "Tocar"}
-            </button>
-            <button
-              onClick={() => void send({ action: "next", by: byName })}
-              className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-2.5 text-sm font-bold"
-            >
-              Próxima <SkipForward size={16} />
+            <button role="tab" aria-selected={destino === "celular"} onClick={() => setDestino("celular")}
+              className={`flex items-center justify-center gap-1 rounded-md px-2 py-2.5 text-sm font-black ${destino === "celular" ? "bg-[#facc15] text-black" : "text-zinc-300"}`}>
+              <Smartphone size={15} /> No celular
             </button>
           </div>
+
+          {destino === "celular" && !localQueue.length && (
+            <button onClick={() => setTab("playlists")}
+              className="w-full rounded-lg border border-[#facc15]/50 p-3 text-sm font-black text-[#facc15]">
+              Escolher uma playlist para tocar neste celular
+            </button>
+          )}
+
+          <div className="grid grid-cols-3 gap-2">
+            <button aria-label="Música anterior"
+              onClick={() => destino === "celular"
+                ? playLocalAt(localQueue, Math.max(0, localIndex - 1), localName)
+                : void send({ action: "prev", by: byName })}
+              disabled={destino === "celular" && !localQueue.length}
+              className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-3 text-sm font-bold disabled:opacity-40">
+              <SkipBack size={18} /> Anterior
+            </button>
+            <button aria-label={(destino === "celular" ? localPlaying : state?.playing) ? "Pausar" : "Tocar"}
+              onClick={() => destino === "celular"
+                ? toggleLocal()
+                : void send({ action: state?.playing ? "pause" : "play", by: byName })}
+              disabled={destino === "celular" && !localQueue.length}
+              className="flex items-center justify-center gap-1 rounded-lg bg-[#facc15] p-3 text-sm font-black text-black disabled:opacity-40">
+              {(destino === "celular" ? localPlaying : state?.playing) ? <Pause size={20} /> : <Play size={20} />}
+              {(destino === "celular" ? localPlaying : state?.playing) ? "Pausar" : "Tocar"}
+            </button>
+            <button aria-label="Próxima música"
+              onClick={() => destino === "celular"
+                ? (localIndex + 1 < localQueue.length && playLocalAt(localQueue, localIndex + 1, localName))
+                : void send({ action: "next", by: byName })}
+              disabled={destino === "celular" && !localQueue.length}
+              className="flex items-center justify-center gap-1 rounded-lg border border-white/20 p-3 text-sm font-bold disabled:opacity-40">
+              Próxima <SkipForward size={18} />
+            </button>
+          </div>
+
           <div className="flex items-center gap-2">
             <span className="flex items-center gap-1 text-sm font-bold text-zinc-200">
               <Volume2 size={16} className="text-[#facc15]" /> Volume
             </span>
-            <button
-              aria-label="Diminuir volume"
-              onClick={() => void send({ action: "volume", volume: Math.max(0, (state?.volume ?? 70) - 10), by: byName })}
-              className="rounded-lg border border-white/20 p-2"
-            >
+            <button aria-label="Diminuir volume"
+              onClick={() => destino === "celular"
+                ? changeLocalVolume(Math.max(0, localVolume - 10))
+                : void send({ action: "volume", volume: Math.max(0, (state?.volume ?? 70) - 10), by: byName })}
+              className="rounded-lg border border-white/20 p-2.5">
               <Minus size={16} />
             </button>
-            <input
-              aria-label="Volume da música"
-              type="range"
-              min={0}
-              max={100}
-              value={state?.volume ?? 70}
-              onChange={(e) => void send({ action: "volume", volume: Number(e.target.value), by: byName })}
-              className="min-w-0 flex-1 accent-[#facc15]"
-            />
-            <button
-              aria-label="Aumentar volume"
-              onClick={() => void send({ action: "volume", volume: Math.min(100, (state?.volume ?? 70) + 10), by: byName })}
-              className="rounded-lg border border-white/20 p-2"
-            >
+            <input aria-label={destino === "celular" ? "Volume da música neste celular" : "Volume da música na academia"}
+              type="range" min={0} max={100}
+              value={destino === "celular" ? localVolume : (state?.volume ?? 70)}
+              onChange={(e) => destino === "celular"
+                ? changeLocalVolume(Number(e.target.value))
+                : void send({ action: "volume", volume: Number(e.target.value), by: byName })}
+              className="min-w-0 flex-1 accent-[#facc15]" />
+            <button aria-label="Aumentar volume"
+              onClick={() => destino === "celular"
+                ? changeLocalVolume(Math.min(100, localVolume + 10))
+                : void send({ action: "volume", volume: Math.min(100, (state?.volume ?? 70) + 10), by: byName })}
+              className="rounded-lg border border-white/20 p-2.5">
               <Plus size={16} />
             </button>
-            <span className="w-10 text-right text-sm font-black text-[#facc15]">{state?.volume ?? 70}%</span>
+            <span className="w-10 text-right text-sm font-black text-[#facc15]">
+              {destino === "celular" ? localVolume : (state?.volume ?? 70)}%
+            </span>
           </div>
-          {isReception && !state?.enabled && (
-            <button
-              onClick={() => void enableHere()}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-2.5 text-sm font-black text-black"
-            >
+
+          {destino === "academia" && isReception && !state?.enabled && (
+            <button onClick={() => void enableHere()}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-2.5 text-sm font-black text-black">
               <Play size={16} /> Ligar a música neste computador
             </button>
           )}
-          {!hasReception && !isReception && (
+          {destino === "academia" && !hasReception && !isReception && (
             <p className="text-xs text-amber-300">
-              Para tocar na academia: na recepção, abrir Check-ins e tocar uma vez em "Ligar a
-              música neste computador", deixando o ALT aberto. Para ouvir aqui, vá em Playlists
-              e toque em "No celular". Montar playlist pode daqui mesmo — fica guardado e a
-              recepção aplica quando abrir.
+              Recepção desligada: para tocar na academia, deixe o ALT aberto lá com a música
+              ligada. No celular toca daqui mesmo.
             </p>
           )}
-          {upcoming[0] && (
+          {destino === "academia" && upcoming[0] && (
             <p className="truncate text-xs text-zinc-400">
-              Em seguida: <strong className="text-zinc-200">{upcoming[0].track.title}</strong>
+              Em seguida na academia: <strong className="text-zinc-200">{upcoming[0].track.title}</strong>
             </p>
           )}
-          <button
-            onClick={() => window.open("https://music.youtube.com", "alt-youtube-music")}
-            className="text-xs font-bold text-zinc-400 underline"
-          >
-            Abrir o YouTube Music na aba de sempre
-          </button>
+          {destino === "celular" && localQueue.length > 0 && (
+            <p className="truncate text-xs text-zinc-400">
+              Neste celular: <strong className="text-zinc-200">{localQueue[localIndex]?.title}</strong>
+              {" "}({localIndex + 1} de {localQueue.length}) — não sai na academia.
+            </p>
+          )}
         </div>
       )}
 
