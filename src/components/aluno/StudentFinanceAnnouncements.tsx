@@ -180,8 +180,10 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
     {showAnnouncements && (() => {
       // Promoção/informe com vídeo ou foto vira player em destaque logo no
       // começo; o restante é mensagem em lista compacta abaixo dele.
-      const withMedia = visibleAnnouncements.filter((a) => a.media_url);
-      const messages = visibleAnnouncements.filter((a) => !a.media_url);
+      // Só a primeira mídia vira player em destaque; o resto é aviso
+      // compacto, para duas mensagens enormes não tomarem a tela toda.
+      const withMedia = visibleAnnouncements.filter((a) => a.media_url).slice(0, 1);
+      const messages = visibleAnnouncements.filter((a) => a !== withMedia[0]);
       const readLine = (a: (typeof visibleAnnouncements)[number]) => readIds.has(a.id)
         ? <p className="mt-1.5 text-xs font-semibold text-emerald-400">✓ Lido</p>
         : <button type="button" onClick={() => void markRead(a.id)} className="mt-1.5 rounded border border-white/20 px-3 py-1 text-xs font-semibold text-zinc-200">Marcar como lido</button>;
@@ -198,23 +200,40 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
                 {a.pinned && <span className="rounded bg-[#facc15] px-2 py-0.5 text-[10px] font-black text-black">IMPORTANTE</span>}
                 {!readIds.has(a.id) && <span className="rounded bg-red-500 px-2 py-0.5 text-[10px] font-black text-white">NOVO</span>}
               </div>
-              {parseAltMessage(a.body).text && <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>}
+              {parseAltMessage(a.body).text && <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>}
               {readLine(a)}
             </div>
           </section>;
         })}
         <section className="rounded-xl border border-white/10 bg-[#151515] p-3">
           <h2 className="mb-2 flex items-center gap-2 font-extrabold"><Megaphone className="text-[#facc15]" size={18} /> Avisos para você</h2>
-          {messages.length ? <div className="divide-y divide-white/5">{messages.map((a) => (
+          {messages.length ? <>
+            <div className="divide-y divide-white/5">{messages.slice(0, 3).map((a) => (
             <article key={a.id} className={"py-2.5 " + (readIds.has(a.id) ? "" : "rounded-lg bg-[#facc15]/5 px-2 ring-1 ring-[#facc15]/40")}>
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-bold">{a.title}</h3>
                 {a.pinned && <span className="rounded bg-[#facc15] px-2 py-0.5 text-[10px] font-black text-black">IMPORTANTE</span>}
                 {!readIds.has(a.id) && <span className="rounded bg-red-500 px-2 py-0.5 text-[10px] font-black text-white">NOVO</span>}
               </div>
-              <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>
+              <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>
               {readLine(a)}
             </article>))}</div>
+            {messages.length > 3 && (
+              <details className="mt-2">
+                <summary className="cursor-pointer text-sm font-bold text-[#facc15]">Ver todos os avisos ({messages.length})</summary>
+                <div className="divide-y divide-white/5">{messages.slice(3).map((a) => (
+            <article key={a.id} className={"py-2.5 " + (readIds.has(a.id) ? "" : "rounded-lg bg-[#facc15]/5 px-2 ring-1 ring-[#facc15]/40")}>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold">{a.title}</h3>
+                {a.pinned && <span className="rounded bg-[#facc15] px-2 py-0.5 text-[10px] font-black text-black">IMPORTANTE</span>}
+                {!readIds.has(a.id) && <span className="rounded bg-red-500 px-2 py-0.5 text-[10px] font-black text-white">NOVO</span>}
+              </div>
+              <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>
+              {readLine(a)}
+            </article>))}</div>
+              </details>
+            )}
+          </>
           : <p className="text-sm text-zinc-400">Nenhum aviso no momento.</p>}
         </section>
       </>;

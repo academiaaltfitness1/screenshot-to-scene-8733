@@ -1,4 +1,4 @@
-const CACHE = "alt-fitness-v2";
+const CACHE = "alt-fitness-v3";
 self.addEventListener("install", (e) => { self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
   // Apaga caches de versões antigas: aplicativo instalado no celular não
@@ -16,6 +16,6 @@ self.addEventListener("fetch", (e) => {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => undefined);
       return res;
-    }).catch(() => caches.match(e.request).then((hit) => hit || caches.match("/"))),
+    }).catch(() => caches.match(e.request).then((hit) => hit || caches.match("/aluno")).then((hit) => hit || caches.match("/"))),
   );
 });

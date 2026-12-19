@@ -25,11 +25,26 @@ export const Route = createFileRoute("/aluno")({
 
 function StudentPortal() {
   useEffect(() => {
-    if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    if (!("serviceWorker" in navigator)) return;
+    // Aplicativo instalado precisa pegar a versão nova sozinho ao reabrir,
+    // sem ficar preso na tela antiga guardada no aparelho.
+    let reloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (reloading) return;
+      reloading = true;
+      window.location.reload();
+    });
+    void navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then((registration) => {
+      const check = () => { void registration.update().catch(() => undefined); };
+      check();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") check();
+      });
+    }).catch(() => undefined);
   }, []);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [signedIn, setSignedIn] = useState(false);
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [splash, setSplash] = useState(true);
   useEffect(() => { const t = setTimeout(() => setSplash(false), 5000); return () => clearTimeout(t); }, []);
   const [tab, setTab] = useState<"home" | "pagamentos" | "treino" | "avaliacao" | "mais">("home");
@@ -129,9 +144,19 @@ function StudentPortal() {
   }
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => {
-      if (data.user?.app_metadata?.["kind"] === "student") setSignedIn(true);
-    });
+    // Sessão guardada neste aparelho: primeiro acesso uma vez só, depois
+    // entra direto. Lê a sessão local (sem depender de rede) e acompanha
+    // mudanças; senha só é pedida se não houver sessão de aluno.
+    const apply = (user: { app_metadata?: Record<string, unknown>; user_metadata?: Record<string, unknown> } | null | undefined) => {
+      if (!user) { setSignedIn(false); return; }
+      const kind = user.app_metadata?.["kind"] ?? user.user_metadata?.["kind"];
+      setSignedIn(!kind || kind === "student");
+    };
+    void supabase.auth.getSession()
+      .then(({ data }) => apply(data.session?.user))
+      .catch(() => setSignedIn(false));
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => apply(session?.user));
+    return () => sub.subscription.unsubscribe();
   }, []);
 
   async function logout() {
@@ -147,6 +172,15 @@ function StudentPortal() {
       <h1 className="mt-4 text-4xl font-black tracking-wide">ALT <span className="text-yellow-400">FITNESS</span></h1>
       <p className="mt-2 text-sm text-zinc-300">Seu treino, sua evolução.</p>
       <div className="mt-8 h-1.5 w-40 overflow-hidden rounded-full bg-zinc-800"><div className="h-full w-1/2 animate-pulse rounded-full bg-yellow-400" /></div>
+    </main>
+  );
+
+  if (signedIn === null) return (
+    <main className="flex min-h-screen items-center justify-center bg-[#080808] px-6 text-center text-white">
+      <div>
+        <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-24 w-24 object-contain" />
+        <p className="mt-3 font-bold text-zinc-300">Entrando no seu aplicativo…</p>
+      </div>
     </main>
   );
 
@@ -246,7 +280,13 @@ function StudentPortal() {
               </p>
               {!photo && <p className="mt-0.5 text-[11px] font-semibold text-[#facc15]">Toque na foto para colocar a sua</p>}
             </div>
+            {regular && (
+              <button onClick={() => setShowQr((v) => !v)} className="ml-auto flex shrink-0 flex-col items-center gap-1 rounded-lg border border-[#facc15]/40 px-3 py-2 text-[11px] font-bold">
+                <QrCode size={22} className="text-[#facc15]" /> QR Code
+              </button>
+            )}
           </div>
+          {regular && showQr && <div className="mt-3"><StudentMembershipQr /></div>}
         </div>
       </header>
 
@@ -263,10 +303,6 @@ function StudentPortal() {
             <button onClick={() => setTab("treino")} className="mt-3 w-full rounded-lg bg-[#facc15] p-3 text-left font-black text-black">
               Treino ativo para realizar agora: {nextWorkout?.letter ?? "—"}{nextWorkout?.name ? " · " + nextWorkout.name : ""}
             </button>
-            <button onClick={() => setShowQr((v) => !v)} className="mt-2 flex w-full items-center justify-between rounded-lg border border-[#facc15]/40 p-3 font-bold">
-              <span>✓ Liberar Acesso por QR Code</span><QrCode size={20} />
-            </button>
-            {showQr && <div className="mt-3"><StudentMembershipQr /></div>}
             {openBills[0] && <p className="mt-3 text-sm text-amber-300">Próximo vencimento: {new Date(openBills[openBills.length - 1].due_date + "T12:00:00").toLocaleDateString("pt-BR")}</p>}
           </section>
         </>)}
