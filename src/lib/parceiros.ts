@@ -68,7 +68,7 @@ export const PARTNERS: Partner[] = [
   {
     id: "totalpass",
     label: "TotalPass",
-    validationUrl: "https://booking.totalpass.com/br",
+    validationUrl: "https://booking.totalpass.com/br/check-ins",
     deadline: "Validar em até 90 minutos depois do check-in do aluno",
     integration: {
       status: "api-oficial",
@@ -85,7 +85,7 @@ export const PARTNERS: Partner[] = [
   {
     id: "gurupass",
     label: "Gurupass",
-    validationUrl: "https://parceiros.gurupass.com.br",
+    validationUrl: "https://parceiros.gurupass.com.br/",
     deadline: "Validar logo que o aluno apresentar o check-in",
     integration: {
       status: "sem-api-publica",
@@ -188,6 +188,14 @@ export function parsePartnerLink(
   return url ? { partnerId, url } : null;
 }
 
+// Endereço genérico antigo guardado antes da foto da página exata não
+// pode mandar de volta para a tela de login: ele é ignorado e vale o
+// endereço exato padrão (TotalPass /br/check-ins, da foto da recepção).
+const OBSOLETE_GENERIC_LINKS = new Set([
+  "https://booking.totalpass.com/br",
+  "https://booking.totalpass.com/br/",
+]);
+
 /** Endereço guardado mais recente de cada parceiro (linhas já da mais nova). */
 export function latestPartnerLinks(
   rows: Array<{ body: string | null }>,
@@ -195,7 +203,7 @@ export function latestPartnerLinks(
   const links: Partial<Record<PartnerId, string>> = {};
   for (const row of rows) {
     const parsed = parsePartnerLink(row.body);
-    if (parsed && !links[parsed.partnerId]) links[parsed.partnerId] = parsed.url;
+    if (parsed && !OBSOLETE_GENERIC_LINKS.has(parsed.url) && !links[parsed.partnerId]) links[parsed.partnerId] = parsed.url;
   }
   return links;
 }

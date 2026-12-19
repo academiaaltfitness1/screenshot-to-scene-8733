@@ -79,7 +79,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
         <h1 className="text-xl font-semibold tracking-tight text-foreground">Esta página não carregou</h1>
         <p className="mt-2 text-sm text-muted-foreground">{recovering ? "Atualizando o aplicativo para a versão nova…" : "Toque em Tentar novamente para limpar a cópia guardada e abrir a versão nova. Não precisa baixar nada de novo."}</p>
         {detail && <p className="mt-2 break-words text-xs text-muted-foreground">{detail.slice(0, 180)}</p>}
-        <p className="mt-1 text-[11px] text-muted-foreground">ALT FITNESS · abertura v15</p>
+        <p className="mt-1 text-[11px] text-muted-foreground">ALT FITNESS · abertura v16</p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
@@ -141,37 +141,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   errorComponent: ErrorComponent,
 });
 
-// Abertura que pinta na hora, direto no HTML, sem depender do programa
-// carregar: se qualquer pedaço travar, o aluno vê "Carregando…" e, em
-// 10 segundos, o botão de tentar de novo — nunca só o tubarão preto sem
-// texto nem saída. Some assim que o aplicativo monta. Só aparece no
-// ALT Aluno/Professor; na recepção não cobre a tela de trabalho.
-const BOOT_SCRIPT = `
-(function () {
-  var path = location.pathname;
-  if (path.indexOf("/aluno") !== 0 && path.indexOf("/professor") !== 0) return;
-  if (document.getElementById("alt-boot")) return;
-  // Criada direto no documento, fora da arvore do React: mexer num
-  // pedaco que o React controla antes de ele montar pode derrubar a
-  // abertura na tela de erro, no celular e na recepcao.
-  var boot = document.createElement("div");
-  boot.id = "alt-boot";
-  boot.setAttribute("style", "position:fixed;inset:0;z-index:9999;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px;font-family:sans-serif");
-  boot.innerHTML = '<div style="font-size:34px;font-weight:900">ALT <span style="color:#facc15">FITNESS</span></div>'
-    + '<div style="color:#d4d4d8;font-weight:700">Carregando seu aplicativo\u2026</div>';
-  var retry = document.createElement("button");
-  retry.id = "alt-boot-retry";
-  retry.textContent = "Tentar novamente";
-  retry.setAttribute("style", "display:none;background:#facc15;color:#000;border:0;border-radius:8px;padding:12px 20px;font-weight:900;font-size:16px");
-  retry.onclick = function () { location.reload(); };
-  boot.appendChild(retry);
-  document.body.appendChild(boot);
-  setTimeout(function () {
-    if (document.getElementById("alt-boot")) retry.style.display = "block";
-  }, 10000);
-})();
-`;
-
+// Sem tela de carregamento injetada no HTML: mexer no corpo da página
+// antes de o React montar derrubava a abertura do ALT Aluno/Professor em
+// "Esta página não carregou" no celular e na recepção (19/12/2026). A
+// abertura volta a ser a de antes, que funcionava.
 function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="pt-BR">
@@ -179,7 +152,6 @@ function RootShell({ children }: { children: ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <script dangerouslySetInnerHTML={{ __html: BOOT_SCRIPT }} />
         {children}
         <Scripts />
       </body>

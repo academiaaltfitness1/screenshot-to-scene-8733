@@ -92,6 +92,24 @@ export function PartnerCheckins({ validatorName, compact = false }: { validatorN
   });
 
   useEffect(() => {
+    const remind = () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const raw = localStorage.getItem("alt-checkin-pendente");
+        if (!raw) return;
+        const saved = JSON.parse(raw) as { id?: string; at?: number };
+        if (saved.id && Date.now() - (saved.at ?? 0) < 30 * 60_000) setPending(saved.id);
+      } catch { /* segue */ }
+    };
+    document.addEventListener("visibilitychange", remind);
+    window.addEventListener("focus", remind);
+    return () => {
+      document.removeEventListener("visibilitychange", remind);
+      window.removeEventListener("focus", remind);
+    };
+  }, []);
+
+  useEffect(() => {
     startAdminSync();
     const off = onSyncEvent("checkin-validated", () => {
       void qc.invalidateQueries({ queryKey: ["partner-checkin-log"] });
@@ -114,8 +132,8 @@ export function PartnerCheckins({ validatorName, compact = false }: { validatorN
       localStorage.setItem("alt-checkin-pendente", JSON.stringify({ id: partner.id, at: Date.now() }));
     } catch { /* aparelho sem armazenamento */ }
     toast.info(
-      `Confirme na tela do ${partner.label} e volte aqui: o mesmo botão registra a validação.`,
-      { duration: 5000 },
+      `Confirme na tela do ${partner.label}. Para voltar, use o botão Voltar ou troque para o ALT: o mesmo botão verde registra a validação.`,
+      { duration: 8000 },
     );
   };
 
@@ -250,7 +268,7 @@ export function PartnerCheckins({ validatorName, compact = false }: { validatorN
           ))}
         </div>
         <p className="text-[11px] text-zinc-500">
-          Validar abre a confirmação do parceiro; ao voltar, o mesmo botão registra.
+          Validar abre o check-in do parceiro; confirme lá, volte com Voltar ou trocando para o ALT e toque Registrar.
           Validados hoje: <strong className="text-zinc-300">{todayLog.length}</strong>
           {todayLog[0] ? ` · último ${new Date(todayLog[0].created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}
         </p>
@@ -263,7 +281,7 @@ export function PartnerCheckins({ validatorName, compact = false }: { validatorN
     <div className="space-y-2">
       <p className="text-xs text-zinc-400">
         Um botão só por parceiro: <strong className="text-zinc-200">Validar check-in</strong>,
-        confirme o aluno e, ao voltar, o mesmo botão registra aqui. Depois, liberar a catraca.
+        confirme o aluno lá, volte com o botão Voltar ou trocando de aba/aplicativo para o ALT e o mesmo botão verde registra aqui. Depois, liberar a catraca.
       </p>
 
       <div className="grid gap-2 sm:grid-cols-3">

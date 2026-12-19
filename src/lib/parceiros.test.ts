@@ -14,6 +14,11 @@ describe("parceiros de check-in", () => {
   it("tem os três parceiros com tela de validação da conta da academia", () => {
     expect(PARTNERS.map((p) => p.id)).toEqual(["wellhub", "totalpass", "gurupass"]);
     for (const p of PARTNERS) expect(p.validationUrl).toMatch(/^https:\/\//);
+    // Endereços exatos das fotos da recepção (19/12/2026), igual ao Wellhub.
+    expect(PARTNERS.find((p) => p.id === "totalpass")?.validationUrl)
+      .toBe("https://booking.totalpass.com/br/check-ins");
+    expect(PARTNERS.find((p) => p.id === "gurupass")?.validationUrl)
+      .toBe("https://parceiros.gurupass.com.br/");
   });
 
   it("registro de validação nunca vai para o aluno (destino admin)", () => {
@@ -55,6 +60,13 @@ describe("parceiros de check-in", () => {
       { body: "aviso comum" },
     ]);
     expect(links.gurupass).toBe("https://parceiros.gurupass.com.br/agenda");
+  });
+
+  it("endereço genérico antigo do TotalPass não volta para a tela de login", () => {
+    const links = latestPartnerLinks([
+      { body: partnerLinkBody("totalpass", "https://booking.totalpass.com/br") },
+    ]);
+    expect(links.totalpass).toBeUndefined();
   });
 
   it("comunicado comum não vira registro de check-in", () => {
