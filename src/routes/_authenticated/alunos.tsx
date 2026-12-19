@@ -36,7 +36,7 @@ import { isProfessorStaff } from "@/lib/professor";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
 import {
   composeVoiceAddress, isStudentRegistrationCommand, parseVoiceFieldFocus, parseVoiceFieldSegments, parseVoiceFormCommand,
-  parseVoiceStudentRegistration, voiceDraftFields, voiceValueForField,
+  parseVoiceStudentRegistration, spokenDigits, voiceDraftFields, voiceValueForField,
   VOICE_FIELD_LABELS, type VoiceAddressPart, type VoiceStudentDraft,
   type VoiceStudentField,
 } from "@/lib/voice-agent";
@@ -584,6 +584,13 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
   // true quando ele falou o nome do campo: a fala seguinte entra nele.
   const explicitFieldRef = useRef(false);
   const pendingBirthRef = useRef("");
+  // Número ditado em pedaços com pausa (RG/CPF/WhatsApp/CEP): a prévia da
+  // fala parcial já entra depois do que está no campo; quando a frase fecha,
+  // o pedaço final substitui só a prévia, sem duplicar nem voltar ao começo.
+  const interimChunkRef = useRef<{ key: string; chunk: string } | null>(null);
+  // Chamou o campo pelo nome ou clicou nele: o próximo pedaço falado é
+  // número novo (substitui); os pedaços depois das pausas continuam dele.
+  const restartChunkRef = useRef<string | null>(null);
   const executedCommandRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
   // Exclusão pedida por voz aguardando "confirma"/"cancela" falado.
   const pendingVoiceConfirmRef = useRef<{ run: () => void; expires: number } | null>(null);
@@ -594,6 +601,8 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
   }
   const fRef = useRef(f);
   fRef.current = f;
+  const fichaRef = useRef(ficha);
+  fichaRef.current = ficha;
   const saveRef = useRef(save);
   saveRef.current = save;
 
@@ -750,6 +759,51 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
     voiceStatus(`Apaguei o campo ${VOICE_FIELD_LABELS[field]}. Pode falar de novo.`);
   }
 
+  /** RG/CPF/WhatsApp/CEP ditados em pedaços com pausa: cada pedaço novo
+   *  entra DEPOIS do que já está no campo, dando sequência no número
+   *  inteiro ("quarenta e um" + pausa + "cento e quarenta e nove" + pausa
+   *  + "setecentos e vinte e sete" = 41149727). Devolve false quando a
+   *  fala não é número ou o campo não é numérico. */
+  function applyVoiceNumberChunk(
+    field: VoiceStudentField,
+    part: VoiceAddressPart | undefined,
+    text: string,
+    interim: boolean,
+  ): boolean {
+    const isZip = field === "address" && part === "zip";
+    if (field !== "rg" && field !== "cpf" && field !== "whatsapp" && !isZip) return false;
+    const chunk = spokenDigits(text);
+    if (!chunk) return false;
+    const max = field === "rg" ? 14 : isZip ? 8 : 11;
+    const key = isZip ? "zip" : field;
+    const current = String(
+      field === "rg" ? fichaRef.current.rg ?? ""
+      : field === "cpf" ? fRef.current.cpf ?? ""
+      : field === "whatsapp" ? fRef.current.whatsapp ?? ""
+      : voicePartsRef.current.zip ?? fichaRef.current.zip ?? "",
+    ).replace(/[^0-9Xx]/g, "").toUpperCase();
+    // Tira a prévia da fala parcial anterior: o pedaço de agora entra no
+    // lugar dela, depois do número que já estava confirmado no campo.
+    let base = current;
+    const preview = interimChunkRef.current;
+    if (preview && preview.key === key && preview.chunk && base.endsWith(preview.chunk)) {
+      base = base.slice(0, base.length - preview.chunk.length);
+    }
+    // Campo já completo, ou ele acabou de chamar/clicar no campo: falar é
+    // número novo, começa do zero. Pausa sozinha não recomeça nada.
+    if (base.length >= max || restartChunkRef.current === key) base = "";
+    if (restartChunkRef.current === key && !interim) restartChunkRef.current = null;
+    const joined = (base + chunk).slice(0, max);
+    const draft = voiceValueForField(field, joined, part);
+    if (!Object.keys(draft).length) return false;
+    applyVoiceDraft(draft);
+    interimChunkRef.current = interim ? { key, chunk: joined.slice(base.length) } : null;
+    if (!interim) {
+      voiceStatus(`${isZip ? "CEP" : VOICE_FIELD_LABELS[field]}: ${joined}. Continue falando ou chame o próximo campo.`);
+    }
+    return true;
+  }
+
   function handleVoicePhrase(text: string, interim = false) {
     if (professor) return;
     const pendingConfirm = pendingVoiceConfirmRef.current;
@@ -860,8 +914,11 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       const prefix = segments[0].prefix;
       if (prefix && !/^(agora|entao|e|ai)$/i.test(prefix)) {
         const current = voiceFieldRef.current;
-        const prefixDraft = voiceValueForField(current, prefix, voicePartRef.current);
-        if (Object.keys(prefixDraft).length) applyVoiceDraft(prefixDraft);
+        // Resto do número que ele vinha ditando: continua a sequência.
+        if (!applyVoiceNumberChunk(current, voicePartRef.current, prefix, interim)) {
+          const prefixDraft = voiceValueForField(current, prefix, voicePartRef.current);
+          if (Object.keys(prefixDraft).length) applyVoiceDraft(prefixDraft);
+        }
       }
       for (const segment of segments) {
         focusVoiceField(segment.field, segment.part, false);
@@ -874,6 +931,9 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
         }
       }
       const last = segments[segments.length - 1];
+      // Depois da troca de campo, pausa e pedaço novo continuam a sequência.
+      restartChunkRef.current = null;
+      interimChunkRef.current = null;
       if (!interim) {
         voiceStatus(`${VOICE_FIELD_LABELS[last.field]}${last.value ? " escrito" : ""}. Fale o próximo campo, ou diga “salva”.`);
       }
@@ -889,6 +949,8 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
         return;
       }
       focusVoiceField(focus.field, focus.part, !focus.value);
+      restartChunkRef.current = focus.field === "address" && focus.part === "zip" ? "zip" : focus.field;
+      interimChunkRef.current = null;
       if (!focus.value) return;
       // Frase com vários campos ("nome Theo, CPF ...") usa o parser completo;
       // um campo só entra direto nele.
@@ -900,7 +962,9 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
         applyVoiceDraft(draft);
       }
       if (!interim) {
-        voiceStatus(`${VOICE_FIELD_LABELS[focus.field]} escrito. Fale o próximo campo, ou diga “salva”.`);
+        // Primeiro pedaço entrou: pausa e pedaço seguinte continuam dele.
+        restartChunkRef.current = null;
+        voiceStatus(`${VOICE_FIELD_LABELS[focus.field]} escrito. Continue falando ou chame o próximo campo.`);
         if (focus.field === "name") explicitFieldRef.current = false;
       }
       return;
@@ -955,16 +1019,9 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       setF((prev) => ({ ...prev, card_number: text.replace(/\s+/g, "") }));
       return;
     }
-    // Número ditado em pedaços (CPF/WhatsApp incompleto): junta os pedaços.
-    if (!interim && (field === "cpf" || field === "whatsapp")) {
-      const existing = String(field === "cpf" ? fRef.current.cpf ?? "" : fRef.current.whatsapp ?? "").replace(/\D/g, "");
-      const chunk = text.replace(/\D/g, "");
-      const max = 11;
-      if (existing && chunk && existing.length < max && !chunk.startsWith(existing)) {
-        const joined = voiceValueForField(field, existing + chunk);
-        if (Object.keys(joined).length) { applyVoiceDraft(joined); return; }
-      }
-    }
+    // Número ditado em pedaços com pausa (RG/CPF/WhatsApp/CEP): cada
+    // pedaço continua a sequência do que já está no campo.
+    if (applyVoiceNumberChunk(field, voicePartRef.current, text, interim)) return;
     const valueDraft = voiceValueForField(field, text, voicePartRef.current);
     if (Object.keys(valueDraft).length) {
       applyVoiceDraft(valueDraft);
@@ -1010,6 +1067,8 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
             voiceFieldRef.current = field;
             voicePartRef.current = part;
             explicitFieldRef.current = true;
+            restartChunkRef.current = field === "address" && part === "zip" ? "zip" : field;
+            interimChunkRef.current = null;
             setVoiceField(field);
           }
         }}

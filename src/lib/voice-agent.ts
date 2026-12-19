@@ -50,18 +50,66 @@ function stripAccents(text: string): string {
   return text.normalize("NFD").replace(/[̀-ͯ]/g, "");
 }
 
-/** Extrai só os dígitos falados/digitados: "onze nove oito..." vira sequência. */
+const HUNDRED_WORDS: Record<string, number> = {
+  cem: 100, cento: 100, duzentos: 200, trezentos: 300, quatrocentos: 400,
+  quinhentos: 500, seiscentos: 600, setecentos: 700, oitocentos: 800,
+  novecentos: 900,
+};
+
+/** Extrai só os dígitos falados/digitados: "onze nove oito..." vira sequência.
+ *  Grupo falado por extenso é UM número, não dígitos soltos: "quarenta e um"
+ *  é 41 (não 401), "cento e quarenta e nove" é 149 e "setecentos e vinte e
+ *  sete" é 727 — é assim que ele soletra RG/CPF/CEP, grupo a grupo. */
 export function spokenDigits(text: string): string {
   const tokens = stripAccents(text.toLowerCase()).split(/[^a-z0-9]+/).filter(Boolean);
   let out = "";
-  for (const token of tokens) {
+  let i = 0;
+  const unitAt = (j: number) => {
+    const w = DIGIT_WORDS[tokens[j] ?? ""];
+    return w != null && w.length === 1 ? Number(w) : null;
+  };
+  while (i < tokens.length) {
+    const token = tokens[i];
     if (/^\d+$/.test(token)) {
       // "onze" transcrito como 11 no DDD é comum; mantém como veio.
       out += token;
+      i += 1;
+    } else if (HUNDRED_WORDS[token] != null) {
+      // Centena + resto com "e": "cento e quarenta e nove", "cento e cinco".
+      let value = HUNDRED_WORDS[token];
+      let j = i + 1;
+      if (tokens[j] === "e") {
+        const rest = DIGIT_WORDS[tokens[j + 1] ?? ""];
+        if (rest != null) {
+          value += Number(rest);
+          j += 2;
+          // Dezena + unidade: "...e quarenta e nove".
+          if (rest.length === 2 && Number(rest) >= 20 && tokens[j] === "e" && unitAt(j + 1) != null) {
+            value += unitAt(j + 1)!;
+            j += 2;
+          }
+        }
+      }
+      out += String(value).padStart(3, "0");
+      i = j;
+    } else if (DIGIT_WORDS[token] != null && DIGIT_WORDS[token].length === 2) {
+      // Dezena/teen: "quarenta e um" é 41; sem "e" fica o grupo ("quarenta").
+      let value = Number(DIGIT_WORDS[token]);
+      let j = i + 1;
+      if (value >= 20 && tokens[j] === "e" && unitAt(j + 1) != null) {
+        value += unitAt(j + 1)!;
+        j += 2;
+      }
+      out += String(value).padStart(2, "0");
+      i = j;
     } else if (DIGIT_WORDS[token] != null) {
       out += DIGIT_WORDS[token];
+      i += 1;
     } else if (token === "x") {
       out += "X";
+      i += 1;
+    } else {
+      i += 1;
     }
   }
   return out;

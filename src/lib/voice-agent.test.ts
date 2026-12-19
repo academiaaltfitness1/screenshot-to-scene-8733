@@ -32,6 +32,20 @@ describe("cadastro de aluno por voz", () => {
     expect(draft.gender).toBe("F");
     expect(spokenDigits("nove oito dois")).toBe("982");
   });
+
+  it("grupo por extenso é um número: RG soletrado grupo a grupo", () => {
+    // Exemplo do Ademar, com pausa entre os grupos: 41 + 149 + 727.
+    expect(spokenDigits("quarenta e um")).toBe("41");
+    expect(spokenDigits("cento e quarenta e nove")).toBe("149");
+    expect(spokenDigits("setecentos e vinte e sete")).toBe("727");
+    expect(spokenDigits("quarenta e um cento e quarenta e nove setecentos e vinte e sete")).toBe("41149727");
+    expect(voiceValueForField("rg", "quarenta e um cento e quarenta e nove setecentos e vinte e sete")).toEqual({ rg: "41149727" });
+    // CPF, WhatsApp e CEP no mesmo jeito de falar.
+    expect(spokenDigits("cento e vinte e três quatrocentos e cinquenta e seis")).toBe("123456");
+    expect(spokenDigits("onze noventa e oito")).toBe("1198");
+    expect(spokenDigits("zero oitenta e um")).toBe("081");
+    expect(spokenDigits("cento e cinco")).toBe("105");
+  });
 });
 
 describe("comando de voz inteligente", () => {
