@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import type { Tables } from "@/integrations/supabase/types";
 import { Field } from "@/components/app/common";
 import { StudentPicker } from "@/components/app/StudentPicker";

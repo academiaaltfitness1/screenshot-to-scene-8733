@@ -9,7 +9,7 @@ import {
   onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId,
 } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { searchYoutubeVideos } from "@/lib/youtube.functions";
 import {
   DEFAULT_PLAYLISTS, PLAYLIST_LOG_TITLE, SEED_EXTRA_BATCH, SEED_EXTRA_TRACKS,

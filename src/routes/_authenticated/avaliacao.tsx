@@ -4,7 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Plus, Trash2 } from "lucide-react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import type { Tables } from "@/integrations/supabase/types";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { Field, ModuleBar, EmptyRow, grid } from "@/components/app/common";

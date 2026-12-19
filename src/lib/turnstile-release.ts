@@ -1,4 +1,4 @@
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { isPhoneLike } from "@/lib/device";
 
 // Liberar a catraca de qualquer aparelho do administrador.

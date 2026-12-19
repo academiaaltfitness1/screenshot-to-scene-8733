@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Download, FileSpreadsheet, Loader2 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { Button } from "@/components/ui/button";
 import { errMsg } from "@/lib/format";

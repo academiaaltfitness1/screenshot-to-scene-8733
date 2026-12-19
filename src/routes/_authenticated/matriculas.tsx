@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Plus, Pencil } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import type { Tables } from "@/integrations/supabase/types";
 import { usePlans } from "@/hooks/use-data";
 import { settingsQuery } from "@/hooks/use-staff";

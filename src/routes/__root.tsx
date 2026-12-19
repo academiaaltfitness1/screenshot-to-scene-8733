@@ -1,19 +1,27 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
-  Link,
   createRootRouteWithContext,
   useRouter,
+  useRouterState,
   HeadContent,
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
-import { supabase } from "@/integrations/supabase/client";
+import { supabaseForApp } from "@/lib/supabase-app";
+import { appFromPathname } from "@/lib/app-identity";
+import { isStaleChunkError } from "@/lib/chunk-error";
 import { Toaster } from "@/components/ui/sonner";
+
+function appHomeHref(): string {
+  if (typeof window === "undefined") return "/";
+  const app = appFromPathname(window.location.pathname);
+  return app === "principal" ? "/" : `/${app}`;
+}
 
 function NotFoundComponent() {
   return (
@@ -23,12 +31,12 @@ function NotFoundComponent() {
         <h2 className="mt-4 text-xl font-semibold text-foreground">Página não encontrada</h2>
         <p className="mt-2 text-sm text-muted-foreground">A página que você procura não existe ou foi movida.</p>
         <div className="mt-6">
-          <Link
-            to="/"
+          <a
+            href={appHomeHref()}
             className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
-            Voltar ao início
-          </Link>
+            Voltar ao aplicativo
+          </a>
         </div>
       </div>
     </div>
@@ -38,18 +46,29 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
+  const staleChunk = isStaleChunkError(error);
   useEffect(() => {
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
+    if (!staleChunk || typeof window === "undefined") return;
+    const app = appFromPathname(window.location.pathname);
+    const guardKey = `alt-chunk-reload-${app}`;
+    try {
+      const last = Number(sessionStorage.getItem(guardKey) ?? 0);
+      if (Date.now() - last < 60_000) return;
+      sessionStorage.setItem(guardKey, String(Date.now()));
+    } catch { /* sem armazenamento */ }
+    window.location.reload();
+  }, [error, staleChunk]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">Esta página não carregou</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Algo deu errado. Tente novamente ou volte ao início.</p>
+        <p className="mt-2 text-sm text-muted-foreground">{staleChunk ? "Atualizando o aplicativo para a versão nova…" : "Algo deu errado. Tente novamente ou volte ao aplicativo."}</p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
+              if (staleChunk) { window.location.reload(); return; }
               router.invalidate();
               reset();
             }}
@@ -58,10 +77,10 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
             Tentar novamente
           </button>
           <a
-            href="/"
+            href={appHomeHref()}
             className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
-            Início
+            Voltar ao aplicativo
           </a>
         </div>
       </div>
@@ -118,15 +137,26 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const app = appFromPathname(pathname);
+  const previousApp = useRef(app);
+  useEffect(() => {
+    if (previousApp.current !== app) {
+      previousApp.current = app;
+      queryClient.clear(); // dado de um aplicativo não aparece no outro
+    }
+  }, [app, queryClient]);
 
   useEffect(() => {
-    const { data } = supabase.auth.onAuthStateChange((event) => {
+    // Só a sessão do aplicativo aberto invalida esta tela; aluno,
+    // professor e principal não se derrubam entre si.
+    const { data } = supabaseForApp(app).auth.onAuthStateChange((event) => {
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
       router.invalidate();
       if (event !== "SIGNED_OUT") queryClient.invalidateQueries();
     });
     return () => data.subscription.unsubscribe();
-  }, [router, queryClient]);
+  }, [router, queryClient, app]);
 
   return (
     <QueryClientProvider client={queryClient}>

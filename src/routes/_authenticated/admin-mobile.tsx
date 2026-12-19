@@ -7,7 +7,8 @@ import { PartnerCheckins } from "@/components/app/PartnerCheckins";
 import { GymMusicRemote } from "@/components/app/GymMusic";
 import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
+import { signOutApp } from "@/lib/app-session";
 import { useStaff } from "@/hooks/use-staff";
 import { MODULES } from "@/lib/modules";
 import type { ModuleDef } from "@/lib/modules";
@@ -79,7 +80,7 @@ function AdminMobile() {
   }
 
   async function logout() {
-    await supabase.auth.signOut();
+    await signOutApp("principal");
     navigate({ to: "/auth", replace: true });
   }
 

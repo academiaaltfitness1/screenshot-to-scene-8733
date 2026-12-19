@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Plus, Trash2, UserPlus, X } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import type { Tables } from "@/integrations/supabase/types";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { Field, EmptyRow, grid } from "@/components/app/common";

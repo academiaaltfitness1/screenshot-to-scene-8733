@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { todayISO } from "@/lib/access";
 import { absenceAnnouncement, selectAbsenceRecipients } from "@/lib/absence";
 

@@ -1,4 +1,4 @@
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 
 // Sincronização entre aparelhos do ALT FITNESS (celular do administrador,
 // computador da recepção etc.) usando o canal em tempo real do banco já

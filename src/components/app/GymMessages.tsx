@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Cake, Headphones, Megaphone, Minus, Play, Plus, Trash2, Volume2 } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { synthesizeSpeech } from "@/lib/tts.functions";
 import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";

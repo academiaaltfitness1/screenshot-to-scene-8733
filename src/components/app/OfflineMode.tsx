@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { CloudOff, RefreshCw, Save, Wifi } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
+import { registerAppServiceWorker } from "@/lib/service-worker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -46,24 +47,7 @@ export function OfflineMode() {
   }, []);
 
   useEffect(() => {
-    if ("serviceWorker" in navigator) {
-      // Aplicativo instalado (celular) precisa pegar a versão nova sozinho
-      // depois de publicar, sem depender de fechar nos recentes: procura
-      // atualização ao abrir e ao voltar para a tela, e recarrega uma vez
-      // quando a versão nova assume.
-      let reloading = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (reloading) return;
-        reloading = true;
-        window.location.reload();
-      });
-      void navigator.serviceWorker.register("/sw.js").then((registration) => {
-        const check = () => { void registration.update().catch(() => undefined); };
-        check();
-        const onVisible = () => { if (document.visibilityState === "visible") check(); };
-        document.addEventListener("visibilitychange", onVisible);
-      }).catch(() => undefined);
-    }
+    registerAppServiceWorker("principal");
     const on = () => { setOnline(true); void sync(); };
     const off = () => setOnline(false);
     window.addEventListener("online", on); window.addEventListener("offline", off);

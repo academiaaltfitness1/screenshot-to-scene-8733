@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { ArrowLeft, Loader2, UserRoundPlus } from "lucide-react";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { studentSignIn, beginStudentActivation } from "@/lib/student.functions";
 
 type Mode = "login" | "code" | "activate";

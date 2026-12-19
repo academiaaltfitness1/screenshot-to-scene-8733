@@ -4,7 +4,7 @@
   "short_name": "ALT ALUNO",
   "description": "Treinos, carteirinha, frequência e mensalidades da Academia ALT FITNESS.",
   "start_url": "/aluno",
-  "scope": "/",
+  "scope": "/aluno",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#000000",

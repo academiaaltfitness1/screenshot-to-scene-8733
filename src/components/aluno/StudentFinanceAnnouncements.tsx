@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Megaphone, MessageCircle, Upload, Wallet } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { buildPixPayload } from "@/lib/pix";
 import { announcementVisibleToStudent, parseAltMessage } from "@/lib/professor";
 

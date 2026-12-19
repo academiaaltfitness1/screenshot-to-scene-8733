@@ -8,7 +8,7 @@ import {
   Loader2, LogOut, MessageCircle, Music, Ruler, Save, Search,
   Trash2, Unlock, UserRound, Users,
 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { staffSignIn } from "@/lib/staff.functions";
 import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { todayISO } from "@/lib/access";
@@ -21,7 +21,8 @@ import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
 import { PartnerCheckins } from "@/components/app/PartnerCheckins";
 import { GymMusicRemote } from "@/components/app/GymMusic";
-import { activateAppSession, forgetAppSession, rememberAppSession } from "@/lib/app-session";
+import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
+import { registerAppServiceWorker } from "@/lib/service-worker";
 import { POLLOCK7_SITES, ageFromBirthDate, pollock7, type PollockSex } from "@/lib/pollock";
 
 const shark = sharkAsset.url;
@@ -57,24 +58,7 @@ const daysAgo = (iso: string | null | undefined) =>
   iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) : 9999;
 
 function ProfessorApp() {
-  useEffect(() => {
-    if (!("serviceWorker" in navigator)) return;
-    // Aplicativo instalado pega a versão nova sozinho ao reabrir, sem
-    // ficar preso na tela antiga guardada no aparelho.
-    let reloading = false;
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (reloading) return;
-      reloading = true;
-      window.location.reload();
-    });
-    void navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then((registration) => {
-      const check = () => { void registration.update().catch(() => undefined); };
-      check();
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible") check();
-      });
-    }).catch(() => undefined);
-  }, []);
+  useEffect(() => { registerAppServiceWorker("professor"); }, []);
   const [me, setMe] = useState<{ id: string; name: string; cargo: string; isAdmin: boolean } | null>(null);
   const [checking, setChecking] = useState(true);
 
@@ -108,7 +92,7 @@ function ProfessorApp() {
     </main>
   );
   if (!me) return <ProfessorLogin onSignedIn={() => void loadMe()} />;
-  return <ProfessorHome me={me} onLogout={async () => { forgetAppSession("professor"); await supabase.auth.signOut(); setMe(null); }} />;
+  return <ProfessorHome me={me} onLogout={async () => { await signOutApp("professor"); setMe(null); }} />;
 }
 
 function ProfessorLogin({ onSignedIn }: { onSignedIn: () => void }) {

@@ -14,7 +14,7 @@ import { useStaff } from "@/hooks/use-staff";
 import { useSignOut } from "./AppShell";
 import { StudentSearchDialog } from "./StudentSearchDialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { staffSignIn } from "@/lib/staff.functions";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;

@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Dumbbell, Wallet, LogOut, ShieldCheck, Home, ClipboardList, LayoutGrid, QrCode, Trophy, History, Lock, Camera } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { StudentLogin } from "@/components/aluno/StudentLogin";
 import { ExerciseIllustration, StudentWorkoutExecution } from "@/components/aluno/StudentWorkoutExecution";
 import { StudentFinanceAnnouncements } from "@/components/aluno/StudentFinanceAnnouncements";
@@ -12,7 +12,8 @@ import { StudentMembershipQr } from "@/components/aluno/StudentMembershipQr";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { stripWorkoutMarkers, workoutValidity } from "@/lib/professor";
 import { checkAccess, todayISO } from "@/lib/access";
-import { activateAppSession, forgetAppSession, rememberAppSession } from "@/lib/app-session";
+import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
+import { registerAppServiceWorker } from "@/lib/service-worker";
 const shark = sharkAsset.url;
 
 export const Route = createFileRoute("/aluno")({
@@ -25,24 +26,7 @@ export const Route = createFileRoute("/aluno")({
 });
 
 function StudentPortal() {
-  useEffect(() => {
-    if (!("serviceWorker" in navigator)) return;
-    // Aplicativo instalado precisa pegar a versão nova sozinho ao reabrir,
-    // sem ficar preso na tela antiga guardada no aparelho.
-    let reloading = false;
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (reloading) return;
-      reloading = true;
-      window.location.reload();
-    });
-    void navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then((registration) => {
-      const check = () => { void registration.update().catch(() => undefined); };
-      check();
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible") check();
-      });
-    }).catch(() => undefined);
-  }, []);
+  useEffect(() => { registerAppServiceWorker("aluno"); }, []);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
@@ -153,19 +137,24 @@ function StudentPortal() {
       const kind = user.app_metadata?.["kind"] ?? user.user_metadata?.["kind"];
       setSignedIn(!kind || kind === "student");
     };
-    // Sessão própria do ALT Aluno: abrir aqui restaura o aluno sem
-    // derrubar o ALT Professor nem o ALT principal neste aparelho.
+    // Sessão própria do ALT Aluno: abrir aqui usa só a chave do aluno,
+    // sem ler nem derrubar o ALT Professor ou o ALT principal.
+    let activated = false;
     void activateAppSession("aluno")
       .then(() => supabase.auth.getSession())
-      .then(({ data }) => apply(data.session?.user))
-      .catch(() => setSignedIn(false));
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => apply(session?.user));
+      .then(({ data }) => { activated = true; apply(data.session?.user); })
+      .catch(() => { activated = true; setSignedIn(false); });
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      // O aviso inicial pode chegar antes da migração terminar; ele não
+      // pode derrubar a abertura para a tela de senha.
+      if (!activated && event === "INITIAL_SESSION") return;
+      apply(session?.user);
+    });
     return () => sub.subscription.unsubscribe();
   }, []);
 
   async function logout() {
-    forgetAppSession("aluno");
-    await supabase.auth.signOut();
+    await signOutApp("aluno");
     queryClient.removeQueries({ predicate: (query) => String(query.queryKey[0] ?? "").startsWith("student-") });
     setSignedIn(false);
     navigate({ to: "/aluno", replace: true });

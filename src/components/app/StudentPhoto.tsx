@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { UserRound } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { cn } from "@/lib/utils";
 
 export function StudentPhoto({ path, className }: { path: string | null | undefined; className?: string }) {

@@ -7,7 +7,7 @@ import { z } from "zod";
 import { toast } from "sonner";
 import { Plus, Upload, Printer, MessageCircle, Mail, Pencil, Trash2, Ban, RefreshCw, Check, CheckCircle2, ChevronDown, FileText, Dumbbell, MapPin } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import type { Tables } from "@/integrations/supabase/types";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { Field, SearchBox, SituationBadge, EmptyRow, grid } from "@/components/app/common";

@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Plus, Trash2, ShieldCheck } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { Field, EmptyRow, grid } from "@/components/app/common";
 import { Button } from "@/components/ui/button";

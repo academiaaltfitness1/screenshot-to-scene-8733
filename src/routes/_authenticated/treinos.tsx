@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState, type PointerEvent } from "react";
 import { toast } from "sonner";
 import { Plus, Save, Trash2, X, Printer, Copy, ClipboardList, ArrowUp, ArrowDown } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { ModuleWindow } from "@/components/shell/ModuleWindow";
 import { ModuleBar } from "@/components/app/common";
 import { StudentPicker } from "@/components/app/StudentPicker";

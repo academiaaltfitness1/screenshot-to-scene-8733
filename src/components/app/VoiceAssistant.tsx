@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Mic, X } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-app";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
 import { parseVoiceFormCommand, parseVoiceIntent, parseVoiceStudentRegistration } from "@/lib/voice-agent";
 import { todayISO } from "@/lib/access";
