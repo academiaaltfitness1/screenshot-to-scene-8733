@@ -1,0 +1,47 @@
+import { describe, expect, test } from "bun:test";
+import { estaNaHora, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
+
+// 19/12/2026 é sábado, 20/12 domingo, 21/12 segunda (conferido no calendário).
+const bomDiaSemana = { daily: true, time: "06:30", days: [1, 2, 3, 4, 5] };
+const fechamentoSemana = { daily: true, time: "22:45", days: [1, 2, 3, 4, 5] };
+const bomDiaSabado = { daily: true, time: "08:30", days: [6] };
+const fechamentoSabado = { daily: true, time: "13:45", days: [6] };
+
+describe("mensagens por dia da semana", () => {
+  test("sábado: bom dia 8:30 e fechamento 13:45 tocam; os da semana, não", () => {
+    expect(estaNaHora(bomDiaSabado, new Date(2026, 11, 19, 8, 30))).toBe(true);
+    expect(estaNaHora(fechamentoSabado, new Date(2026, 11, 19, 13, 45))).toBe(true);
+    expect(estaNaHora(bomDiaSemana, new Date(2026, 11, 19, 6, 30))).toBe(false);
+    expect(estaNaHora(fechamentoSemana, new Date(2026, 11, 19, 22, 45))).toBe(false);
+  });
+
+  test("segunda a sexta: bom dia 6:30 e fechamento 22:45 tocam; os de sábado, não", () => {
+    expect(estaNaHora(bomDiaSemana, new Date(2026, 11, 21, 6, 30))).toBe(true);
+    expect(estaNaHora(fechamentoSemana, new Date(2026, 11, 21, 22, 45))).toBe(true);
+    expect(estaNaHora(bomDiaSabado, new Date(2026, 11, 21, 8, 30))).toBe(false);
+    expect(estaNaHora(fechamentoSabado, new Date(2026, 11, 21, 13, 45))).toBe(false);
+  });
+
+  test("domingo não toca nenhuma das quatro", () => {
+    for (const p of [bomDiaSemana, fechamentoSemana, bomDiaSabado, fechamentoSabado]) {
+      const [h, m] = p.time.split(":").map(Number);
+      expect(estaNaHora(p, new Date(2026, 11, 20, h, m))).toBe(false);
+    }
+  });
+
+  test("fora do horário ou desmarcada não toca", () => {
+    expect(estaNaHora(bomDiaSabado, new Date(2026, 11, 19, 8, 31))).toBe(false);
+    expect(estaNaHora({ ...bomDiaSabado, daily: false }, new Date(2026, 11, 19, 8, 30))).toBe(false);
+  });
+
+  test("mensagem antiga sem dias continua todo dia; sem nenhum dia, nunca", () => {
+    expect(tocaNoDia({ daily: true, time: "10:00" }, 6)).toBe(true);
+    expect(tocaNoDia({ daily: true, time: "10:00", days: [] }, 6)).toBe(false);
+  });
+
+  test("rótulo dos dias para a tela", () => {
+    expect(rotuloDias(bomDiaSemana)).toBe("segunda a sexta");
+    expect(rotuloDias(fechamentoSabado)).toBe("sábado");
+    expect(rotuloDias({ daily: true, time: "10:00" })).toBe("todo dia");
+  });
+});

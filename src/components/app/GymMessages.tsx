@@ -7,7 +7,8 @@ import { synthesizeSpeech } from "@/lib/tts.functions";
 import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
-import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio } from "@/assets/vozes";
+import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio } from "@/assets/vozes";
+import { DIAS_SEMANA, estaNaHora, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentGain: GainNode | null = null;
@@ -102,6 +103,11 @@ const VOZ1_GRAVADA: Record<string, string> = {
   // Cartaz de trajes e calçados: gravação da voz 1, igual às outras
   // prontas — sem depender da geração na hora, que deixava ela muda.
   "trajes-calcados": trajesAudio,
+  // Bom dia e fechamento por dia da semana: gravação da voz 1, igual às
+  // outras prontas, para tocar no horário sem depender de geração.
+  "bom-dia-semana": bomDiaSemanaAudio,
+  "bom-dia-sabado": bomDiaSabadoAudio,
+  "fechamento-sabado": fechamentoSabadoAudio,
 };
 export function stopGymVoice() {
   voiceGeneration++;
@@ -146,7 +152,16 @@ export function speakRecordedVoice1(
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-type Preset = { id: string; title: string; text: string; time: string; daily: boolean; auto?: boolean };
+type Preset = {
+  id: string;
+  title: string;
+  text: string;
+  time: string;
+  daily: boolean;
+  auto?: boolean;
+  /** Dias da semana do horário fixo: 0=domingo ... 6=sábado. Sem a lista, todo dia. */
+  days?: number[];
+};
 type Config = {
   presets: Preset[];
   autoEnabled: boolean;
@@ -174,11 +189,41 @@ const DEFAULTS: Config = {
       daily: false,
     },
     {
+      id: "bom-dia-semana",
+      title: "Bom dia (segunda a sexta)",
+      text: "Bom dia, pessoal da álti fitness! A academia já está aberta para vocês treinarem com energia. Tenham um ótimo dia e um bom treino!",
+      time: "06:30",
+      daily: true,
+      days: [1, 2, 3, 4, 5],
+      // Só no horário fixo; não entra no anúncio automático.
+      auto: false,
+    },
+    {
       id: "fechamento",
-      title: "Aviso de fechamento",
+      title: "Aviso de fechamento (segunda a sexta)",
       text: "Atenção, alunos da álti fitness: faltam quinze minutos para fecharmos. Finalizem o treino com calma e guardem os equipamentos. Obrigada pela presença de hoje!",
-      time: "",
-      daily: false,
+      time: "22:45",
+      daily: true,
+      days: [1, 2, 3, 4, 5],
+      auto: false,
+    },
+    {
+      id: "bom-dia-sabado",
+      title: "Bom dia (sábado)",
+      text: "Bom dia, pessoal da álti fitness! Sábado também é dia de treinar. A academia está aberta até as duas da tarde. Bom treino a todos!",
+      time: "08:30",
+      daily: true,
+      days: [6],
+      auto: false,
+    },
+    {
+      id: "fechamento-sabado",
+      title: "Aviso de fechamento (sábado)",
+      text: "Atenção, alunos da álti fitness: faltam quinze minutos para fecharmos. Finalizem o treino com calma e guardem os equipamentos. Obrigada pela presença de hoje e um bom final de semana a todos!",
+      time: "13:45",
+      daily: true,
+      days: [6],
+      auto: false,
     },
     {
       id: "trajes-calcados",
@@ -201,17 +246,35 @@ const DEFAULTS: Config = {
 
 const STORAGE_KEY = "alt-gym-messages-v1";
 
+/**
+ * Junta a configuração guardada com as mensagens padrão: mantém tudo que
+ * foi salvo (horários, marcações, volume, anúncio automático), garante as
+ * mensagens padrão que faltarem (bom dia e fechamento por dia da semana
+ * entram sozinhos na configuração que já existia) e ajusta o aviso de
+ * fechamento antigo, que era "todo dia", para segunda a sexta às 22:45 —
+ * no sábado quem toca é o fechamento de sábado, às 13:45.
+ */
+function mergeConfig(parsed: Partial<Config> | null | undefined): Config {
+  if (!parsed || !Array.isArray(parsed.presets)) return DEFAULTS;
+  const presets = parsed.presets.map((preset) => {
+    if (preset.id !== "fechamento") return preset;
+    return {
+      ...preset,
+      days: Array.isArray(preset.days) ? preset.days : [1, 2, 3, 4, 5],
+      time: preset.time || "22:45",
+      daily: preset.time ? preset.daily : true,
+      auto: preset.auto ?? false,
+    };
+  });
+  for (const d of DEFAULTS.presets) if (!presets.some((x) => x.id === d.id)) presets.push(d);
+  return { ...DEFAULTS, ...parsed, presets: presets.length ? presets : DEFAULTS.presets };
+}
+
 function loadConfig(): Config {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULTS;
-    const parsed = JSON.parse(raw);
-    const saved: Preset[] = Array.isArray(parsed.presets) ? parsed.presets : [];
-    // Mantem tudo que foi salvo (horario de fechamento, marcacoes, volume,
-    // anuncio automatico) e garante as mensagens padrao que faltarem.
-    const presets = [...saved];
-    for (const d of DEFAULTS.presets) if (!presets.some((x) => x.id === d.id)) presets.push(d);
-    return { ...DEFAULTS, ...parsed, presets: presets.length ? presets : DEFAULTS.presets };
+    return mergeConfig(JSON.parse(raw));
   } catch {
     return DEFAULTS;
   }
@@ -583,7 +646,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       configAtRef.current = Math.max(configAtRef.current, incomingAt || Date.now());
       try { localStorage.setItem("alt-gym-messages-config-at", String(configAtRef.current)); } catch { /* ignore */ }
       applyingRemoteConfigRef.current = true;
-      setConfig({ ...DEFAULTS, ...incoming });
+      setConfig(mergeConfig(incoming));
       if (typeof incoming.volume === "number") setGymVoiceVolume(incoming.volume);
     };
     const offConfig = onSyncEvent("config", applyRemoteConfig);
@@ -618,7 +681,6 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       if (!speakerHereRef.current) return;
       const now = new Date();
       const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-      const dailyKey = `${now.toDateString()} ${hhmm}`;
       // Relê os registros compartilhados a cada verificação: se outra aba
       // ou janela do ALT já anunciou, esta não anuncia de novo.
       const sharedLastAuto = Number(localStorage.getItem("alt-gym-messages-last-auto") || 0);
@@ -627,7 +689,13 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       if (sharedDailyKey) lastDailyKey.current = sharedDailyKey;
       lastSpokenKey.current =
         localStorage.getItem("alt-gym-messages-last-spoken") || lastSpokenKey.current;
-      const due = config.presets.find((p) => p.daily && p.time === hhmm);
+      // Horário fixo olhando o calendário: o computador sabe o dia da
+      // semana de hoje (sábado é o dia 6) e cada mensagem só toca nos
+      // dias marcados nela. A chave guarda mensagem + dia + horário para
+      // não repetir na mesma hora nem bloquear outra mensagem do mesmo
+      // minuto em outro dia.
+      const due = config.presets.find((preset) => estaNaHora(preset, now));
+      const dailyKey = due ? `${due.id}|${now.toDateString()} ${hhmm}` : "";
       if (due && lastDailyKey.current !== dailyKey) {
         lastDailyKey.current = dailyKey;
         try { localStorage.setItem("alt-gym-messages-last-daily", dailyKey); } catch { /* ignore */ }
@@ -792,7 +860,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                   <Button size="sm" variant="accent" onClick={() => speakPresetRouted(preset)}><Play /> Falar agora na academia</Button>
                   <label className="flex items-center gap-1 text-xs font-semibold">
                     <input type="checkbox" checked={preset.daily} onChange={(e) => updatePreset(preset.id, { daily: e.target.checked })} />
-                    Todo dia às
+                    Horário fixo às
                   </label>
                   <label className="flex items-center gap-1 text-xs font-semibold">
                     <input type="checkbox" checked={preset.auto ?? preset.id !== "fechamento"} onChange={(e) => updatePreset(preset.id, { auto: e.target.checked })} />
@@ -802,6 +870,34 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                   <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfig((c) => ({ ...c, presets: c.presets.filter((p) => p.id !== preset.id) }))}>
                     <Trash2 /> Apagar
                   </Button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1 text-xs font-semibold">
+                  <span className="text-muted-foreground">Dias:</span>
+                  {DIAS_SEMANA.map(({ dia, curto }) => {
+                    const marcado = tocaNoDia(preset, dia);
+                    return (
+                      <button
+                        key={dia}
+                        type="button"
+                        aria-pressed={marcado}
+                        className={marcado
+                          ? "rounded-full bg-primary px-2 py-0.5 font-bold text-primary-foreground"
+                          : "rounded-full border border-border px-2 py-0.5 text-muted-foreground"}
+                        onClick={() => {
+                          const atuais = Array.isArray(preset.days) ? preset.days : [0, 1, 2, 3, 4, 5, 6];
+                          const days = marcado ? atuais.filter((d) => d !== dia) : [...atuais, dia].sort();
+                          updatePreset(preset.id, { days });
+                        }}
+                      >
+                        {curto}
+                      </button>
+                    );
+                  })}
+                  <span className="text-muted-foreground">
+                    {preset.daily && preset.time
+                      ? `Toca ${rotuloDias(preset)} às ${preset.time}.`
+                      : `Dias marcados: ${rotuloDias(preset)}.`}
+                  </span>
                 </div>
                 <textarea className="min-h-16 rounded border border-border bg-background p-2 text-sm" value={preset.text} onChange={(e) => updatePreset(preset.id, { text: e.target.value })} />
               </div>
