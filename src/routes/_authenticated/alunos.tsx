@@ -477,8 +477,10 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
   // Professor nunca lanca pagamento, mesmo se o modulo estiver marcado.
   const canFinance = can("receber") && !professor;
   const [f, setF] = useState<Partial<Student>>(student as Partial<Student>);
-  const [tipo, setTipo] = useState<"aluno" | "professor">(isProfessorNotes((student as Partial<Student>).notes) ? "professor" : "aluno");
-  const isProfessor = tipo === "professor";
+  // Cadastro de aluno é só aluno: professor novo é em Funcionários
+  // ("Novo professor"). Só um cadastro antigo de professor feito aqui
+  // continua reconhecido como professor, sem opção de trocar o tipo.
+  const isProfessor = isProfessorNotes((student as Partial<Student>).notes);
   const set = <K extends keyof Student>(k: K, v: Student[K] | null) => setF((p) => ({ ...p, [k]: v }));
   const isNew = !f.id;
 
@@ -900,7 +902,7 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       <DialogContent className="h-[100dvh] max-h-[100dvh] w-[100dvw] max-w-none overflow-auto rounded-none p-3 pb-28 sm:h-auto sm:pb-5 sm:max-h-[96dvh] sm:w-[96vw] sm:max-w-6xl sm:rounded-lg sm:p-5">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <DialogTitle>{isNew ? (isProfessor ? "Novo professor" : "Novo aluno") : `${isProfessor ? "Professor" : "Aluno"} ${f.matricula} — ${f.name}`}</DialogTitle>
+            <DialogTitle>{isNew ? "Novo aluno" : `${isProfessor ? "Professor" : "Aluno"} ${f.matricula} — ${f.name}`}</DialogTitle>
             {!isNew && f.id && <Button type="button" variant="accent" onClick={() => onWorkout(f.id!)}>Prescrever / trocar treino</Button>}
           </div>
         </DialogHeader>
@@ -940,16 +942,6 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
                 </label>
               </div>
               <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label="Tipo de cadastro" className="sm:col-span-2">
-                  <Select value={tipo} onValueChange={(v) => setTipo(v as "aluno" | "professor")} disabled={professor}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="aluno">Aluno</SelectItem>
-                      <SelectItem value="professor">Professor — acesso ilimitado, sem plano nem vencimento</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {isProfessor && <p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">Professor novo é cadastrado em Funcionários (uma senha só para sistema e catraca). Este cadastro antigo continua passando ilimitado com a matrícula gerada ou a senha dele.</p>}
-                </Field>
                 <Field label="Nome completo" className="sm:col-span-2">
                   <Input data-voice-field="name" value={f.name ?? ""} onChange={(e) => set("name", e.target.value)} autoFocus disabled={professor} className={voiceField === "name" ? "ring-2 ring-[#facc15]" : undefined} />
                 </Field>

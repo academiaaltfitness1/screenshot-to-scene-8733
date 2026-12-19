@@ -194,6 +194,35 @@ function loadConfig(): Config {
   }
 }
 
+/** Comando de voz "aumenta/diminui o volume da voz" / "volume da voz em X":
+ *  ajusta a mesma configuração do controle deslizante das Mensagens (0–600%,
+ *  400% é a altura aprovada), guarda neste aparelho, muda na hora se a voz
+ *  estiver falando aqui e avisa o painel montado, que sincroniza a
+ *  configuração com os outros aparelhos do administrador (celular manda,
+ *  recepção aplica no alto-falante). Sem valor, sobe/desce 50 pontos. */
+export function applyGymVoiceVolumeCommand(command: {
+  action: "aumentar" | "diminuir" | "definir";
+  value?: number;
+}): { volume: number; previous: number } {
+  const config = loadConfig();
+  const previous = Math.min(600, Math.max(0, Number.isFinite(config.volume) ? config.volume : 400));
+  const step = command.value != null && Number.isFinite(command.value) && command.value > 0
+    ? command.value
+    : 50;
+  const next = command.action === "definir"
+    ? (command.value ?? previous)
+    : command.action === "aumentar"
+      ? previous + step
+      : previous - step;
+  const volume = Math.round(Math.min(600, Math.max(0, next)));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, volume }));
+  } catch { /* ignore */ }
+  setGymVoiceVolume(volume);
+  try { window.dispatchEvent(new Event("alt-gym-messages-config")); } catch { /* ignore */ }
+  return { volume, previous };
+}
+
 /** Voz 1 escolhida por Ademar: feminina, calma e acolhedora.
  * O áudio é gerado no servidor do ALT e toca no alto-falante do computador. */
 export async function speakGymMessage(
@@ -831,6 +860,13 @@ export function GymVoiceMiniControl({ hidden = false }: { hidden?: boolean }) {
     return () => window.removeEventListener("alt-monitor-aluno", update);
   }, []);
   useEffect(() => { if (speaking) setVolume(loadConfig().volume); }, [speaking]);
+  // Volume ajustado por comando de voz com a mensagem falando: o controle
+  // pequeno acompanha o valor novo na hora.
+  useEffect(() => {
+    const onConfig = () => setVolume(loadConfig().volume);
+    window.addEventListener("alt-gym-messages-config", onConfig);
+    return () => window.removeEventListener("alt-gym-messages-config", onConfig);
+  }, []);
   if (!speaking || hidden || studentScreen) return null;
   const changeVolume = (next: number) => {
     setVolume(next);

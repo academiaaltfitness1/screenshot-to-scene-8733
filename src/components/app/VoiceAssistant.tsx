@@ -10,6 +10,7 @@ import { brl, errMsg, fmtDate } from "@/lib/format";
 import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { clickVoiceButton, handleVoiceOnScreen, type VoiceScreenResult } from "@/lib/voice-dom";
 import { openStudentScreen } from "@/lib/tela-aluno";
+import { applyGymVoiceVolumeCommand } from "@/components/app/GymMessages";
 
 // Agente de voz do administrador, SEM tela preta: uma barrinha flutuante
 // sobre o sistema, ouvindo e mostrando a fala ao vivo. O comando abre a
@@ -56,6 +57,7 @@ const EXAMPLES = [
   "Quem treinou hoje? / Quem está sumido há 15 dias?",
   "Monta um treino (abre a prescrição e você dita os exercícios)",
   "Fala na academia: guardem os pesos",
+  "Aumenta o volume da voz / Diminui o volume da voz / Volume da voz em duzentos",
   "Libera a catraca",
 ];
 
@@ -158,6 +160,15 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       void handle(text, true);
       return;
     }
+    // Volume da voz vale em qualquer modo, sem sair do cadastro/treino:
+    // falou, já ajusta e confirma na barrinha.
+    if (parseVoiceIntent(text).kind === "volume-voz") {
+      const key = `interim:volume-voz:${text.trim().toLowerCase()}`;
+      if (interimDoneRef.current.key === key && Date.now() - interimDoneRef.current.at < 4000) return;
+      interimDoneRef.current = { key, at: Date.now() };
+      void handle(text, true);
+      return;
+    }
     if (modeRef.current === "cadastro") {
       const intent = parseVoiceIntent(text);
       const explicitOther = ["abrir", "abrir-menu", "clicar-botao", "inicio", "vencimentos", "contas-pagar", "liberar-catraca", "anuncio"].includes(intent.kind)
@@ -218,9 +229,30 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
     // A trava é só para a frase FINAL repetir o que a parcial já fez.
     // Sem o fromInterim, a própria parcial caía na trava e nada abria:
     // ele falava, digitava embaixo e nenhuma tela entrava.
-    if (!fromInterim && modeRef.current === "geral" && interimDoneRef.current.key === interimKey
+    if (!fromInterim && interimDoneRef.current.key === interimKey
         && Date.now() - interimDoneRef.current.at < 4000
-        && ["cadastro-aluno", "treino", "abrir", "abrir-menu", "inicio", "voltar", "clicar-botao", "liberar-catraca"].includes(intentEarly.kind)) {
+        && (intentEarly.kind === "volume-voz"
+          || (modeRef.current === "geral"
+            && ["cadastro-aluno", "treino", "abrir", "abrir-menu", "inicio", "voltar", "clicar-botao", "liberar-catraca"].includes(intentEarly.kind)))) {
+      // Consome a trava: repetir o mesmo comando em seguida (ex.: subir
+      // o volume mais um passo) volta a funcionar.
+      interimDoneRef.current = { key: "", at: 0 };
+      return;
+    }
+
+    // Volume das mensagens faladas: ajusta a configuração das Mensagens
+    // (sincroniza celular/recepção), confirma o valor na tela e não sai
+    // do cadastro/treino aberto.
+    if (intentEarly.kind === "volume-voz") {
+      const { volume, previous } = applyGymVoiceVolumeCommand(intentEarly);
+      const message = volume === previous
+        ? `Volume da voz já está em ${volume}%${volume >= 600 ? " (máximo)" : volume <= 0 ? " (mínimo)" : ""}.`
+        : `Volume da voz em ${volume}%.`;
+      show(message, [{
+        title: message,
+        detail: "Vale para as mensagens faladas na academia. 400% é a altura aprovada.",
+      }]);
+      setStatus(message);
       return;
     }
 

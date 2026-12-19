@@ -159,6 +159,39 @@ describe("valor e data falados (planos e matrículas)", () => {
   });
 });
 
+describe("volume da voz por comando de voz", () => {
+  it("aumenta e diminui o volume da voz", () => {
+    expect(parseVoiceIntent("aumenta o volume da voz")).toEqual({ kind: "volume-voz", action: "aumentar" });
+    expect(parseVoiceIntent("aumentar o volume da voz")).toEqual({ kind: "volume-voz", action: "aumentar" });
+    expect(parseVoiceIntent("diminui o volume da voz")).toEqual({ kind: "volume-voz", action: "diminuir" });
+    expect(parseVoiceIntent("baixa o volume da voz")).toEqual({ kind: "volume-voz", action: "diminuir" });
+    expect(parseVoiceIntent("deixa a voz mais baixa")).toEqual({ kind: "volume-voz", action: "diminuir" });
+    expect(parseVoiceIntent("aumenta o volume da voz em cinquenta")).toEqual({
+      kind: "volume-voz", action: "aumentar", value: 50,
+    });
+  });
+
+  it("volume da voz em X, falado ou digitado", () => {
+    expect(parseVoiceIntent("volume da voz em duzentos")).toEqual({
+      kind: "volume-voz", action: "definir", value: 200,
+    });
+    expect(parseVoiceIntent("coloca o volume da voz em 200%")).toEqual({
+      kind: "volume-voz", action: "definir", value: 200,
+    });
+    expect(parseVoiceIntent("volume da voz para quatrocentos por cento")).toEqual({
+      kind: "volume-voz", action: "definir", value: 400,
+    });
+    expect(parseVoiceIntent("volume da voz no máximo")).toEqual({
+      kind: "volume-voz", action: "definir", value: 600,
+    });
+  });
+
+  it("volume sozinho pode ser a música e não vira volume da voz", () => {
+    expect(parseVoiceIntent("aumenta o volume").kind).toBe("desconhecido");
+    expect(parseVoiceIntent("volume da voz").kind).toBe("desconhecido");
+  });
+});
+
 describe("menu e tela pelo nome falado, com ou sem abre", () => {
   it("menus da barra de cima abrem pelo nome sozinho", () => {
     expect(parseVoiceIntent("financeiro")).toEqual({ kind: "abrir-menu", label: "Financeiro" });

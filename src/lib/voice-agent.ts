@@ -417,6 +417,7 @@ export type VoiceIntent =
   | { kind: "cadastro-aluno"; text: string }
   | { kind: "treino"; text: string }
   | { kind: "liberar-catraca" }
+  | { kind: "volume-voz"; action: "aumentar" | "diminuir" | "definir"; value?: number }
   | { kind: "anuncio"; text: string }
   | { kind: "aniversariantes"; scope: "hoje" | "mes" }
   | { kind: "caixa-hoje" }
@@ -543,6 +544,66 @@ export function parseVoiceOpenTarget(plain: string): VoiceIntent | null {
   return null;
 }
 
+/** Volume das mensagens faladas: "aumenta o volume da voz",
+ *  "diminui o volume da voz", "volume da voz em duzentos",
+ *  "coloca o volume da voz em 200%", "deixa a voz mais baixa".
+ *  Sem valor, sobe/desce um passo; com "em N" depois de aumenta/diminui,
+ *  N é o tamanho do passo. "Aumenta o volume" sozinho não entra aqui:
+ *  pode ser a música da tela aberta. */
+export function parseVoiceVolumeCommand(
+  plain: string,
+): { kind: "volume-voz"; action: "aumentar" | "diminuir" | "definir"; value?: number } | null {
+  const mentionsVoiceVolume =
+    /\bvolume\b[^.]*\b(voz|mensagens?|anuncios?)\b/.test(plain) ||
+    /\b(voz|mensagens?|anuncios?)\b[^.]*\bvolume\b/.test(plain) ||
+    /\b(aumenta|aumentar|sobe|subir|eleva|elevar|diminui|diminuir|baixa|baixar|abaixa|abaixar|desce|descer|reduz|reduzir)\b[^.]*\bvoz\b/.test(plain) ||
+    /\bvoz\b[^.]*\b(mais alta|mais baixa|mais alto|mais baixo)\b/.test(plain);
+  if (!mentionsVoiceVolume) return null;
+
+  const numberAfter = (marker: RegExp): number | null => {
+    const m = plain.match(marker);
+    if (!m) return null;
+    const tail = plain
+      .slice((m.index ?? 0) + m[0].length)
+      .replace(/\b(por cento|porcento|percento)\b/g, " ")
+      .replace(/%/g, " ")
+      .replace(/\b(por favor|ai|agora)\b/g, " ")
+      .trim();
+    if (!tail) return null;
+    const digit = tail.match(/^(\d{1,3})\b/);
+    if (digit) return Number(digit[1]);
+    return spokenNumber(tail);
+  };
+
+  if (/\b(maximo|maxima|no maximo|volume maximo)\b/.test(plain)) {
+    return { kind: "volume-voz", action: "definir", value: 600 };
+  }
+  if (/\b(minimo|minima|no minimo|volume minimo|sem volume|mudo|muda)\b/.test(plain)) {
+    return { kind: "volume-voz", action: "definir", value: 0 };
+  }
+
+  const increase = /\b(aumenta|aumentar|sobe|subir|eleva|elevar|mais alto|mais alta)\b/.test(plain);
+  const decrease = /\b(diminui|diminuir|baixa|baixar|abaixa|abaixar|desce|descer|reduz|reduzir|mais baixo|mais baixa)\b/.test(plain);
+  if (increase || decrease) {
+    const step =
+      numberAfter(/\b(?:em|de|mais|menos)\s+/) ??
+      numberAfter(/\b(?:voz|mensagens?|anuncios?)\s+(?:em\s+)?/) ??
+      (/\b(bem|muito)\b/.test(plain) ? 100 : undefined);
+    return {
+      kind: "volume-voz",
+      action: increase ? "aumentar" : "diminuir",
+      ...(step != null && step > 0 ? { value: step } : {}),
+    };
+  }
+
+  const defined =
+    numberAfter(/\b(?:em|para|pra|no|na)\s+/) ??
+    numberAfter(/\b(?:voz|mensagens?|anuncios?)\s+(?:em\s+|para\s+|pra\s+)?/) ??
+    numberAfter(/\bvolume\s+(?:em\s+|para\s+|pra\s+)?/);
+  if (defined != null) return { kind: "volume-voz", action: "definir", value: defined };
+  return null;
+}
+
 export function parseVoiceIntent(raw: string): VoiceIntent {
   const text = raw.trim();
   const plain = stripAccents(text.toLowerCase()).replace(/[.,;:!?]/g, " ").replace(/\s+/g, " ").trim();
@@ -555,6 +616,8 @@ export function parseVoiceIntent(raw: string): VoiceIntent {
   if (isStudentRegistrationCommand(text)) return { kind: "cadastro-aluno", text };
   if (/\b(ajuda|o que voce faz|comandos)\b/.test(plain)) return { kind: "ajuda" };
   if (/\blibera(r)?\b.*\bcatraca\b/.test(plain)) return { kind: "liberar-catraca" };
+  const volumeCommand = parseVoiceVolumeCommand(plain);
+  if (volumeCommand) return volumeCommand;
 
   const announce = text.match(/^(?:fala|anuncia|avisa|mensagem)(?:\s+na academia|\s+para a academia|\s+no alto-?falante)?\s*[:,-]?\s+(.+)$/i);
   if (announce && /\b(fala|anuncia|avisa)\b/.test(plain)) return { kind: "anuncio", text: announce[1].trim() };
