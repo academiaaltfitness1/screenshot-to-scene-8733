@@ -57,6 +57,7 @@ function normalizeExerciseName(value: string) {
 }
 
 export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { exercise: string; videoUrl?: string | null; compact?: boolean }) {
+  const [showVideo, setShowVideo] = useState(false);
   const { data: library = [], isLoading } = useQuery<ExerciseMediaRecord[]>({
     queryKey: ["repdb-exercise-illustrations"],
     queryFn: async () => {
@@ -94,31 +95,30 @@ export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { 
   const mainPath = match?.images?.flat?.main;
 
   if (!match) {
-    return <div className="mt-2">
-      <p className="text-xs text-zinc-500">{isLoading ? "Carregando demonstração…" : "Ilustração ainda não disponível para este exercício."}</p>
-      {youtubeEmbedUrl ? <div className="mt-3 aspect-video overflow-hidden rounded-lg bg-black"><iframe src={youtubeEmbedUrl} title={`Demonstração de ${exercise}`} className="h-full w-full" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /></div> : <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(exercise + " execução correta")}`} target="_blank" rel="noopener noreferrer" className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] px-3 py-2.5 text-sm font-extrabold text-black"><Youtube size={18} /> Buscar demonstração no YouTube</a>}
+    return <div className="mt-1.5">
+      <p className="text-[11px] text-zinc-500">{isLoading ? "Carregando demonstração…" : "Ilustração ainda não disponível para este exercício."}</p>
+      {youtubeEmbedUrl && showVideo && <div className="mx-auto mt-2 aspect-video w-full max-w-[240px] overflow-hidden rounded-md bg-black"><iframe src={youtubeEmbedUrl} title={`Demonstração de ${exercise}`} className="h-full w-full" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /></div>}
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {youtubeEmbedUrl && <button type="button" onClick={() => setShowVideo(v => !v)} className="inline-flex items-center gap-1 rounded-full border border-white/20 px-2.5 py-1 text-[11px] font-bold text-zinc-200"><Youtube size={13} /> {showVideo ? "Fechar vídeo" : "Vídeo do professor"}</button>}
+        <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(exercise + " execução correta")}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-full border border-white/20 px-2.5 py-1 text-[11px] font-bold text-zinc-200"><Youtube size={13} /> YouTube</a>
+      </div>
     </div>;
   }
 
   return (
-    <div className="mt-3 rounded-lg border border-white/10 bg-[#101010] p-2">
-      <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#facc15]">Demonstração ilustrativa</p>
+    <div className="mt-2 rounded-lg border border-white/10 bg-[#101010] p-2">
+      <p className="mb-1 text-[10px] font-bold uppercase tracking-wide text-[#facc15]">Demonstração</p>
       <style>{"@keyframes alt-exercise-loop { 0%, 42% { opacity: 1; } 50%, 92% { opacity: 0; } 100% { opacity: 1; } } @keyframes alt-exercise-loop-reverse { 0%, 42% { opacity: 0; } 50%, 92% { opacity: 1; } 100% { opacity: 0; } }"}</style>
-      <div className={`relative mx-auto aspect-square w-full ${compact ? "max-w-[150px]" : "max-w-[280px]"} overflow-hidden rounded-lg bg-white`}>
+      <div className={`relative mx-auto aspect-square w-full ${compact ? "max-w-[110px]" : "max-w-[150px]"} overflow-hidden rounded-lg bg-white`}>
         {(startPath || mainPath) && <img src={imageBase + (startPath || mainPath)} alt={exercise + " — posição inicial"} loading="lazy" className="absolute inset-0 h-full w-full object-contain" style={{ animation: peakPath ? "alt-exercise-loop 2.4s ease-in-out infinite" : "none" }} />}
         {peakPath && <img src={imageBase + peakPath} alt={exercise + " — posição final"} loading="lazy" className="absolute inset-0 h-full w-full object-contain" style={{ animation: "alt-exercise-loop-reverse 2.4s ease-in-out infinite" }} />}
       </div>
-      <p className="mt-2 text-[10px] text-zinc-500">Demonstração visual em loop entre as posições inicial e final. Esta ilustração não é uma gravação real do exercício. Imagens: <a href="https://repdb.co" target="_blank" rel="noreferrer" className="underline">Exercise data by RepDB</a>.</p>
-      {youtubeEmbedUrl && <div className="mt-3 aspect-video overflow-hidden rounded-lg bg-black"><iframe src={youtubeEmbedUrl} title={`Vídeo demonstrativo de ${exercise}`} className="h-full w-full" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /></div>}
-      <a
-        href={safeVideoUrl ?? `https://www.youtube.com/results?search_query=${encodeURIComponent(exercise + " execução correta")}`}
-        target="_blank"
-        rel="noopener noreferrer"
-        className={`mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] px-2 ${compact ? "py-1.5 text-xs" : "py-2.5 text-sm"} font-extrabold text-black transition hover:bg-yellow-300`}
-        aria-label={`Buscar vídeo demonstrativo de ${exercise} no YouTube`}
-      >
-        <Youtube size={18} /> {safeVideoUrl ? "Assistir vídeo indicado pelo professor" : "Buscar demonstração no YouTube"}
-      </a>
+      <p className="mt-1 text-center text-[9px] text-zinc-600">Ilustração em loop · <a href="https://repdb.co" target="_blank" rel="noreferrer" className="underline">RepDB</a></p>
+      {youtubeEmbedUrl && showVideo && <div className="mx-auto mt-2 aspect-video w-full max-w-[240px] overflow-hidden rounded-md bg-black"><iframe src={youtubeEmbedUrl} title={`Vídeo demonstrativo de ${exercise}`} className="h-full w-full" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /></div>}
+      <div className="mt-1.5 flex flex-wrap justify-center gap-1.5">
+        {youtubeEmbedUrl && <button type="button" onClick={() => setShowVideo(v => !v)} className="inline-flex items-center gap-1 rounded-full border border-[#facc15]/50 px-2.5 py-1 text-[11px] font-bold text-[#facc15]"><Youtube size={13} /> {showVideo ? "Fechar vídeo" : "Vídeo do professor"}</button>}
+        <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(exercise + " execução correta")}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-full border border-white/20 px-2.5 py-1 text-[11px] font-bold text-zinc-200" aria-label={`Buscar vídeo demonstrativo de ${exercise} no YouTube`}><Youtube size={13} /> YouTube</a>
+      </div>
     </div>
   );
 }
@@ -276,8 +276,8 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
     await saveExerciseLogs(ex, "pulado", reason.trim().slice(0, 300));
   }
 
-  return <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
-    <h2 className="mb-3 text-lg font-extrabold">Seu treino</h2>
+  return <section className="rounded-xl border border-white/10 bg-[#151515] p-3">
+    <h2 className="mb-2 text-base font-extrabold">Seu treino</h2>
     {sessionId && activeWorkout ? <div className="mb-4 rounded-lg border border-[#facc15]/40 bg-black p-3">
       <p className="font-bold text-[#facc15]">Em andamento · Treino {activeWorkout.letter} — {activeWorkout.name}</p>
       <div className="mt-3 space-y-1">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map((ex,i)=>{
@@ -287,8 +287,8 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
         const pos = combined ? partners.findIndex(item => item.id === ex.id) + 1 : 0;
         return <button key={ex.id} type="button" onClick={()=>setCurrentIdx(i)} className={"block text-left text-sm "+(doneIds.includes(ex.id)?"text-emerald-400 line-through":i===currentIdx?"font-bold text-[#facc15]":"text-zinc-300")}>{doneIds.includes(ex.id)?"✓":i===currentIdx?"▶":"○"} {i+1}. {ex.exercise}{combined ? <span className="ml-1 rounded bg-[#facc15] px-1.5 py-0.5 text-[10px] font-black text-black">{TECHNIQUE_LABELS[tech.type]} {pos}/{partners.length} · juntos</span> : null}</button>;
       })}</div>
-      <div className="mt-3 space-y-3">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).filter((_,i)=>i===currentIdx).map(ex=><details open key={ex.id} className="rounded-lg border border-white/10 p-3">
-        <summary className="cursor-pointer break-words text-base font-bold leading-snug">{ex.exercise} <span className="text-xs font-semibold text-[#facc15]">· tocar para abrir/fechar</span></summary>
+      <div className="mt-3 space-y-3">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).filter((_,i)=>i===currentIdx).map(ex=><details open key={ex.id} className="rounded-lg border border-white/10 p-2.5">
+        <summary className="cursor-pointer break-words text-[15px] font-bold leading-snug">{ex.exercise} <span className="text-xs font-semibold text-[#facc15]">· tocar para abrir/fechar</span></summary>
         {(() => {
           const technique = readTechnique(ex.notes);
           if (!technique.type) return null;
@@ -326,14 +326,15 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
         <button type="button" onClick={()=>startRest(ex)} className="mt-2 rounded border border-[#facc15]/40 px-3 py-1.5 text-xs font-bold text-[#facc15]">
           {(restTimers[ex.id] ?? 0) > clock ? "Descansando " + Math.ceil(((restTimers[ex.id] ?? clock) - clock) / 1000) + "s" : "Iniciar descanso (" + restSeconds(ex.rest) + "s)"}
         </button>{lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load != null && <p className="mt-1 text-xs text-emerald-400">Última carga registrada: {Number(lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load).toLocaleString("pt-BR")} kg</p>}
-        <div className="mt-3 space-y-2">
+        <div className="mt-2 space-y-1">
+          <div className="grid grid-cols-[2rem_1fr_1fr_1fr] gap-1 px-1 text-[10px] font-bold uppercase text-zinc-500"><span>Série</span><span>Carga kg</span><span>Reps</span><span>Tempo seg.</span></div>
           {Array.from({length: Math.max(1, Math.min(20, Number.parseInt(ex.sets, 10) || 1))}, (_, index) => {
             const key = ex.id + ":" + (index + 1);
-            return <div key={key} className="grid grid-cols-3 items-end gap-1 rounded-md bg-black/70 p-1">
-              <span className="col-span-3 text-xs font-bold text-[#facc15]">Série {index + 1}</span>
-              <label className="text-[11px] text-zinc-400">Carga kg<input inputMode="decimal" value={loads[key] ?? (lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load != null ? String(lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load) : ex.load ?? "")} onChange={e=>setLoads(v=>({...v,[key]:e.target.value}))} className="mt-1 w-full rounded border border-white/15 bg-black p-2 text-sm text-white"/></label>
-              <label className="text-[11px] text-zinc-400">Reps<input inputMode="numeric" value={reps[key] ?? ex.reps ?? ""} onChange={e=>setReps(v=>({...v,[key]:e.target.value}))} className="mt-1 w-full rounded border border-white/15 bg-black p-2 text-sm text-white"/></label>
-              <label className="text-[11px] text-zinc-400">Tempo seg.<input inputMode="numeric" value={durations[key] ?? ""} onChange={e=>setDurations(v=>({...v,[key]:e.target.value}))} className="mt-1 w-full rounded border border-white/15 bg-black p-2 text-sm text-white" placeholder="Opcional"/></label>
+            return <div key={key} className="grid grid-cols-[2rem_1fr_1fr_1fr] items-center gap-1 rounded-md bg-black/70 px-1 py-0.5">
+              <span className="text-xs font-black text-[#facc15]">{index + 1}ª</span>
+              <input aria-label={`Carga da série ${index + 1} em quilos`} inputMode="decimal" value={loads[key] ?? (lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load != null ? String(lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load) : ex.load ?? "")} onChange={e=>setLoads(v=>({...v,[key]:e.target.value}))} className="h-9 w-full min-w-0 rounded border border-white/15 bg-black px-2 text-sm text-white"/>
+              <input aria-label={`Repetições da série ${index + 1}`} inputMode="numeric" value={reps[key] ?? ex.reps ?? ""} onChange={e=>setReps(v=>({...v,[key]:e.target.value}))} className="h-9 w-full min-w-0 rounded border border-white/15 bg-black px-2 text-sm text-white"/>
+              <input aria-label={`Tempo da série ${index + 1} em segundos`} inputMode="numeric" value={durations[key] ?? ""} onChange={e=>setDurations(v=>({...v,[key]:e.target.value}))} className="h-9 w-full min-w-0 rounded border border-white/15 bg-black px-2 text-sm text-white" placeholder="—"/>
             </div>;
           })}
         </div>

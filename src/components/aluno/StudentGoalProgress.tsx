@@ -84,32 +84,32 @@ export function RequestWorkoutChange({ studentId, bare = false }: { studentId: s
     setSending(false);
     if (error) { toast.error("Não foi possível enviar o pedido. Tente novamente."); return; }
     setNote("");
-    toast.success(`Pedido enviado para ${professor.full_name.split(" ")[0]}. Quando o treino novo estiver pronto, você recebe o aviso aqui.`);
+    toast.success(`Pedido enviado para ${professor.full_name}. Quando o treino novo estiver pronto, você recebe o aviso aqui.`);
     await client.invalidateQueries({ queryKey: ["student-workout-review-requests"] });
   }
   const body = <>
-    <h3 className="flex items-center gap-2 font-bold"><MessageSquareText size={17} className="text-[#facc15]"/> Pedir troca de treino</h3>
+    <h3 className="flex items-center gap-2 font-bold"><MessageSquareText size={17} className="text-[#facc15]"/> Pedir revisão / troca de treino</h3>
     {pending ? (
       <p className="mt-2 rounded-lg bg-black p-3 text-sm text-amber-300">
-        Pedido aguardando {parseWorkoutChangeNote(pending.note).professorName?.split(" ")[0] ?? "o professor"}.
+        Pedido direcionado para {parseWorkoutChangeNote(pending.note).professorName ?? "o professor escolhido"}.
         Assim que o treino novo for salvo, você recebe o aviso aqui no aplicativo.
       </p>
     ) : (<>
-      <p className="mt-1 text-xs text-zinc-400">Escolha o professor que vai montar seu treino novo. Seu treino atual e seu histórico ficam guardados.</p>
+      <p className="mt-1 text-xs text-zinc-400">Toque no nome do professor para quem você quer direcionar o pedido. Ele recebe no aplicativo dele; seu treino atual e seu histórico ficam guardados.</p>
       <div className="mt-2 flex flex-wrap gap-2">
         {team.map((t: any) => (
           <button key={t.id} type="button" onClick={() => setProfessor(t)}
-            className={"rounded-full px-3.5 py-2 text-sm font-black " + (professor?.id === t.id ? "bg-[#facc15] text-black" : "border border-white/20 text-zinc-200")}>
-            {t.full_name.split(" ")[0]}
+            className={"rounded-full px-3 py-1.5 text-[13px] font-black " + (professor?.id === t.id ? "bg-[#facc15] text-black" : "border border-white/20 text-zinc-200")}>
+            {t.full_name}
           </button>
         ))}
         {team.length === 0 && <p className="text-sm text-zinc-400">Carregando professores…</p>}
       </div>
       <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} rows={2}
-        placeholder="Quer deixar algum recado? (opcional)" className="mt-2 w-full rounded-lg border border-white/15 bg-black p-3 text-sm text-white" />
+        placeholder="Recado para o professor escolhido (opcional)" className="mt-2 w-full rounded-lg border border-white/15 bg-black p-2.5 text-sm text-white" />
       <button type="button" onClick={() => void send()} disabled={sending || !professor}
         className="mt-2 w-full rounded-lg bg-[#facc15] px-4 py-3 font-black text-black disabled:opacity-50">
-        {professor ? `Enviar pedido para ${professor.full_name.split(" ")[0]}` : "Escolha um professor acima"}
+        {professor ? `Enviar pedido para ${professor.full_name}` : "Toque no nome do professor acima"}
       </button>
     </>)}
     {requests.filter((r: any) => r.status !== "pendente").length > 0 && (

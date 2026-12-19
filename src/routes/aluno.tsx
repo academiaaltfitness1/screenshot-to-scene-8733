@@ -410,7 +410,7 @@ function StudentPortal() {
           )}
           {profile?.id && (
             <details className="rounded-xl border border-white/10 bg-[#151515] p-3">
-              <summary className="cursor-pointer text-sm font-bold text-zinc-300">Pedir troca de treino ao professor</summary>
+              <summary className="cursor-pointer text-sm font-bold text-zinc-300">Pedir revisão / troca de treino — escolher professor</summary>
               <div className="mt-3"><RequestWorkoutChange studentId={profile.id} /></div>
             </details>
           )}
