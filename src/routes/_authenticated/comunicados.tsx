@@ -4,7 +4,7 @@ import { AnnouncementManager } from "@/components/aluno/AnnouncementManager";
 
 export const Route = createFileRoute("/_authenticated/comunicados")({
   head: () => ({ meta: [
-    { title: "Comunicados — ALT FITNESS" },
+    { title: "Promoções — ALT FITNESS" },
     { name: "description", content: "Avisos e promoções publicados para os alunos ALT FITNESS." },
   ] }),
   component: ComunicadosPage,

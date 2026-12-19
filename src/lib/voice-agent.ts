@@ -561,7 +561,7 @@ const OPEN_TARGETS: VoiceOpenTarget[] = [
   { aliases: ["produtos", "cadastro de produtos"], path: "/produtos", label: "Produtos" },
   { aliases: ["venda", "vendas", "venda de produtos"], path: "/venda", label: "Venda" },
   { aliases: ["backup", "backup dos dados"], path: "/backup", label: "Backup" },
-  { aliases: ["comunicados", "email sms comunicados", "comunicados e promocoes"], path: "/comunicados", label: "Comunicados" },
+  { aliases: ["promocoes", "promocao", "publicar promocao", "comunicados", "email sms comunicados", "comunicados e promocoes"], path: "/comunicados", label: "Promoções" },
   { aliases: ["alunos", "cadastro de alunos", "telefones", "telefones cadastro de alunos"], path: "/alunos", label: "Alunos" },
   { aliases: ["alt professor", "alt professor celular", "app professor", "aplicativo professor"], path: "/professor", label: "ALT Professor" },
   { aliases: ["alt aluno", "alt aluno celular", "app aluno", "aplicativo aluno"], path: "/aluno", label: "ALT Aluno" },

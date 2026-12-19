@@ -1,7 +1,7 @@
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { LogOut, Megaphone, Mic, Music, Unlock, X } from "lucide-react";
+import { BadgePercent, LogOut, Megaphone, Mic, Music, Unlock, X } from "lucide-react";
 import { toast } from "sonner";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 const shark = sharkAsset.url;
@@ -180,7 +180,7 @@ export function AppShell() {
             <div className="hidden text-xs opacity-80 md:block">
               <Clock />
             </div>
-            <div className="flex gap-1.5">
+            <div className="flex flex-wrap justify-end gap-1.5">
             <button
               type="button"
               onClick={releaseTurnstile}
@@ -209,6 +209,16 @@ export function AppShell() {
             >
               <Music className="h-4 w-4" /> MÚSICA
             </button>
+            {can("comunicados") && (
+              <button
+                type="button"
+                onClick={() => navigate({ to: "/comunicados" })}
+                title="Publicar promoção, vídeo, foto ou texto no ALT Aluno"
+                className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border-2 border-yellow-200/70 bg-black/40 px-3 py-1 text-sm font-black text-yellow-300 shadow transition hover:bg-black/60"
+              >
+                <BadgePercent className="h-4 w-4" /> PROMOÇÕES
+              </button>
+            )}
             <button
               type="button"
               onClick={openMessages}

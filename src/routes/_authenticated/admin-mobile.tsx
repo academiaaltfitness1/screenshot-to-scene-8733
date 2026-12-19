@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { LogOut, Users, UserCheck, AlertTriangle, ClipboardList, ChevronRight, Megaphone, Unlock } from "lucide-react";
+import { LogOut, Users, UserCheck, AlertTriangle, ClipboardList, ChevronRight, Megaphone, Unlock, BadgePercent } from "lucide-react";
 import { GymMessages } from "@/components/app/GymMessages";
 import { PartnerCheckins } from "@/components/app/PartnerCheckins";
 import { GymMusicRemote } from "@/components/app/GymMusic";
@@ -98,6 +98,9 @@ function AdminMobile() {
         <button onClick={() => setShowMessages(true)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border-2 border-white/40 bg-black/40 px-3 py-2 text-base font-black text-white">
           <Megaphone size={20}/> MENSAGENS
         </button>
+        {can("comunicados") && <button onClick={() => navigate({to:"/comunicados"})} className="col-span-2 inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border-2 border-yellow-200/70 bg-black/40 px-3 py-2 text-base font-black text-yellow-300">
+          <BadgePercent size={20}/> PROMOÇÕES — publicar no ALT Aluno
+        </button>}
       </section>
       {/* Sempre montado (oculto quando fechado): a mensagem clicada no
           celular é enviada para tocar no alto-falante da academia. */}

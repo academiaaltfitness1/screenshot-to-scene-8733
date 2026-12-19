@@ -133,7 +133,7 @@ export function AppMenuBar({ onOpenMessages }: { onOpenMessages?: () => void }) 
             {can("relatorios") && <MenubarItem onSelect={() => navigate({ to: "/relatorios" })}>Auditoria / Relatórios</MenubarItem>}
             <MenubarItem disabled={!can("turmas")} onSelect={() => navigate({ to: "/turmas" })}>Agenda de turmas</MenubarItem>
             {item("backup")}
-            <MenubarItem disabled={!can("comunicados")} onSelect={() => navigate({ to: "/comunicados" })}>E-mail / SMS / Comunicados</MenubarItem>
+            <MenubarItem disabled={!can("comunicados")} onSelect={() => navigate({ to: "/comunicados" })}>Promoções e comunicados (ALT Aluno)</MenubarItem>
             <MenubarItem onSelect={() => onOpenMessages?.()}>Mensagens faladas</MenubarItem>
             {item("sistema")}
             <MenubarItem disabled={!can("alunos")} onSelect={() => navigate({ to: "/alunos" })}>Telefones (cadastro de alunos)</MenubarItem>
@@ -143,6 +143,7 @@ export function AppMenuBar({ onOpenMessages }: { onOpenMessages?: () => void }) 
         <MenubarMenu>
           <MenubarTrigger className="px-2 py-0.5">Aplicativos</MenubarTrigger>
           <MenubarContent>
+            <MenubarItem disabled={!can("comunicados")} onSelect={() => navigate({ to: "/comunicados" })}>Publicar promoção no ALT Aluno</MenubarItem>
             {item("avaliacao")}{item("treinos")}{item("parceiros")}
             <MenubarSeparator />
             <MenubarItem onSelect={() => window.open("/professor", "_blank")}>ALT Professor (celular)</MenubarItem>

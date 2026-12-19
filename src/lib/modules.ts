@@ -16,7 +16,7 @@ import {
   DatabaseBackup,
   DoorOpen,
   BarChart3,
-  Megaphone,
+  BadgePercent,
   BadgeCheck,
 } from "lucide-react";
 
@@ -86,7 +86,7 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
   backup: { key: "backup", label: "Backup", title: "Backup dos Dados", path: "/backup", icon: DatabaseBackup },
   catraca: { key: "catraca", label: "Catraca", title: "Catraca Henry", path: "/catraca", icon: DoorOpen },
   relatorios: { key: "relatorios", label: "Relatórios", title: "Relatórios", path: "/relatorios", icon: BarChart3 },
-  comunicados: { key: "comunicados", label: "Comunicados", title: "Comunicados e promoções", path: "/comunicados", icon: Megaphone },
+  comunicados: { key: "comunicados", label: "Promoções", title: "Promoções e comunicados no ALT Aluno", path: "/comunicados", icon: BadgePercent },
   parceiros: { key: "parceiros", label: "Check-ins", title: "Check-ins Parceiros — Wellhub, TotalPass e Gurupass", path: "/parceiros", icon: BadgeCheck },
 };
 
@@ -105,6 +105,7 @@ export const TOOLBAR: ModuleKey[] = [
   "backup",
   "catraca",
   "parceiros",
+  "comunicados",
 ];
 
 /** F1–F12 shortcut order. */
