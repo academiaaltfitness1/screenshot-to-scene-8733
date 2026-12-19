@@ -56,6 +56,175 @@ export const DEFAULT_PLAYLISTS: GymPlaylist[] = [
   { id: "rock-treino", name: "Rock treino", searchTerm: "rock treino", tracks: [], updatedBy: "" },
 ];
 
+const seedTrack = (id: string, title: string, channel: string): MusicTrack => ({
+  id, title, channel, thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+});
+
+/**
+ * Playlists prontas dos estilos que tocam muito na academia, já cheias de
+ * músicas de verdade. Entram uma vez só, para todo mundo (professor e
+ * administrador): depois ele inclui, exclui música, renomeia ou exclui a
+ * playlist inteira — excluída não volta sozinha (o diário guarda a
+ * exclusão e a recepção registra a entrada das prontas uma única vez).
+ */
+export const SEED_PLAYLISTS: GymPlaylist[] = [
+  {
+    id: "rock-pesado-metal",
+    name: "Rock pesado / Metal",
+    searchTerm: "metal treino pesado playlist",
+    updatedBy: "",
+    tracks: [
+      seedTrack("CD-E-LDc384", "Metallica - Enter Sandman", "Metallica"),
+      seedTrack("v2AC41dglnM", "AC/DC - Thunderstruck", "AC/DC"),
+      seedTrack("pAgnJDJN4VA", "AC/DC - Back In Black", "AC/DC"),
+      seedTrack("1w7OgIMMRc4", "Guns N' Roses - Sweet Child O' Mine", "Guns N' Roses"),
+      seedTrack("eVTXPUF4Oz4", "Linkin Park - In The End", "Linkin Park"),
+      seedTrack("kXYiU_JCYtU", "Linkin Park - Numb", "Linkin Park"),
+      seedTrack("5abamRO41fE", "Slipknot - Psychosocial", "Slipknot"),
+      seedTrack("W3q8Od5qJio", "Rammstein - Du Hast", "Rammstein"),
+      seedTrack("AkFqg5wAuFk", "Pantera - Walk", "Pantera"),
+      seedTrack("09LTT0xwdfw", "Disturbed - Down With The Sickness", "Disturbed"),
+      seedTrack("CSvFpBOe8eY", "System Of A Down - Chop Suey!", "System Of A Down"),
+      seedTrack("jRGrNDV2mKc", "Korn - Freak On A Leash", "Korn"),
+      seedTrack("bWXazVeyZTM", "Rage Against The Machine - Killing In The Name", "Rage Against The Machine"),
+      seedTrack("0qanF-91aJo", "Black Sabbath - Paranoid", "Black Sabbath"),
+      seedTrack("2G5rfPISIwo", "Iron Maiden - The Trooper", "Iron Maiden"),
+      seedTrack("F_6IjeprfEs", "Sepultura - Roots Bloody Roots", "Sepultura"),
+    ],
+  },
+  {
+    id: "rock-classico",
+    name: "Rock clássico",
+    searchTerm: "rock clássico playlist",
+    updatedBy: "",
+    tracks: [
+      seedTrack("fJ9rUzIMcZQ", "Queen - Bohemian Rhapsody", "Queen"),
+      seedTrack("QkF3oxziUI4", "Led Zeppelin - Stairway To Heaven", "Led Zeppelin"),
+      seedTrack("YR5ApYxkU-U", "Pink Floyd - Another Brick In The Wall", "Pink Floyd"),
+      seedTrack("EqPtz5qN7HM", "Eagles - Hotel California", "Eagles"),
+      seedTrack("zUwEIt9ez7M", "Deep Purple - Smoke On The Water", "Deep Purple"),
+      seedTrack("nrIPxlFzDi0", "The Rolling Stones - (I Can't Get No) Satisfaction", "The Rolling Stones"),
+      seedTrack("45cYwDMibGo", "The Beatles - Come Together", "The Beatles"),
+      seedTrack("h0ffIJ7ZO4U", "Dire Straits - Sultans Of Swing", "Dire Straits"),
+      seedTrack("ZWijx_AgPiA", "Creedence Clearwater Revival - Fortunate Son", "Creedence Clearwater Revival"),
+      seedTrack("lDK9QqIzhwk", "Bon Jovi - Livin' On A Prayer", "Bon Jovi"),
+      seedTrack("89dGC8de0CA", "Aerosmith - Dream On", "Aerosmith"),
+      seedTrack("n4RjJKxsamQ", "Scorpions - Wind Of Change", "Scorpions"),
+      seedTrack("ujNeHIo7oTE", "U2 - With Or Without You", "U2"),
+      seedTrack("eFjjO_lhf9c", "Bryan Adams - Summer Of '69", "Bryan Adams"),
+    ],
+  },
+  {
+    id: "hip-hop-rap-maromba",
+    name: "Hip hop / Rap maromba",
+    searchTerm: "rap maromba treino playlist",
+    updatedBy: "",
+    tracks: [
+      seedTrack("_Yhyp-_hX2s", "Eminem - Lose Yourself", "Eminem"),
+      seedTrack("ytQ5CYE1VZw", "Eminem - Till I Collapse", "Eminem"),
+      seedTrack("VDvr08sCPOc", "Fort Minor - Remember The Name", "Fort Minor"),
+      seedTrack("fGx6K90TmCI", "DMX - X Gon' Give It To Ya", "DMX"),
+      seedTrack("5qm8PH4xAss", "50 Cent - In Da Club", "50 Cent"),
+      seedTrack("PsO6ZnUZI0g", "Kanye West - Stronger", "Kanye West"),
+      seedTrack("tvTRZJ-4EyI", "Kendrick Lamar - HUMBLE.", "Kendrick Lamar"),
+      seedTrack("xpVfcZ0ZcFM", "Drake - God's Plan", "Drake"),
+      seedTrack("6ONRf7h3Mdk", "Travis Scott - SICKO MODE", "Travis Scott"),
+      seedTrack("2zNSgSzhBfM", "Macklemore & Ryan Lewis - Can't Hold Us", "Macklemore"),
+      seedTrack("gG_dA32oH44", "Jay-Z & Kanye West - Ni**as In Paris", "Jay-Z"),
+      seedTrack("5wBTdfAkqGU", "2Pac - California Love", "2Pac"),
+      seedTrack("_JZom_gVfuw", "The Notorious B.I.G. - Juicy", "The Notorious B.I.G."),
+      seedTrack("GtUVQei3nX4", "Snoop Dogg - Drop It Like It's Hot", "Snoop Dogg"),
+    ],
+  },
+  {
+    id: "eletronico-treino",
+    name: "Eletrônico",
+    searchTerm: "eletrônico treino academia playlist",
+    updatedBy: "",
+    tracks: [
+      seedTrack("JRfuAukYTKg", "David Guetta - Titanium ft. Sia", "David Guetta"),
+      seedTrack("ebXbLfLACGM", "Calvin Harris - Summer", "Calvin Harris"),
+      seedTrack("IcrbM1l_BoI", "Avicii - Wake Me Up", "Avicii"),
+      seedTrack("_ovdm2yX4bM", "Avicii - Levels", "Avicii"),
+      seedTrack("gCYcHz2k5x0", "Martin Garrix - Animals", "Martin Garrix"),
+      seedTrack("60ItHLz5WEA", "Alan Walker - Faded", "Alan Walker"),
+      seedTrack("ALZHF5UqnU4", "Marshmello - Alone", "Marshmello"),
+      seedTrack("YJVmu6yttiw", "Skrillex - Bangarang", "Skrillex"),
+      seedTrack("5NV6Rdv1a3I", "Daft Punk - Get Lucky", "Daft Punk"),
+      seedTrack("1y6smkh6c-0", "Swedish House Mafia - Don't You Worry Child", "Swedish House Mafia"),
+      seedTrack("r7qovpFAGrQ", "Alok, Bruno Martini - Hear Me Now", "Alok"),
+      seedTrack("IxxstCcJlsc", "Zedd - Clarity ft. Foxes", "Zedd"),
+      seedTrack("9Sc-ir2UwGU", "Kygo - Firestone", "Kygo"),
+    ],
+  },
+];
+
+export const SEED_PLAYLIST_IDS = new Set(SEED_PLAYLISTS.map((p) => p.id));
+
+const clonePlaylist = (p: GymPlaylist): GymPlaylist => ({ ...p, tracks: [...p.tracks] });
+
+/**
+ * Completa a lista com as playlists prontas que ainda faltam, sem
+ * duplicar e sem ressuscitar playlist pronta que ele excluiu.
+ */
+export function mergeSeedPlaylists(
+  playlists: GymPlaylist[],
+  deletedIds: ReadonlySet<string> = new Set(),
+): GymPlaylist[] {
+  const missing = SEED_PLAYLISTS.filter(
+    (seed) => !deletedIds.has(seed.id) && !playlists.some((p) => p.id === seed.id),
+  );
+  return missing.length ? [...playlists, ...missing.map(clonePlaylist)] : playlists;
+}
+
+/** Se a playlist é uma das prontas e ainda não está na lista, ela entra. */
+function materializeSeed(playlists: GymPlaylist[], playlistId: string): GymPlaylist[] {
+  if (playlists.some((p) => p.id === playlistId)) return playlists;
+  const seed = SEED_PLAYLISTS.find((p) => p.id === playlistId);
+  return seed ? [...playlists, clonePlaylist(seed)] : playlists;
+}
+
+/** Renomeia a playlist. Vale para todo mundo; nome repetido não entra. */
+export function renamePlaylist(
+  playlists: GymPlaylist[],
+  playlistId: string,
+  name: string,
+  by: string,
+): GymPlaylist[] {
+  const clean = name.trim();
+  if (clean.length < 2) return playlists;
+  if (
+    playlists.some(
+      (p) => p.id !== playlistId && p.name.toLowerCase() === clean.toLowerCase(),
+    )
+  ) {
+    return playlists;
+  }
+  return playlists.map((p) =>
+    p.id === playlistId ? { ...p, name: clean, updatedBy: by } : p,
+  );
+}
+
+/** Ordem aleatória das músicas (cópia embaralhada, sem repetir). */
+export function shuffleTracks(
+  tracks: MusicTrack[],
+  random: () => number = Math.random,
+): MusicTrack[] {
+  const shuffled = [...tracks];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  // Com mais de uma música, aleatório não pode sair igualzinho à sequência.
+  if (
+    shuffled.length > 1 &&
+    shuffled.every((track, i) => track.id === tracks[i].id)
+  ) {
+    [shuffled[0], shuffled[1]] = [shuffled[1], shuffled[0]];
+  }
+  return shuffled;
+}
+
 export function ensurePlaylists(state: MusicState): MusicState {
   if (Array.isArray(state.playlists) && state.playlists.length > 0) {
     return {
@@ -173,7 +342,9 @@ export type PlaylistOp =
   | { v: 1; id: string; at: number; by: string; kind: "add"; playlistId: string; track: MusicTrack }
   | { v: 1; id: string; at: number; by: string; kind: "remove"; playlistId: string; trackId: string }
   | { v: 1; id: string; at: number; by: string; kind: "delete"; playlistId: string }
-  | { v: 1; id: string; at: number; by: string; kind: "fill"; playlistId: string; tracks: MusicTrack[] };
+  | { v: 1; id: string; at: number; by: string; kind: "fill"; playlistId: string; tracks: MusicTrack[] }
+  | { v: 1; id: string; at: number; by: string; kind: "rename"; playlistId: string; name: string }
+  | { v: 1; id: string; at: number; by: string; kind: "seed"; playlists: GymPlaylist[] };
 
 export interface PlaylistsSnapshot {
   playlists: GymPlaylist[];
@@ -227,12 +398,16 @@ export function applyPlaylistOp(current: PlaylistsSnapshot, op: PlaylistOp): Pla
       };
     case "add":
       return {
-        playlists: addTrackToPlaylist(current.playlists, op.playlistId, op.track, op.by),
+        playlists: addTrackToPlaylist(
+          materializeSeed(current.playlists, op.playlistId), op.playlistId, op.track, op.by,
+        ),
         playlistsInitialized: true,
       };
     case "remove":
       return {
-        playlists: removeTrackFromPlaylist(current.playlists, op.playlistId, op.trackId, op.by),
+        playlists: removeTrackFromPlaylist(
+          materializeSeed(current.playlists, op.playlistId), op.playlistId, op.trackId, op.by,
+        ),
         playlistsInitialized: true,
       };
     case "delete":
@@ -243,17 +418,38 @@ export function applyPlaylistOp(current: PlaylistsSnapshot, op: PlaylistOp): Pla
     case "fill": {
       // Primeira vez que a playlist toca: a busca enche e fica guardada.
       // Se já tem música, só completa com as que faltam, sem duplicar.
-      if (!current.playlists.some((p) => p.id === op.playlistId)) {
+      const withSeed = materializeSeed(current.playlists, op.playlistId);
+      if (!withSeed.some((p) => p.id === op.playlistId)) {
         return { ...current, playlistsInitialized: true };
       }
       return {
-        playlists: current.playlists.map((p) => {
+        playlists: withSeed.map((p) => {
           if (p.id !== op.playlistId) return p;
           const missing = op.tracks.filter((t) => !p.tracks.some((x) => x.id === t.id));
           return missing.length
             ? { ...p, tracks: [...p.tracks, ...missing], updatedBy: op.by }
             : p;
         }),
+        playlistsInitialized: true,
+      };
+    }
+    case "rename":
+      return {
+        playlists: renamePlaylist(
+          materializeSeed(current.playlists, op.playlistId), op.playlistId, op.name, op.by,
+        ),
+        playlistsInitialized: true,
+      };
+    case "seed": {
+      // Entrada das playlists prontas, uma vez só: só completa as que
+      // faltam, sem duplicar e sem mexer nas que já existem.
+      const missing = (Array.isArray(op.playlists) ? op.playlists : []).filter(
+        (seed) => !current.playlists.some((p) => p.id === seed.id),
+      );
+      return {
+        playlists: missing.length
+          ? [...current.playlists, ...missing.map(clonePlaylist)]
+          : current.playlists,
         playlistsInitialized: true,
       };
     }
@@ -273,8 +469,12 @@ export function reconstructPlaylists(ops: PlaylistOp[]): PlaylistsSnapshot & { h
     playlistsInitialized: true,
   };
   let hasSnapshot = false;
+  let hasSeedOp = false;
+  const deletedIds = new Set<string>();
   for (const op of ops) {
     if (op.kind === "snapshot") hasSnapshot = true;
+    if (op.kind === "seed") hasSeedOp = true;
+    if (op.kind === "delete") deletedIds.add(op.playlistId);
     current = applyPlaylistOp(current, op);
     // Foto vazia sem inicializar = ainda não existia nada: valem as padrão.
     if (op.kind === "snapshot" && current.playlists.length === 0 && !current.playlistsInitialized) {
@@ -283,6 +483,16 @@ export function reconstructPlaylists(ops: PlaylistOp[]): PlaylistsSnapshot & { h
         playlistsInitialized: true,
       };
     }
+  }
+  // Playlists prontas dos estilos da academia aparecem para todo mundo,
+  // mesmo antes de a recepção registrar a entrada delas. Depois que a
+  // recepção registra (op "seed"), o diário manda: excluída não volta.
+  if (!hasSeedOp) {
+    current = {
+      ...current,
+      playlists: mergeSeedPlaylists(current.playlists, deletedIds),
+      playlistsInitialized: true,
+    };
   }
   return { ...current, hasSnapshot };
 }
@@ -308,5 +518,11 @@ export function playlistOpReflected(playlists: GymPlaylist[], op: PlaylistOp): b
       const playlist = playlists.find((p) => p.id === op.playlistId);
       return !playlist || op.tracks.every((t) => playlist.tracks.some((x) => x.id === t.id));
     }
+    case "rename": {
+      const playlist = playlists.find((p) => p.id === op.playlistId);
+      return !playlist || playlist.name === op.name.trim();
+    }
+    case "seed":
+      return op.playlists.every((seed) => playlists.some((p) => p.id === seed.id));
   }
 }

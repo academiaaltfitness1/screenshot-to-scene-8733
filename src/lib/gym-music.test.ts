@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_PLAYLISTS,
+  SEED_PLAYLISTS,
   addTrackToPlaylist,
   applyPlaylistOp,
   createPlaylist,
@@ -12,6 +13,8 @@ import {
   reconstructPlaylists,
   removeFromQueue,
   removeTrackFromPlaylist,
+  renamePlaylist,
+  shuffleTracks,
   upcomingQueue,
   type MusicState,
   type MusicTrack,
@@ -117,7 +120,9 @@ describe("playlist sem recepção conectada (diário no banco)", () => {
       op({ kind: "delete", playlistId: "funk-treino" }),
     ];
     const rebuilt = reconstructPlaylists(ops);
-    expect(rebuilt.playlists.map((p) => p.id)).toEqual(["treino-academia", "rock-treino"]);
+    expect(rebuilt.playlists.map((p) => p.id)).toEqual([
+      "treino-academia", "rock-treino", ...SEED_PLAYLISTS.map((p) => p.id),
+    ]);
     // Recepção abre, aplica e guarda a foto: continua sem sertanejo/funk.
     const withSnapshot = reconstructPlaylists([
       ...ops,
@@ -128,7 +133,9 @@ describe("playlist sem recepção conectada (diário no banco)", () => {
       }),
     ]);
     expect(withSnapshot.hasSnapshot).toBe(true);
-    expect(withSnapshot.playlists.map((p) => p.id)).toEqual(["treino-academia", "rock-treino"]);
+    expect(withSnapshot.playlists.map((p) => p.id)).toEqual([
+      "treino-academia", "rock-treino", ...SEED_PLAYLISTS.map((p) => p.id),
+    ]);
   });
 
   it("aplicar a mesma alteração duas vezes não duplica", () => {
@@ -159,5 +166,72 @@ describe("playlist sem recepção conectada (diário no banco)", () => {
     expect(body.startsWith("[[ALT_MSG:admin]]")).toBe(true);
     expect(parsePlaylistOp(body)).toEqual(original);
     expect(parsePlaylistOp("comunicado comum")).toBeNull();
+  });
+
+  it("playlists prontas dos estilos da academia vêm cheias de músicas", () => {
+    expect(SEED_PLAYLISTS.map((p) => p.name)).toEqual([
+      "Rock pesado / Metal",
+      "Rock clássico",
+      "Hip hop / Rap maromba",
+      "Eletrônico",
+    ]);
+    for (const playlist of SEED_PLAYLISTS) {
+      expect(playlist.tracks.length).toBeGreaterThanOrEqual(12);
+      expect(new Set(playlist.tracks.map((t) => t.id)).size).toBe(playlist.tracks.length);
+      for (const music of playlist.tracks) {
+        expect(music.id).toMatch(/^[\w-]{11}$/);
+        expect(music.thumb).toContain(music.id);
+      }
+    }
+    // Aparecem para todo mundo mesmo sem a recepção ter registrado ainda.
+    const rebuilt = reconstructPlaylists([]);
+    for (const seed of SEED_PLAYLISTS) {
+      expect(rebuilt.playlists.find((p) => p.id === seed.id)!.tracks.length)
+        .toBe(seed.tracks.length);
+    }
+  });
+
+  it("playlist pronta excluída não volta, nem depois do registro da recepção", () => {
+    const deleted = reconstructPlaylists([
+      op({ kind: "delete", playlistId: "rock-pesado-metal" }),
+    ]);
+    expect(deleted.playlists.some((p) => p.id === "rock-pesado-metal")).toBe(false);
+    // Recepção registra a entrada das prontas (sem a excluída) e a foto:
+    // continua excluída, as outras prontas ficam.
+    const seeded = reconstructPlaylists([
+      op({ kind: "delete", playlistId: "rock-pesado-metal" }),
+      op({
+        kind: "seed",
+        playlists: SEED_PLAYLISTS.filter((p) => p.id !== "rock-pesado-metal"),
+      }),
+      op({ kind: "snapshot", playlists: deleted.playlists, playlistsInitialized: true }),
+      op({ kind: "delete", playlistId: "eletronico-treino" }),
+    ]);
+    expect(seeded.playlists.some((p) => p.id === "rock-pesado-metal")).toBe(false);
+    expect(seeded.playlists.some((p) => p.id === "eletronico-treino")).toBe(false);
+    expect(seeded.playlists.some((p) => p.id === "rock-classico")).toBe(true);
+  });
+
+  it("adicionar e renomear playlist pronta pelo celular entra no diário", () => {
+    const rebuilt = reconstructPlaylists([
+      op({ kind: "add", playlistId: "rock-classico", track: track("nova") }),
+      op({ kind: "rename", playlistId: "rock-classico", name: "Rock da manhã" }),
+      op({ kind: "remove", playlistId: "rock-classico", trackId: "fJ9rUzIMcZQ" }),
+    ]);
+    const playlist = rebuilt.playlists.find((p) => p.id === "rock-classico")!;
+    expect(playlist.name).toBe("Rock da manhã");
+    expect(playlist.tracks.some((t) => t.id === "nova")).toBe(true);
+    expect(playlist.tracks.some((t) => t.id === "fJ9rUzIMcZQ")).toBe(false);
+    // Renomear para nome já usado não entra.
+    const renamed = renamePlaylist(rebuilt.playlists, "rock-classico", "Eletrônico", "Professor");
+    expect(renamed.find((p) => p.id === "rock-classico")!.name).toBe("Rock da manhã");
+  });
+
+  it("aleatório embaralha sem perder nem repetir música", () => {
+    const tracks = [track("a"), track("b"), track("c"), track("d"), track("e")];
+    const shuffled = shuffleTracks(tracks, () => 0);
+    expect(shuffled.map((t) => t.id).sort()).toEqual(["a", "b", "c", "d", "e"]);
+    expect(shuffled.map((t) => t.id)).not.toEqual(["a", "b", "c", "d", "e"]);
+    expect(tracks.map((t) => t.id)).toEqual(["a", "b", "c", "d", "e"]);
   });
 });
