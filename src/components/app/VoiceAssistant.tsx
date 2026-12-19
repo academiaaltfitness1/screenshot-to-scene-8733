@@ -174,11 +174,23 @@ export function VoiceAssistant({ open, onClose }: { open: boolean; onClose: () =
       const message = (event as CustomEvent<{ message?: string }>).detail?.message;
       if (message) setStatus(message);
     };
+    // Cadastro de aluno aberto (por voz, pelo botão ou espelhado): a fala
+    // vai para o formulário, um caminho só escrevendo nos campos. Antes,
+    // aberto pelo botão, a barrinha seguia em modo geral e escrevia por
+    // cima pelo caminho genérico — trocar de campo apagava o anterior.
+    const onFormOpen = () => setMode("cadastro");
+    const onFormClosed = () => {
+      if (modeRef.current === "cadastro") setMode("geral");
+    };
     window.addEventListener("alt-voice-student-form-result", onResult);
     window.addEventListener("alt-voice-status", onStatus);
+    window.addEventListener("alt-voice-student-form-open", onFormOpen);
+    window.addEventListener("alt-voice-student-form-closed", onFormClosed);
     return () => {
       window.removeEventListener("alt-voice-student-form-result", onResult);
       window.removeEventListener("alt-voice-status", onStatus);
+      window.removeEventListener("alt-voice-student-form-open", onFormOpen);
+      window.removeEventListener("alt-voice-student-form-closed", onFormClosed);
     };
   }, []);
 

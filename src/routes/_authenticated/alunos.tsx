@@ -441,18 +441,9 @@ function AlunosPage() {
             </div>
             <p className="mt-1.5 text-center text-[11px] text-muted-foreground">{filtered.length} aluno(s) na lista</p>
           </div>
+          {/* Cadastrar e Cadastrar por voz moram só no cabeçalho, em cima;
+              repetir aqui embaixo confundia (foto dele no celular). */}
           <div className="grid grid-cols-2 gap-1.5 [&_button]:h-9 [&_button]:text-[13px]">
-            {!professor && <Button size="sm" variant="accent" onClick={() => setEditing({ ...EMPTY })}><Plus /> Cadastrar</Button>}
-            {!professor && (
-              <span className="col-span-2">
-                <VoiceAgentButton
-                  label="Cadastrar aluno por voz"
-                  hint="Cadastro aberto. Fale nome, rua, número, bairro, cidade e WhatsApp — vai escrevendo na tela. Diga “pode salvar” ou “pode cancelar”."
-                  {...voiceFormProps}
-                  className="min-h-9 w-full px-3 py-1"
-                />
-              </span>
-            )}
             <Button size="sm" variant="outline" disabled={!selected} onClick={() => selected && setEditing(selected as Student)}><Pencil /> Alterar</Button>
             {!professor && <Button size="sm" variant="outline" disabled={!selected || selected.status === "inativo"} onClick={() => selected?.id && confirm(`Excluir ${selected.name} da lista ativa? O cadastro fica inativo e o histórico é preservado.`) && excluir.mutate(selected.id)}><Trash2 /> Excluir</Button>}
             <Button size="sm" variant="outline" onClick={() => navigate({ to: "/painel" })}>Fechar</Button>
@@ -659,68 +650,79 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       voiceFieldRef.current = lastField;
       setVoiceField(lastField);
     }
-    setF((prev) => {
-      const next: Partial<Student> = { ...prev };
-      if (draft.name) {
-        // Correção de um nome só ("escreve Jefferson com J") troca o primeiro
-        // nome e mantém o sobrenome que já estava na tela.
-        const current = (prev.name ?? "").trim().split(/\s+/).filter(Boolean);
-        next.name = correction && draft.name.trim().split(/\s+/).length === 1 && current.length > 1
-          ? [draft.name.trim(), ...current.slice(1)].join(" ")
-          : draft.name;
-      }
-      if (draft.cpf) next.cpf = draft.cpf;
-      if (draft.whatsapp) next.whatsapp = draft.whatsapp;
-      if (draft.email) next.email = draft.email;
-      if (draft.birth_date) next.birth_date = draft.birth_date;
-      if (draft.gender) next.gender = draft.gender;
-      if (draft.status) next.status = draft.status;
-      if (draft.notes) next.notes = draft.notes;
-      if (draft.medical_notes) next.medical_notes = draft.medical_notes;
-      const parts = voicePartsRef.current;
-      if (draft.street) parts.street = draft.street;
-      if (draft.number) parts.number = draft.number;
-      if (draft.district) parts.district = draft.district;
-      if (draft.city) parts.city = draft.city;
-      if (draft.state) parts.state = draft.state;
-      if (draft.zip) parts.zip = draft.zip;
-      const address = composeVoiceAddress(parts);
-      if (address) next.address = address;
-      else if (draft.address) next.address = draft.address;
-      // Campos da ficha visíveis na tela acompanham a fala na hora.
-      setFicha((prev) => {
-        const fromAddress = !address && draft.address
-          ? parseStudentFicha(draft.address, null)
-          : null;
-        return {
-          ...prev,
-          ...(fromAddress ?? {}),
-          rg: draft.rg ?? prev.rg,
-          reference: draft.reference ?? prev.reference,
-          street: draft.street ?? fromAddress?.street ?? prev.street,
-          number: draft.number ?? fromAddress?.number ?? prev.number,
-          district: draft.district ?? fromAddress?.district ?? prev.district,
-          city: draft.city ?? fromAddress?.city ?? prev.city,
-          state: draft.state ?? fromAddress?.state ?? prev.state,
-          zip: draft.zip ?? fromAddress?.zip ?? prev.zip,
-        };
-      });
-      if (draft.rg || draft.reference) {
-        let notes = (prev.notes ?? "")
-          .replace(/RG: [^·]+/g, "")
-          .replace(/Ponto de referência: [^·]+/g, "")
-          .replace(/\s*·\s*/g, " · ")
-          .replace(/^\s*·\s*|\s*·\s*$/g, "")
-          .trim();
-        const extra = [
-          draft.rg ? `RG: ${draft.rg}` : "",
-          draft.reference ? `Ponto de referência: ${draft.reference}` : "",
-        ].filter(Boolean).join(" · ");
-        notes = [notes, extra].filter(Boolean).join(" · ");
-        next.notes = notes || null;
-      }
-      return next;
-    });
+    // Mescla a partir do estado ATUAL (refs), fora de qualquer atualizador:
+    // antes o setFicha rodava dentro do atualizador do setF e uma cópia
+    // velha da ficha podia apagar o campo já ditado ao trocar de campo
+    // (ditou o RG em pedaços, falou "CPF" e o RG sumiu). Aplicar um campo
+    // NUNCA limpa outro: o que já foi escrito fica salvo na tela.
+    const prev = fRef.current;
+    const prevFicha = fichaRef.current;
+    const next: Partial<Student> = { ...prev };
+    if (draft.name) {
+      // Correção de um nome só ("escreve Jefferson com J") troca o primeiro
+      // nome e mantém o sobrenome que já estava na tela.
+      const current = (prev.name ?? "").trim().split(/\s+/).filter(Boolean);
+      next.name = correction && draft.name.trim().split(/\s+/).length === 1 && current.length > 1
+        ? [draft.name.trim(), ...current.slice(1)].join(" ")
+        : draft.name;
+    }
+    if (draft.cpf) next.cpf = draft.cpf;
+    if (draft.whatsapp) next.whatsapp = draft.whatsapp;
+    if (draft.email) next.email = draft.email;
+    if (draft.birth_date) next.birth_date = draft.birth_date;
+    if (draft.gender) next.gender = draft.gender;
+    if (draft.status) next.status = draft.status;
+    if (draft.notes) next.notes = draft.notes;
+    if (draft.medical_notes) next.medical_notes = draft.medical_notes;
+    const parts = voicePartsRef.current;
+    if (draft.street) parts.street = draft.street;
+    if (draft.number) parts.number = draft.number;
+    if (draft.district) parts.district = draft.district;
+    if (draft.city) parts.city = draft.city;
+    if (draft.state) parts.state = draft.state;
+    if (draft.zip) parts.zip = draft.zip;
+    const address = composeVoiceAddress(parts);
+    if (address) next.address = address;
+    else if (draft.address) next.address = draft.address;
+    // Campos da ficha visíveis na tela acompanham a fala na hora, sem
+    // apagar os que já estavam preenchidos.
+    const fromAddress = !address && draft.address
+      ? parseStudentFicha(draft.address, null)
+      : null;
+    const nextFicha: StudentFichaParts = {
+      ...prevFicha,
+      ...(fromAddress ?? {}),
+      rg: draft.rg ?? prevFicha.rg,
+      reference: draft.reference ?? prevFicha.reference,
+      street: draft.street ?? fromAddress?.street ?? prevFicha.street,
+      number: draft.number ?? fromAddress?.number ?? prevFicha.number,
+      district: draft.district ?? fromAddress?.district ?? prevFicha.district,
+      city: draft.city ?? fromAddress?.city ?? prevFicha.city,
+      state: draft.state ?? fromAddress?.state ?? prevFicha.state,
+      zip: draft.zip ?? fromAddress?.zip ?? prevFicha.zip,
+    };
+    if (draft.rg || draft.reference) {
+      let notes = (next.notes ?? prev.notes ?? "")
+        .replace(/RG: [^·]+/g, "")
+        .replace(/Ponto de referência: [^·]+/g, "")
+        .replace(/\s*·\s*/g, " · ")
+        .replace(/^\s*·\s*|\s*·\s*$/g, "")
+        .trim();
+      // RG e referência já ditados continuam nas observações mesmo quando
+      // só um dos dois entra agora.
+      const extra = [
+        nextFicha.rg ? `RG: ${nextFicha.rg}` : "",
+        nextFicha.reference ? `Ponto de referência: ${nextFicha.reference}` : "",
+      ].filter(Boolean).join(" · ");
+      notes = [notes, extra].filter(Boolean).join(" · ");
+      next.notes = notes || null;
+    }
+    // Refs atualizadas na hora: o próximo pedaço/campo falado já enxerga
+    // o que acabou de entrar, sem esperar a tela redesenhar.
+    fRef.current = next;
+    fichaRef.current = nextFicha;
+    setF(next);
+    setFicha(nextFicha);
     return filled;
   }
 
@@ -1043,6 +1045,16 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
     };
     window.addEventListener("alt-voice-student-form", onVoice);
     return () => window.removeEventListener("alt-voice-student-form", onVoice);
+  }, []);
+
+  // Cadastro aberto manda na voz: a barrinha geral passa a falar com este
+  // formulário (modo cadastro), sem o caminho genérico escrever por cima
+  // nos campos ao mesmo tempo. Fechou, a barrinha volta ao modo geral.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("alt-voice-student-form-open"));
+    return () => {
+      window.dispatchEvent(new CustomEvent("alt-voice-student-form-closed"));
+    };
   }, []);
 
   async function uploadPhoto(file: File) {
