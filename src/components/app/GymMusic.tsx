@@ -1867,11 +1867,6 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             <Smartphone size={15} /> No celular
           </button>
         </div>
-        <p className="mt-1 text-xs text-zinc-400">
-          {destino === "academia"
-            ? "Tocar, pausar, pular e volume comandam o alto-falante da academia."
-            : "Tocar aqui não para a academia: ouve outra música neste celular."}
-        </p>
       </div>
 
       {/* Player deste celular: só aparece quando toca aqui, separado da
@@ -2011,11 +2006,6 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             </span>
           </div>
 
-          <p className="text-[11px] leading-snug text-zinc-400">
-            O volume agora sai mais alto nas posições reduzidas, com folga até o 100%.
-            O 100% é o máximo do player do YouTube; para mais alto que isso, aumente o
-            volume do Windows/amplificador da recepção.
-          </p>
           {destino === "academia" && isReception && !state?.enabled && (
             <button onClick={() => void enableHere()}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-2.5 text-sm font-black text-black">

@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  ArrowLeft, BadgeCheck, Bell, CalendarClock, ClipboardList, Dumbbell, Home, LayoutGrid,
+  ArrowLeft, BadgeCheck, Bell, CalendarClock, ChevronDown, ClipboardList, Dumbbell, Home, LayoutGrid,
   Loader2, LogOut, MessageCircle, Music, Ruler, Save, Search,
   Trash2, Unlock, UserRound, Users,
 } from "lucide-react";
@@ -164,7 +164,7 @@ function ProfessorLogin({ onSignedIn }: { onSignedIn: () => void }) {
                 <span className="block truncate text-lg font-black leading-tight">{selected.full_name}</span>
                 <span className="block text-xs capitalize text-zinc-400">{selected.cargo}</span>
               </span>
-              <button type="button" aria-label="Voltar aos nomes" className="flex shrink-0 items-center gap-1 rounded-lg border border-white/15 px-2.5 py-2 text-sm font-bold text-[#facc15]" onClick={() => setSelected(null)}><ArrowLeft size={16} /> Voltar</button>
+              <button type="button" aria-label="Voltar aos nomes" className="flex shrink-0 items-center gap-1 rounded-lg border border-white/15 px-2 py-1.5 text-sm font-bold text-[#facc15]" onClick={() => setSelected(null)}><ArrowLeft size={16} /> Voltar</button>
             </p>
             <input type="password" inputMode="numeric" autoFocus required maxLength={6} value={password}
               onChange={(e) => setPassword(e.target.value.replace(/\D/g, ""))}
@@ -376,25 +376,25 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
 
   return (
     <main className="min-h-screen bg-[#080808] pb-20 text-white">
-      <header className="bg-[#111] px-4 pb-3 pt-3">
+      <header className="bg-[#111] px-3 py-2">
         <div className="mx-auto flex max-w-3xl items-center gap-3">
           <button aria-label={tab === "hoje" ? "Sair" : "Voltar para a tela Hoje"}
             onClick={() => { if (tab !== "hoje") { setSelectedStudent(null); setTab("hoje"); } else onLogout(); }}
             className="flex shrink-0 items-center gap-1 rounded-lg border border-white/15 px-2.5 py-2 text-sm font-bold text-[#facc15]">
             <ArrowLeft size={18} /> {tab === "hoje" ? "Sair" : "Voltar"}
           </button>
-          <img src={shark} alt="Mascote ALT FITNESS" className="h-11 w-11 object-contain" />
+          <img src={shark} alt="Mascote ALT FITNESS" className="h-9 w-9 object-contain" />
           <div className="min-w-0">
             <p className="truncate text-base font-black leading-tight">{me.name}</p>
             <p className="text-xs text-zinc-400">ALT PROFESSOR · {me.cargo || "Professor"}</p>
           </div>
-          <button onClick={onLogout} className="ml-auto flex items-center gap-1 rounded-lg border border-white/15 px-3 py-2 text-sm font-bold">
+          <button onClick={onLogout} className="ml-auto flex items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1.5 text-sm font-bold">
             <LogOut size={16} /> Sair
           </button>
         </div>
       </header>
 
-      <div className="mx-auto max-w-3xl space-y-3 px-3 py-3">
+      <div className="mx-auto max-w-3xl space-y-2 px-3 py-2">
         {tab === "hoje" && (
           <HojeTab
             me={me} todayClasses={todayClasses} classes={classes}
@@ -427,7 +427,7 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
         <div className="mx-auto grid max-w-3xl grid-cols-5">
           {tabs.map(({ id, label, icon: Icon }) => (
             <button key={id} onClick={() => setTab(id)}
-              className={"relative flex flex-col items-center gap-1 py-3 text-[11px] font-bold " + (tab === id ? "text-[#facc15]" : "text-zinc-400")}>
+              className={"relative flex flex-col items-center gap-0.5 py-2 text-[11px] font-bold " + (tab === id ? "text-[#facc15]" : "text-zinc-400")}>
               <Icon size={21} />{label}
               {id === "hoje" && hojeBadge > 0 && (
                 <span className="absolute right-3 top-1 rounded-full bg-red-500 px-1.5 text-[10px] font-black text-white">{hojeBadge}</span>
@@ -524,8 +524,28 @@ function ChangeRequestConversation({ me, request, studentName }: any) {
   );
 }
 
+
+function HojeButton({ icon: Icon, label, hint, badge, open, onClick }: any) {
+  return (
+    <button onClick={onClick} aria-expanded={open}
+      className={"flex items-center gap-2 rounded-xl border p-2.5 text-left " +
+        (open ? "border-[#facc15] bg-[#facc15]/10" : "border-white/10 bg-[#151515]")}>
+      <Icon className="shrink-0 text-[#facc15]" size={19} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-black leading-tight">{label}</span>
+        {hint ? <span className="block truncate text-[11px] text-zinc-400">{hint}</span> : null}
+      </span>
+      {badge > 0 && <span className="shrink-0 rounded-full bg-red-500 px-1.5 text-[11px] font-black text-white">{badge}</span>}
+      <ChevronDown size={16} className={"shrink-0 text-zinc-400 transition-transform " + (open ? "rotate-180" : "")} />
+    </button>
+  );
+}
+
 function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, avisos, recados, onOpenStudent, onGoAulas }: any) {
   const [releasing, setReleasing] = useState(false);
+  // Uma coisa aberta por vez: o principal fica numa tela, sem rolar.
+  const [open, setOpen] = useState<string | null>(null);
+  const toggle = (id: string) => setOpen((cur) => (cur === id ? null : id));
   async function release() {
     setReleasing(true);
     try {
@@ -568,18 +588,32 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
     <>
       {/* O que mais usa, tudo na primeira tela, sem rolar: check-ins
           compactos lado a lado e LIBERAR CATRACA logo abaixo. */}
-      <Card title="Check-ins e catraca" icon={BadgeCheck}>
+      <section className="rounded-xl border border-white/10 bg-[#151515] p-2.5">
+        <h2 className="mb-1.5 flex items-center gap-1.5 text-sm font-extrabold"><BadgeCheck className="text-[#facc15]" size={16} /> Check-ins</h2>
         <PartnerCheckins validatorName={me.name} compact />
         <button onClick={() => void release()} disabled={releasing}
-          className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-3.5 text-base font-black text-black disabled:opacity-50">
-          {releasing ? <Loader2 className="animate-spin" size={20} /> : <Unlock size={20} />} LIBERAR CATRACA
+          className="mt-1.5 flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-2.5 text-sm font-black text-black disabled:opacity-50">
+          {releasing ? <Loader2 className="animate-spin" size={17} /> : <Unlock size={17} />} LIBERAR CATRACA
         </button>
-      </Card>
+      </section>
 
-      <Card title="Música da academia" icon={Music}>
-        <GymMusicRemote byName={me.name} />
-      </Card>
+      {/* Botões específicos: cada assunto fechado, abre só o tocado. */}
+      <div className="grid grid-cols-2 gap-2">
+        <HojeButton icon={Music} label="Música" hint="tocar e volume" open={open === "musica"} onClick={() => toggle("musica")} />
+        <HojeButton icon={CalendarClock} label="Aulas" hint={todayClasses.length ? `${todayClasses.length} hoje` : `Muay Thai ${muayNext}`} open={open === "aulas"} onClick={() => toggle("aulas")} />
+        <HojeButton icon={Users} label="Na academia" hint={`${nowStudents.length} agora`} open={open === "agora"} onClick={() => toggle("agora")} />
+        <HojeButton icon={Dumbbell} label="Pedidos de treino" hint={changeRequests.length ? "para montar" : "nenhum"} badge={changeRequests.length} open={open === "pedidos"} onClick={() => toggle("pedidos")} />
+        <HojeButton icon={MessageCircle} label="Recados" hint={recados.length ? `${recados.length} da academia` : "nenhum"} open={open === "recados"} onClick={() => toggle("recados")} />
+        <HojeButton icon={Bell} label="Avisos" hint={avisos.length ? `${avisos.length} do seu trabalho` : "em dia"} open={open === "avisos"} onClick={() => toggle("avisos")} />
+      </div>
 
+      {open === "musica" && (
+        <Card title="Música da academia" icon={Music}>
+          <GymMusicRemote byName={me.name} />
+        </Card>
+      )}
+
+      {open === "aulas" && (
       <Card title="Aulas" icon={CalendarClock}>
         {todayClasses.length ? (
           <div className="space-y-2">
@@ -597,9 +631,10 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
           </button>
         )}
       </Card>
+      )}
 
+      {open === "agora" && (
       <Card title={`Na academia agora (${nowStudents.length})`} icon={Users}>
-        <p className="mb-2 text-xs text-zinc-400">Quem entrou e ainda não saiu — para você identificar e chamar pelo nome.</p>
         {nowStudents.length ? (
           <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">{nowStudents.map(({ student, enteredAt }: any) => (
             <StudentRow key={student.id} s={student}
@@ -608,10 +643,11 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
           ))}</div>
         ) : <p className="text-sm text-zinc-400">Ninguém na academia neste momento.</p>}
       </Card>
+      )}
 
-      {changeRequests.length > 0 && (
+      {open === "pedidos" && (changeRequests.length > 0 ? (
         <Card title={`Pedidos de troca de treino (${changeRequests.length})`} icon={Dumbbell}>
-          <p className="mb-2 text-xs text-zinc-400">Alunos que pediram troca de treino pelo aplicativo{me.isAdmin ? ". Você pode montar ou encaminhar para o professor do horário" : " para você montar"}. Responder mantém o pedido pendente (e o número vermelho na casinha) até o treino novo ser montado.</p>
+          <p className="mb-2 text-xs text-zinc-400">Responder não encerra: só montar o treino.</p>
           <div className="space-y-2">{changeRequests.map((r: any) => {
             const parsed = parseWorkoutChangeNote(r.note);
             const student = { id: r.student_id, name: r.students?.name ?? "Aluno", matricula: r.students?.matricula ?? "—", photo_url: r.students?.photo_url ?? null };
@@ -640,9 +676,13 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
             );
           })}</div>
         </Card>
-      )}
+      ) : (
+        <Card title="Pedidos de troca de treino" icon={Dumbbell}>
+          <p className="text-sm text-zinc-400">Nenhum pedido pendente.</p>
+        </Card>
+      ))}
 
-      {recados.length > 0 && (
+      {open === "recados" && (recados.length > 0 ? (
         <Card title="Recados da academia" icon={MessageCircle}>
           <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5">{recados.map((r: any) => (
             <article key={r.id} className="rounded-lg bg-black p-3">
@@ -651,19 +691,21 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, aviso
             </article>
           ))}</div>
         </Card>
-      )}
+      ) : (
+        <Card title="Recados da academia" icon={MessageCircle}>
+          <p className="text-sm text-zinc-400">Nenhum recado.</p>
+        </Card>
+      ))}
 
+      {open === "avisos" && (
       <Card title={`Avisos do seu trabalho (${avisos.length})`} icon={Bell}>
-        <p className="mb-2 text-xs text-zinc-400">
-          Lembretes para você cuidar dos seus alunos: treino vencendo ou ficha antiga,
-          avaliação vencida e aniversariante do dia. Toque no aluno para abrir a ficha dele.
-        </p>
         {avisos.length ? (
           <div className="max-h-80 space-y-1.5 overflow-y-auto pr-0.5">{avisos.map((a: any, i: number) => (
             <StudentRow key={i} s={a.student} hint={a.text} onClick={() => onOpenStudent(a.student)} />
           ))}</div>
         ) : <p className="text-sm text-zinc-400">Nenhum aviso: treinos e avaliações dos seus alunos estão em dia.</p>}
       </Card>
+      )}
     </>
   );
 }
