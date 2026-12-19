@@ -1,0 +1,18 @@
+import { describe, expect, it } from "vitest";
+import { MAX_AUTO_RECOVER, shouldAutoRecover } from "./service-worker";
+import { appServiceWorker } from "./app-identity";
+
+describe("recuperação do aplicativo instalado", () => {
+  it("tenta recuperar sozinho, mas não fica em loop infinito", () => {
+    expect(shouldAutoRecover(0)).toBe(true);
+    expect(shouldAutoRecover(MAX_AUTO_RECOVER - 1)).toBe(true);
+    expect(shouldAutoRecover(MAX_AUTO_RECOVER)).toBe(false);
+    expect(shouldAutoRecover(MAX_AUTO_RECOVER + 5)).toBe(false);
+  });
+
+  it("cache v12 separado por aplicativo", () => {
+    expect(appServiceWorker("aluno").cache).toBe("alt-aluno-v12");
+    expect(appServiceWorker("professor").cache).toBe("alt-professor-v12");
+    expect(appServiceWorker("principal").cache).toBe("alt-principal-v12");
+  });
+});

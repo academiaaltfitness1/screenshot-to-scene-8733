@@ -8,14 +8,14 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { supabaseForApp } from "@/lib/supabase-app";
 import { appFromPathname } from "@/lib/app-identity";
 import { isStaleChunkError } from "@/lib/chunk-error";
-import { registerAppServiceWorker } from "@/lib/service-worker";
+import { recoverInstalledApp, registerAppServiceWorker, shouldAutoRecover } from "@/lib/service-worker";
 import { Toaster } from "@/components/ui/sonner";
 
 function appHomeHref(): string {
@@ -44,61 +44,51 @@ function NotFoundComponent() {
   );
 }
 
-/** Recuperação de verdade do aplicativo instalado: apaga a cópia guardada
- *  DESTE aplicativo (aluno/professor/principal separados), procura a
- *  versão nova e recarrega. Sessão de login não é apagada. */
-async function recoverInstalledApp() {
-  const app = appFromPathname(window.location.pathname);
-  try {
-    if ("caches" in window) {
-      const keys = await caches.keys();
-      await Promise.all(
-        keys
-          .filter((k) => k.startsWith(`alt-${app}-`) || k.startsWith("alt-fitness-"))
-          .map((k) => caches.delete(k)),
-      );
-    }
-    const registration = await navigator.serviceWorker?.getRegistration(
-      app === "principal" ? "/" : `/${app}`,
-    );
-    await registration?.update().catch(() => undefined);
-  } catch { /* recarrega mesmo assim */ }
-  window.location.reload();
-}
-
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
   const staleChunk = isStaleChunkError(error);
   const app = typeof window === "undefined" ? "principal" : appFromPathname(window.location.pathname);
+  const [recovering, setRecovering] = useState(false);
   useEffect(() => {
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
     if (typeof window === "undefined") return;
     // Pedaço antigo depois de publicar, ou qualquer falha abrindo o ALT
-    // Aluno/Professor instalado: recupera sozinho uma vez, limpando a
-    // cópia guardada daquele aplicativo. Sem isso ele ficava preso no
-    // "Tentar novamente" abrindo a mesma cópia quebrada.
+    // Aluno/Professor instalado: recupera sozinho, limpando as cópias
+    // guardadas e desregistrando os service workers. A trava antiga de
+    // 5 minutos deixava a tela presa dizendo "Atualizando…" sem atualizar
+    // nada; agora conta tentativas nesta abertura e, se não resolver,
+    // mostra o erro de verdade em vez de fingir que está atualizando.
     if (!staleChunk && app === "principal") return;
-    const guardKey = `alt-error-recover-${app}`;
+    const guardKey = `alt-error-recover-count-${app}`;
+    let attempts = 0;
     try {
-      const last = Number(localStorage.getItem(guardKey) ?? 0);
-      if (Date.now() - last < 5 * 60_000) return;
-      localStorage.setItem(guardKey, String(Date.now()));
+      attempts = Number(sessionStorage.getItem(guardKey) ?? 0);
+      if (!shouldAutoRecover(attempts)) return;
+      sessionStorage.setItem(guardKey, String(attempts + 1));
     } catch { /* sem armazenamento: tenta uma vez nesta abertura */ }
-    void recoverInstalledApp();
+    setRecovering(true);
+    void recoverInstalledApp(app);
   }, [error, staleChunk, app]);
 
+  const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? "");
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">Esta página não carregou</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{staleChunk || app !== "principal" ? "Atualizando o aplicativo para a versão nova…" : "Algo deu errado. Tente novamente ou volte ao aplicativo."}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{recovering ? "Atualizando o aplicativo para a versão nova…" : "Toque em Tentar novamente para limpar a cópia guardada e abrir a versão nova. Não precisa baixar nada de novo."}</p>
+        {!recovering && detail && <p className="mt-2 break-words text-xs text-muted-foreground">{detail.slice(0, 180)}</p>}
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
-              // Tentar de verdade: limpa a cópia guardada deste aplicativo
-              // e recarrega na versão nova, sem apagar o login.
-              if (staleChunk || app !== "principal") { void recoverInstalledApp(); return; }
+              // Tentar de verdade: limpa as cópias guardadas, desregistra
+              // os service workers e recarrega limpo, sem apagar o login.
+              if (staleChunk || app !== "principal") {
+                try { sessionStorage.removeItem(`alt-error-recover-count-${app}`); } catch { /* segue */ }
+                setRecovering(true);
+                void recoverInstalledApp(app);
+                return;
+              }
               router.invalidate();
               reset();
             }}
