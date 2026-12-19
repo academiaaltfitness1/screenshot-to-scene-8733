@@ -22,6 +22,14 @@
 // "Já validei" registra no ALT quem validou, de qual parceiro e a hora —
 // registro visível para a equipe em todos os aparelhos. O registro NÃO
 // substitui a validação no parceiro; ele é o controle interno da academia.
+//
+// Endereço exato: o endereço genérico do portal cai na tela de login em
+// aparelho que ainda não entrou (o Gympass não pede porque o endereço já é
+// o da validação da academia). Por isso o administrador pode colar, uma
+// vez, o endereço exato da página de check-in aberta e logada na recepção;
+// ele fica guardado no ALT (comunicado interno, aluno nunca vê) e passa a
+// valer na recepção, no celular do administrador e no app do professor,
+// sempre abrindo na mesma aba fixa de cada parceiro.
 
 export type PartnerId = "wellhub" | "totalpass" | "gurupass";
 
@@ -125,4 +133,69 @@ export function parseCheckinLog(
     if (partner) return { partnerId: partner.id, text: title ?? "" };
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Endereço exato de validação de cada parceiro, colado da aba aberta e
+// logada na recepção e compartilhado com todos os aparelhos da equipe.
+// Guardado nos comunicados com marcador interno e destino "admin".
+// Ex.: [[ALT_MSG:admin]] [[ALT_CHECKIN_LINK:totalpass]] https://...
+const CHECKIN_LINK_RE = /\[\[ALT_CHECKIN_LINK:(wellhub|totalpass|gurupass)\]\]\s*(\S+)/;
+
+// Só endereço do próprio parceiro pode ser guardado: nada de link estranho
+// abrindo no lugar da validação, e nada de usuário/senha embutidos no link.
+const PARTNER_HOSTS: Record<PartnerId, string[]> = {
+  wellhub: ["gympass.com", "wellhub.com"],
+  totalpass: ["totalpass.com", "totalpass.com.br"],
+  gurupass: ["gurupass.com.br", "gurupass.com"],
+};
+
+export function normalizePartnerValidationUrl(
+  partnerId: PartnerId,
+  raw: string | null | undefined,
+): string | null {
+  const value = (raw ?? "").trim();
+  if (!value) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username || url.password) return null;
+  const host = url.hostname.toLowerCase();
+  const allowed = PARTNER_HOSTS[partnerId].some(
+    (domain) => host === domain || host.endsWith(`.${domain}`),
+  );
+  return allowed ? url.href : null;
+}
+
+export function partnerLinkTitle(partnerId: PartnerId): string {
+  return `Link de validação ${partnerById(partnerId)?.label ?? partnerId}`;
+}
+
+export function partnerLinkBody(partnerId: PartnerId, url: string): string {
+  return `[[ALT_MSG:admin]] [[ALT_CHECKIN_LINK:${partnerId}]] ${url}`;
+}
+
+export function parsePartnerLink(
+  body: string | null | undefined,
+): { partnerId: PartnerId; url: string } | null {
+  const m = (body ?? "").match(CHECKIN_LINK_RE);
+  if (!m) return null;
+  const partnerId = m[1] as PartnerId;
+  const url = normalizePartnerValidationUrl(partnerId, m[2]);
+  return url ? { partnerId, url } : null;
+}
+
+/** Endereço guardado mais recente de cada parceiro (linhas já da mais nova). */
+export function latestPartnerLinks(
+  rows: Array<{ body: string | null }>,
+): Partial<Record<PartnerId, string>> {
+  const links: Partial<Record<PartnerId, string>> = {};
+  for (const row of rows) {
+    const parsed = parsePartnerLink(row.body);
+    if (parsed && !links[parsed.partnerId]) links[parsed.partnerId] = parsed.url;
+  }
+  return links;
 }

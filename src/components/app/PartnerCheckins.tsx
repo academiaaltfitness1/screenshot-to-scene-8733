@@ -8,8 +8,13 @@ import {
   PARTNERS,
   checkinLogBody,
   checkinLogTitle,
+  latestPartnerLinks,
+  normalizePartnerValidationUrl,
   parseCheckinLog,
+  partnerLinkBody,
+  partnerLinkTitle,
   type Partner,
+  type PartnerId,
 } from "@/lib/parceiros";
 
 // Check-ins Wellhub (Gympass), TotalPass e Gurupass dentro do ALT.
@@ -21,6 +26,13 @@ import {
 // visível para toda a equipe em qualquer aparelho. Validar sem ver a tela
 // do parceiro só é possível com a integração oficial aprovada de cada um —
 // o caminho está no "Como validar sem sair do ALT".
+//
+// O botão abre o endereço exato da página de check-in guardado no ALT
+// (colado uma vez da aba aberta e logada na recepção), não o endereço
+// genérico do portal, que cai no login em aparelho que ainda não entrou.
+// O Gympass já entra direto porque o endereço dele é o da validação da
+// academia. A aba é sempre a mesma de cada parceiro, então o acesso que o
+// parceiro mantém salvo naquele aparelho é reaproveitado.
 
 export function PartnerCheckins({ validatorName, compact = false }: { validatorName: string; compact?: boolean }) {
   const qc = useQueryClient();
@@ -37,6 +49,30 @@ export function PartnerCheckins({ validatorName, compact = false }: { validatorN
     } catch { return null; }
   });
   const [showIntegration, setShowIntegration] = useState(false);
+  const [showLinks, setShowLinks] = useState(false);
+  const [linkDraft, setLinkDraft] = useState<Partial<Record<PartnerId, string>>>({});
+  const [savingLink, setSavingLink] = useState<string | null>(null);
+
+  // Endereço exato de validação guardado no ALT, valendo para toda a equipe.
+  const { data: savedLinks = {} } = useQuery({
+    queryKey: ["partner-validation-links"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("announcements")
+        .select("body,created_at")
+        .like("title", "Link de validação %")
+        .order("created_at", { ascending: false })
+        .limit(30);
+      if (error) throw error;
+      return latestPartnerLinks(data ?? []);
+    },
+    refetchInterval: 60_000,
+  });
+  const partners: Partner[] = PARTNERS.map((partner) =>
+    savedLinks[partner.id]
+      ? { ...partner, validationUrl: savedLinks[partner.id] as string }
+      : partner,
+  );
 
   const { data: log = [] } = useQuery({
     queryKey: ["partner-checkin-log"],
@@ -59,13 +95,20 @@ export function PartnerCheckins({ validatorName, compact = false }: { validatorN
     startAdminSync();
     const off = onSyncEvent("checkin-validated", () => {
       void qc.invalidateQueries({ queryKey: ["partner-checkin-log"] });
+      void qc.invalidateQueries({ queryKey: ["partner-validation-links"] });
     });
     return off;
   }, [qc]);
 
   const openValidation = (partner: Partner) => {
-    // Mesma aba fixa reutilizada, já logada na conta da academia.
-    window.open(partner.validationUrl, `alt-${partner.id}`);
+    // Mesma aba fixa reutilizada, já logada na conta da academia, direto no
+    // endereço exato da página de check-in guardado no ALT.
+    const tab = window.open(partner.validationUrl, `alt-${partner.id}`);
+    tab?.focus();
+    if (!tab) {
+      toast.error("O navegador bloqueou a aba do parceiro. Permita janelas deste site e toque de novo.");
+      return;
+    }
     setPending(partner.id);
     try {
       localStorage.setItem("alt-checkin-pendente", JSON.stringify({ id: partner.id, at: Date.now() }));
@@ -96,6 +139,31 @@ export function PartnerCheckins({ validatorName, compact = false }: { validatorN
       toast.error("Não foi possível registrar. Confira a internet e tente de novo.");
     } finally {
       setRegistering(null);
+    }
+  };
+
+  const saveLink = async (partner: Partner) => {
+    const url = normalizePartnerValidationUrl(partner.id, linkDraft[partner.id] ?? partner.validationUrl);
+    if (!url) {
+      toast.error(`Cole o endereço exato da página de check-in do ${partner.label}, copiado da aba aberta na recepção.`);
+      return;
+    }
+    setSavingLink(partner.id);
+    try {
+      const { data: auth } = await supabase.auth.getUser();
+      const { error } = await supabase.from("announcements").insert({
+        title: partnerLinkTitle(partner.id),
+        body: partnerLinkBody(partner.id, url),
+        created_by: auth.user?.id ?? null,
+      });
+      if (error) throw error;
+      void sendSyncEventAsync("checkin-validated", { partnerId: partner.id });
+      await qc.invalidateQueries({ queryKey: ["partner-validation-links"] });
+      toast.success(`Endereço exato do ${partner.label} guardado. Vale para toda a equipe.`);
+    } catch {
+      toast.error("Não foi possível guardar o endereço. Confira a internet e tente de novo.");
+    } finally {
+      setSavingLink(null);
     }
   };
 
@@ -159,7 +227,7 @@ export function PartnerCheckins({ validatorName, compact = false }: { validatorN
     return (
       <div className="space-y-1.5">
         <div className="grid grid-cols-3 gap-1.5">
-          {PARTNERS.map((partner) => (
+          {partners.map((partner) => (
             <div key={partner.id} className="rounded-lg border border-white/15 bg-black p-1.5 text-white">
               <p className="flex items-center justify-center gap-1 truncate text-[13px] font-black">
                 <BadgeCheck className="shrink-0 text-[#facc15]" size={14} />
@@ -199,7 +267,7 @@ export function PartnerCheckins({ validatorName, compact = false }: { validatorN
       </p>
 
       <div className="grid gap-2 sm:grid-cols-3">
-        {PARTNERS.map((partner) => (
+        {partners.map((partner) => (
           <div key={partner.id} className="rounded-xl border border-white/15 bg-black p-2.5 text-white">
             <p className="flex items-center gap-2 font-extrabold">
               <BadgeCheck className="text-[#facc15]" size={18} />
@@ -245,6 +313,52 @@ export function PartnerCheckins({ validatorName, compact = false }: { validatorN
           </ul>
         ) : (
           <p className="mt-1 text-sm text-zinc-500">Nenhum registro ainda hoje.</p>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-white/10 bg-black/60 p-2.5 text-white">
+        <button
+          onClick={() => setShowLinks((v) => !v)}
+          className="flex items-center gap-1 text-sm font-bold text-zinc-200 underline"
+        >
+          Endereço exato de validação de cada parceiro
+          <ChevronDown size={16} className={showLinks ? "rotate-180 transition" : "transition"} />
+        </button>
+        {showLinks && (
+          <div className="mt-2 space-y-2">
+            <p className="text-xs text-zinc-400">
+              Na recepção, com a página de check-in do parceiro aberta e logada, copie o endereço
+              da barra do navegador e cole aqui uma vez. Ele fica guardado no ALT e o botão passa
+              a abrir direto nessa página na recepção, no celular do administrador e no app do
+              professor, sempre na mesma aba de cada parceiro — sem cair no endereço genérico que
+              pede e-mail e senha.
+            </p>
+            {partners.map((partner) => (
+              <div key={partner.id} className="space-y-1">
+                <label className="text-xs font-extrabold text-zinc-200" htmlFor={`link-${partner.id}`}>
+                  {partner.label}
+                  {savedLinks[partner.id] ? " · endereço exato guardado" : " · ainda no endereço padrão"}
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    id={`link-${partner.id}`}
+                    value={linkDraft[partner.id] ?? partner.validationUrl}
+                    onChange={(e) => setLinkDraft((d) => ({ ...d, [partner.id]: e.target.value }))}
+                    inputMode="url"
+                    autoComplete="off"
+                    className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black px-2 py-2 text-xs text-white"
+                  />
+                  <button
+                    onClick={() => void saveLink(partner)}
+                    disabled={savingLink !== null}
+                    className="shrink-0 rounded-lg bg-[#facc15] px-3 py-2 text-sm font-black text-black disabled:opacity-50"
+                  >
+                    {savingLink === partner.id ? "Guardando…" : "Guardar"}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 
