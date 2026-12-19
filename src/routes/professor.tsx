@@ -208,6 +208,20 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
     },
     refetchInterval: 60000,
   });
+  // Origem para copiar treino: aluno INATIVO também entra — a ficha que
+  // já foi montada para ele continua aproveitável para outro aluno.
+  // As outras listas do professor seguem só com alunos ativos.
+  const { data: copySourceStudents = [] } = useQuery({
+    queryKey: ["professor-copy-source-students"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("students")
+        .select("id,name,matricula,status")
+        .in("status", ["ativo", "inativo"]).order("name").limit(1000);
+      if (error) throw error;
+      return (data ?? []) as Student[];
+    },
+    refetchInterval: 60000,
+  });
   const { data: myStudentIds = [] } = useQuery({
     queryKey: ["professor-my-students", me.id],
     queryFn: async () => {
@@ -398,7 +412,7 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
           />
         )}
         {tab === "treino" && (
-          <TreinoTab me={me} students={visibleStudents} selected={selectedStudent} onSelect={setSelectedStudent} />
+          <TreinoTab me={me} students={visibleStudents} copyStudents={copySourceStudents} selected={selectedStudent} onSelect={setSelectedStudent} />
         )}
         {tab === "aulas" && (
           <AulasTab me={me} myClasses={myClasses} allClasses={classes} students={students} attendance={attendance} />
@@ -813,7 +827,7 @@ const TEMPLATES: Record<string, WorkoutDraft[]> = {
   ],
 };
 
-function TreinoTab({ me, students, selected, onSelect }: any) {
+function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
   const qc = useQueryClient();
   const [plan, setPlan] = useState<WorkoutDraft[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -1038,15 +1052,27 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
       .select("letter,name,notes,workout_exercises(exercise,sets,reps,load,rest,notes,sort_order)")
       .eq("student_id", otherId).eq("active", true).order("letter");
     if (error) { toast.error(errMsg(error)); return; }
-    if (!data?.length) { toast.error("Esse aluno não tem ficha ativa para copiar."); return; }
+    let sourcePlan = data ?? [];
+    if (!sourcePlan.length) {
+      // Aluno inativo pode não ter ficha marcada como ativa: copia a
+      // ficha mais recente dele (última versão de cada letra).
+      const { data: latest, error: latestError } = await supabase.from("workouts")
+        .select("letter,name,notes,created_at,workout_exercises(exercise,sets,reps,load,rest,notes,sort_order)")
+        .eq("student_id", otherId).order("created_at", { ascending: false }).limit(50);
+      if (latestError) { toast.error(errMsg(latestError)); return; }
+      const byLetter = new Map<string, any>();
+      for (const w of latest ?? []) if (!byLetter.has(w.letter)) byLetter.set(w.letter, w);
+      sourcePlan = [...byLetter.values()].sort((a, b) => a.letter.localeCompare(b.letter));
+    }
+    if (!sourcePlan.length) { toast.error("Esse aluno não tem ficha para copiar."); return; }
     if (plan.length && !confirm("Copiar substitui a ficha que está sendo editada. Continuar?")) return;
-    setPlan(data.map((w: any) => ({
+    setPlan(sourcePlan.map((w: any) => ({
       letter: w.letter, name: w.name, notes: stripWorkoutMarkers(w.notes),
       validUntil: workoutValidity(w.notes) ?? "",
       exercises: [...(w.workout_exercises ?? [])].sort((a: any, b: any) => a.sort_order - b.sort_order)
         .map((e: any) => ({ exercise: e.exercise, sets: e.sets, reps: e.reps, load: e.load, rest: e.rest, notes: e.notes ?? "" })),
     })));
-    const source = students.find((s: Student) => s.id === otherId);
+    const source = (copyStudents ?? students).find((s: Student) => s.id === otherId);
     setActiveIdx(0);
     toast.success(`Treino de ${source?.name ?? "outro aluno"} copiado para ${selected.name.split(" ")[0]}. Ajuste e salve.`);
   }
@@ -1188,14 +1214,17 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
             <div className="mt-3 rounded-xl border border-[#facc15]/30 bg-black p-3">
               <p className="font-black text-[#facc15]">Copiar treino ou usar modelo pré-definido</p>
               <p className="mt-1 text-sm text-zinc-400">
-                Copie a ficha já montada de outro aluno ou toque num modelo para preencher
-                automaticamente. Depois ajuste e salve para {selected.name.split(" ")[0]}.
+                Copie a ficha já montada de outro aluno — inclusive aluno inativo — ou toque
+                num modelo para preencher automaticamente. Depois ajuste e salve para {selected.name.split(" ")[0]}.
               </p>
               <select defaultValue="" onChange={(e) => { void copyFrom(e.target.value); e.target.value = ""; }}
                 className="mt-3 w-full rounded-lg border border-white/15 bg-[#151515] p-3 font-semibold">
                 <option value="">Copiar treino de outro aluno…</option>
-                {students.filter((s: Student) => s.id !== selected.id).map((s: Student) => (
-                  <option key={s.id} value={s.id}>{s.matricula} — {s.name}</option>
+                {(copyStudents?.length ? copyStudents : students)
+                  .filter((s: Student) => s.id !== selected.id).map((s: Student) => (
+                  <option key={s.id} value={s.id}>
+                    {s.matricula} — {s.name}{s.status === "inativo" ? " (inativo)" : ""}
+                  </option>
                 ))}
               </select>
               <div className="mt-3 flex flex-wrap gap-2">
