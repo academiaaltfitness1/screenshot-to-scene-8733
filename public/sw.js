@@ -2,7 +2,7 @@
 // cache separados (?app=principal|professor|aluno). Um aplicativo nunca
 // serve a tela nem os arquivos guardados do outro.
 const APP = new URL(self.location.href).searchParams.get("app") || "principal";
-const VERSION = "v8";
+const VERSION = "v9";
 const CACHE = `alt-${APP}-${VERSION}`;
 const SHELL = APP === "principal" ? "/" : `/${APP}`;
 

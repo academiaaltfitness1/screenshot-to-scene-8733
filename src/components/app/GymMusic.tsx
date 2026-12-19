@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  ArrowLeft, ChevronRight, ListPlus, Loader2, Maximize2, Minimize2, Minus, Music, Pause,
+  ArrowLeft, ChevronRight, ListPlus, Loader2, Maximize2, Minus, Music, Pause,
   Pencil, Play, Plus, Search, Shuffle, SkipBack, SkipForward, Smartphone, Trash2, Volume2, X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -222,11 +222,17 @@ export function GymMusicHost() {
   const playerReadyRef = useRef(false);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const duckedRef = useRef(false);
-  // Player minimizado ou grande: é o MESMO player, só muda o tamanho.
-  const [expanded, setExpanded] = useState(false);
+  // Player sempre pequenininho aqui. Maximizar abre a tela inteira de
+  // Música (playlists e tudo); fechar ela volta para este pequenininho.
+  const openFullMusic = () => {
+    try { window.dispatchEvent(new Event("alt-open-music")); } catch { /* ignore */ }
+  };
   // Posição real da música para a barra arrastável do player minimizado.
   const [progress, setProgress] = useState({ current: 0, duration: 0 });
   const [scrubTime, setScrubTime] = useState<number | null>(null);
+  // Volume enquanto arrasta no minimizado: muda o som na hora e só
+  // confirma para todo mundo ao soltar, sem inundar o canal.
+  const [volumeDraft, setVolumeDraft] = useState<number | null>(null);
   const scrubTimeRef = useRef<number | null>(null);
   // Alterações do diário da playlist já aplicadas neste computador.
   const appliedOpsRef = useRef<Set<string> | null>(null);
@@ -368,6 +374,9 @@ export function GymMusicHost() {
           applyState({ ...current, volume: Math.min(100, Math.max(0, cmd.volume)), updatedBy: cmd.by });
           break;
         case "play-track": {
+          // Escolheu outra música em Músicas: a nova vem para o player
+          // minimizado e toca uma só (playAt para a anterior na hora,
+          // no mesmo player, sem interferir uma na outra).
           const queue = [
             ...current.queue.slice(0, current.index + 1),
             cmd.track,
@@ -385,7 +394,9 @@ export function GymMusicHost() {
         case "queue-track": {
           const queue = [...current.queue, cmd.track];
           const baseQueue = [...(current.baseQueue?.length ? current.baseQueue : current.queue), cmd.track];
-          if (!current.queue.length) playAt(queue, 0, cmd.by, { baseQueue, shuffle: false });
+          if (!current.queue.length) {
+              playAt(queue, 0, cmd.by, { baseQueue, shuffle: false });
+          }
           else applyState({ ...current, queue, baseQueue, updatedBy: cmd.by });
           break;
         }
@@ -843,22 +854,27 @@ export function GymMusicHost() {
   const shownTime = scrubTime ?? progress.current;
   const shuffleOn = Boolean(state.shuffle);
   return (
-    <div className={`fixed bottom-3 right-3 z-40 max-w-[calc(100vw-24px)] rounded-xl border border-white/15 bg-black/90 p-2 text-white shadow-xl ${expanded ? "w-[680px]" : "w-[360px]"}`}>
+    <div
+      onDoubleClick={(event) => {
+        // Dois cliques no player abre a tela inteira de Música; nos
+        // botões e nas barras, o duplo clique continua sendo deles.
+        if ((event.target as HTMLElement).closest("button, input")) return;
+        openFullMusic();
+      }}
+      title="Dois cliques para abrir a tela inteira de Música"
+      className="fixed bottom-2 right-2 z-40 w-[248px] max-w-[calc(100vw-16px)] rounded-lg border border-white/15 bg-black/90 p-1.5 text-white shadow-xl"
+    >
       <div className="flex items-start gap-2">
-        {/* Mesmo player minimizado ou grande: só muda o tamanho, a
-            música não para nem troca ao expandir/minimizar. */}
         <div
           ref={hostRef}
-          className={`overflow-hidden rounded-md [&_iframe]:h-full [&_iframe]:w-full ${
-            expanded ? "aspect-video w-full" : "h-[54px] w-24 shrink-0"
-          }`}
+          className="h-[30px] w-[54px] shrink-0 overflow-hidden rounded [&_iframe]:h-full [&_iframe]:w-full"
         />
-        <div className={`min-w-0 flex-1 ${expanded ? "hidden" : ""}`}>
-          <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-[#facc15]">
-            <Music size={12} /> Música da academia
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-[#facc15]">
+            <Music size={11} /> Música da academia
           </p>
-          <p className="truncate text-xs font-bold">{track?.title ?? "Nada tocando"}</p>
-          <p className="truncate text-[11px] text-zinc-400">
+          <p className="truncate text-[11px] font-bold leading-tight">{track?.title ?? "Nada tocando"}</p>
+          <p className="truncate text-[10px] leading-tight text-zinc-400">
             {state.playing ? "Tocando" : "Pausada"}
             {shuffleOn ? " · aleatório" : " · na sequência"}
             {state.updatedBy ? ` · ${state.updatedBy}` : ""}
@@ -866,36 +882,24 @@ export function GymMusicHost() {
         </div>
         <div className="flex shrink-0 flex-col gap-1">
           <button
-            aria-label={expanded ? "Minimizar o player" : "Expandir o player"}
-            title={expanded ? "Minimizar o player" : "Expandir para o player grande"}
-            onClick={() => setExpanded((v) => !v)}
-            className="rounded-lg border border-white/20 p-1.5"
+            aria-label="Maximizar: abrir a tela inteira de Música"
+            title="Maximizar: abrir a tela inteira de Música, com playlists (ou dois cliques no player)"
+            onClick={openFullMusic}
+            className="rounded-md border border-white/20 p-1"
           >
-            {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            <Maximize2 size={13} />
           </button>
           <button
-            aria-label="Fechar e parar a música"
-            title="Fechar e parar a música"
-            onClick={() => {
-              setExpanded(false);
-              handleCommand({ action: "stop", by: "Recepção" });
-            }}
-            className="rounded-lg border border-white/20 p-1.5"
+            aria-label="Fechar o player e parar a música"
+            title="Fechar o player e parar a música"
+            onClick={() => handleCommand({ action: "stop", by: "Recepção" })}
+            className="rounded-md border border-white/20 p-1"
           >
-            <X size={15} />
+            <X size={13} />
           </button>
         </div>
       </div>
-      {expanded && (
-        <p className="mt-1.5 truncate text-sm font-bold">
-          {track?.title ?? "Nada tocando"}
-          <span className="ml-2 text-xs font-normal text-zinc-400">
-            {state.playing ? "Tocando" : "Pausada"} na academia
-            {state.updatedBy ? ` · ${state.updatedBy}` : ""}
-          </span>
-        </p>
-      )}
-      <div className="mt-1.5 flex items-center justify-center gap-2">
+      <div className="mt-1 flex items-center justify-center gap-1.5">
         <button
           aria-label="Música anterior"
           title={state.index > 0 ? "Música anterior" : "Voltar ao começo da música"}
@@ -914,14 +918,14 @@ export function GymMusicHost() {
               } catch { /* ignore */ }
             }
           }}
-          className="rounded-lg border border-white/20 p-2 disabled:cursor-not-allowed disabled:opacity-35"
+          className="rounded-lg border border-white/20 p-1.5 disabled:cursor-not-allowed disabled:opacity-35"
         >
           <SkipBack size={16} />
         </button>
         <button
           aria-label={state.playing ? "Pausar música" : "Tocar música"}
           onClick={() => handleCommand({ action: state.playing ? "pause" : "play", by: "Recepção" })}
-          className="rounded-lg bg-[#facc15] p-2 text-black"
+          className="rounded-lg bg-[#facc15] p-1.5 text-black"
         >
           {state.playing ? <Pause size={16} /> : <Play size={16} />}
         </button>
@@ -930,7 +934,7 @@ export function GymMusicHost() {
           title="Próxima música"
           disabled={state.index >= state.queue.length - 1}
           onClick={() => handleCommand({ action: "next", by: "Recepção" })}
-          className="rounded-lg border border-white/20 p-2 disabled:cursor-not-allowed disabled:opacity-35"
+          className="rounded-lg border border-white/20 p-1.5 disabled:cursor-not-allowed disabled:opacity-35"
         >
           <SkipForward size={16} />
         </button>
@@ -939,19 +943,19 @@ export function GymMusicHost() {
           aria-pressed={shuffleOn}
           title={shuffleOn
             ? "Aleatório ligado: as próximas tocam embaralhadas. Toque para voltar à sequência."
-            : "Na sequência: toque para as próximas tocarem em ordem aleatória."}
+            : "Sequência ligada. Toque para ligar o aleatório nas próximas."}
           onClick={() => handleCommand({ action: "set-shuffle", shuffle: !shuffleOn, by: "Recepção" })}
-          className={`flex items-center gap-1 rounded-lg border px-2 py-2 text-[11px] font-black ${
+          className={`flex items-center gap-1 rounded-lg border px-1.5 py-1.5 text-[10px] font-black ${
             shuffleOn
               ? "border-[#facc15] bg-[#facc15] text-black"
               : "border-white/20 text-zinc-200"
           }`}
         >
-          <Shuffle size={15} /> {shuffleOn ? "Aleatório" : "Sequência"}
+          <Shuffle size={14} /> Aleatório
         </button>
       </div>
-      <div className="mt-1.5 flex items-center gap-2 px-0.5">
-        <span className="w-9 text-right text-[11px] tabular-nums text-zinc-300">
+      <div className="mt-0.5 flex items-center gap-1.5 px-0.5">
+        <span className="w-8 text-right text-[10px] tabular-nums text-zinc-300">
           {formatTrackTime(shownTime)}
         </span>
         <input
@@ -971,10 +975,54 @@ export function GymMusicHost() {
           onPointerUp={seekToScrub}
           onKeyUp={seekToScrub}
           onBlur={seekToScrub}
-          className="h-5 min-w-0 flex-1 cursor-pointer accent-[#facc15] disabled:cursor-not-allowed disabled:opacity-40"
+          className="h-4 min-w-0 flex-1 cursor-pointer accent-[#facc15] disabled:cursor-not-allowed disabled:opacity-40"
         />
-        <span className="w-9 text-[11px] tabular-nums text-zinc-300">
+        <span className="w-8 text-[10px] tabular-nums text-zinc-300">
           {formatTrackTime(progress.duration)}
+        </span>
+      </div>
+      <div className="flex items-center gap-1.5 px-0.5">
+        <Volume2 size={14} className="shrink-0 text-[#facc15]" />
+        <input
+          type="range"
+          aria-label="Volume da música na academia"
+          title="Volume da música na academia"
+          min={0}
+          max={100}
+          step={1}
+          value={volumeDraft ?? state.volume}
+          onChange={(event) => {
+            const volume = Math.min(100, Math.max(0, Number(event.target.value)));
+            setVolumeDraft(volume);
+            const player = playerRef.current;
+            if (player && playerReadyRef.current) {
+              try {
+                player.setVolume(duckedRef.current ? Math.round(volume * 0.25) : volume);
+              } catch { /* ignore */ }
+            }
+          }}
+          onPointerUp={() => {
+            if (volumeDraft != null) {
+              handleCommand({ action: "volume", volume: volumeDraft, by: "Recepção" });
+              setVolumeDraft(null);
+            }
+          }}
+          onKeyUp={() => {
+            if (volumeDraft != null) {
+              handleCommand({ action: "volume", volume: volumeDraft, by: "Recepção" });
+              setVolumeDraft(null);
+            }
+          }}
+          onBlur={() => {
+            if (volumeDraft != null) {
+              handleCommand({ action: "volume", volume: volumeDraft, by: "Recepção" });
+              setVolumeDraft(null);
+            }
+          }}
+          className="h-4 min-w-0 flex-1 cursor-pointer accent-[#facc15]"
+        />
+        <span className="w-8 text-[10px] tabular-nums text-zinc-300">
+          {volumeDraft ?? state.volume}%
         </span>
       </div>
     </div>
@@ -1846,7 +1894,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
               </button>
               <button aria-label="Parar e fechar o player deste celular" onClick={stopLocal}
                 className="flex items-center justify-center gap-1 rounded-lg border border-white/20 px-3 py-2 text-xs font-bold">
-                <X size={14} /> Fechar
+                <X size={13} /> Fechar
               </button>
             </div>
           </>

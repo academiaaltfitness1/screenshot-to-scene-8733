@@ -97,6 +97,13 @@ export function AppShell() {
   }, []);
   const openMessages = () => { setShowMusic(false); setShowMessages(true); };
   const openMusic = () => { setShowMessages(false); setShowMusic(true); };
+  // Maximizar no player pequenininho abre a tela inteira de Música
+  // (playlists e tudo); fechar ela volta ao player pequenininho.
+  useEffect(() => {
+    const onOpenMusic = () => { setShowMessages(false); setShowMusic(true); };
+    window.addEventListener("alt-open-music", onOpenMusic);
+    return () => window.removeEventListener("alt-open-music", onOpenMusic);
+  }, []);
 
   const releaseTurnstile = async () => {
     if (releasingTurnstile) return;
@@ -221,7 +228,7 @@ export function AppShell() {
           <div className="mx-auto max-w-xl rounded-2xl border border-white/10 bg-[#111] p-4 text-white">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-lg font-extrabold">Música tocando na academia</h2>
-              <button type="button" onClick={() => setShowMusic(false)} aria-label="Fechar música"
+              <button type="button" onClick={() => setShowMusic(false)} aria-label="Minimizar: voltar ao player pequenininho" title="Minimizar: voltar ao player pequenininho"
                 className="rounded-lg border border-white/20 p-2"><X className="h-4 w-4" /></button>
             </div>
             <p className="mb-3 text-sm text-zinc-400">

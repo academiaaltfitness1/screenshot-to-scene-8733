@@ -7,7 +7,7 @@ import { synthesizeSpeech } from "@/lib/tts.functions";
 import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
-import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio } from "@/assets/vozes";
+import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio } from "@/assets/vozes";
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentGain: GainNode | null = null;
@@ -57,7 +57,15 @@ function attachVolume(audio: HTMLAudioElement, volumePercent: number, trim = 1) 
   audio.volume = 1;
   currentTrim = trim;
   try {
-    const ctx = new AudioContext();
+    // Um contexto de áudio só, reaproveitado: o Chrome limita quantos
+    // contextos uma página pode criar, e criar um novo a cada mensagem
+    // fazia a fala parar de sair depois de alguns anúncios (a música
+    // tocando, a mensagem não). Reaproveitar e retomar garante a fala.
+    const ctx = currentContext && currentContext.state !== "closed"
+      ? currentContext
+      : new AudioContext();
+    if (ctx.state === "suspended") void ctx.resume();
+    try { currentGain?.disconnect(); } catch { /* ignore */ }
     const source = ctx.createMediaElementSource(audio);
     const gain = ctx.createGain();
     gain.gain.value = volumeToGain(volumePercent) * trim;
@@ -77,6 +85,8 @@ function attachVolume(audio: HTMLAudioElement, volumePercent: number, trim = 1) 
     audio.volume = Math.min(1, Math.max(0, Math.pow(Math.max(0, volumePercent) / 400, 1.5) * trim));
   }
 }
+// A fala tem prioridade sobre a música: abaixa o som da música antes de
+// anunciar e devolve o volume quando a mensagem termina (ou é parada).
 function duckMusic(mode: "abaixar" | "voltar") {
   void fetch(`http://127.0.0.1:3001/musica/${mode}`, { method: "POST" }).catch(() => undefined);
   // A música que toca dentro do ALT também abaixa um pouquinho e volta.
@@ -89,6 +99,9 @@ const VOZ1_GRAVADA: Record<string, string> = {
   fechamento: fechamentoAudio,
   teste: testeAudio,
   aniversario: aniversarioAudio,
+  // Cartaz de trajes e calçados: gravação da voz 1, igual às outras
+  // prontas — sem depender da geração na hora, que deixava ela muda.
+  "trajes-calcados": trajesAudio,
 };
 export function stopGymVoice() {
   voiceGeneration++;
