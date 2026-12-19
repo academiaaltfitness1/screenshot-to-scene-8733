@@ -395,49 +395,52 @@ function StudentPortal() {
         </>)}
 
         {regular && tab === "treino" && (<>
-          {profile?.id && <RequestWorkoutChange studentId={profile.id} />}
-          <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
-            <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Dumbbell className="text-[#facc15]" /> Seu treino</h2>
-            {nextWorkout ? renderWorkout(nextWorkout, true)
-              : <p className="text-sm text-zinc-400">Nenhuma ficha ativa cadastrada ainda.</p>}
-            {workouts.filter((w) => w.id !== nextWorkout?.id).length > 0 && (
-              <details className="mt-3 rounded-lg border border-white/10 bg-black/40 p-3">
-                <summary className="cursor-pointer font-bold text-[#facc15]">Outros treinos da ficha atual</summary>
-                <div className="mt-3 space-y-3">
-                  {workouts.filter((w) => w.id !== nextWorkout?.id).map((w) => renderWorkout(w))}
-                </div>
-              </details>
-            )}
-          </section>
-          <StudentWorkoutExecution workouts={workouts as any} />
-          <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
-            <details>
-              <summary className="flex cursor-pointer items-center gap-2 text-lg font-extrabold">
-                <History className="text-[#facc15]" /> Histórico de treinos anteriores
-              </summary>
-              <p className="mt-2 text-sm text-zinc-400">Toque numa ficha antiga para ver o treino que você fazia antes.</p>
-              <div className="mt-3 space-y-2">
-                {previousWorkouts.length ? previousWorkouts.map((w: any) => (
-                  <details key={w.id} className="rounded-lg border border-white/10 bg-black p-3">
-                    <summary className="cursor-pointer font-bold">
-                      Treino {w.letter} · {w.name}
-                      <small className="block font-normal text-zinc-500">
-                        {w.created_at ? new Date(w.created_at).toLocaleDateString("pt-BR") : ""} · {(w.workout_exercises ?? []).length} exercícios
-                      </small>
-                    </summary>
-                    <ul className="mt-3 space-y-1.5 text-sm">
-                      {[...(w.workout_exercises ?? [])].sort((a: any, b: any) => a.sort_order - b.sort_order).map((ex: any) => (
-                        <li key={ex.id} className="flex justify-between gap-3 border-b border-white/5 pb-1.5">
-                          <span className="font-semibold">{ex.exercise}</span>
-                          <span className="shrink-0 text-zinc-400">{ex.sets} × {ex.reps}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )) : <p className="text-sm text-zinc-400">Nenhuma ficha anterior ainda.</p>}
+          {/* Treino direto: entra já no treino montado para executar, com
+              ilustração e vídeo do exercício atual. Sem a visualização
+              exercício por exercício antes, que deixava a tela longa
+              rolando até o executar lá embaixo. */}
+          <StudentWorkoutExecution workouts={workouts as any} featuredWorkoutId={nextWorkout?.id ?? null} />
+          {workouts.filter((w) => w.id !== nextWorkout?.id).length > 0 && (
+            <details className="rounded-xl border border-white/10 bg-[#151515] p-3">
+              <summary className="cursor-pointer text-sm font-bold text-zinc-300">Outros treinos da ficha atual</summary>
+              <div className="mt-3 space-y-3">
+                {workouts.filter((w) => w.id !== nextWorkout?.id).map((w) => renderWorkout(w))}
               </div>
             </details>
-          </section>
+          )}
+          {profile?.id && (
+            <details className="rounded-xl border border-white/10 bg-[#151515] p-3">
+              <summary className="cursor-pointer text-sm font-bold text-zinc-300">Pedir troca de treino ao professor</summary>
+              <div className="mt-3"><RequestWorkoutChange studentId={profile.id} /></div>
+            </details>
+          )}
+          {/* Histórico fechado e discreto: abre só se ele clicar. */}
+          <details className="rounded-xl border border-white/10 bg-[#151515] p-3">
+            <summary className="flex cursor-pointer items-center gap-2 text-sm font-bold text-zinc-300">
+              <History size={16} className="text-[#facc15]" /> Histórico de treinos anteriores
+            </summary>
+            <p className="mt-2 text-sm text-zinc-400">Toque numa ficha antiga para ver o treino que você fazia antes.</p>
+            <div className="mt-3 space-y-2">
+              {previousWorkouts.length ? previousWorkouts.map((w: any) => (
+                <details key={w.id} className="rounded-lg border border-white/10 bg-black p-3">
+                  <summary className="cursor-pointer font-bold">
+                    Treino {w.letter} · {w.name}
+                    <small className="block font-normal text-zinc-500">
+                      {w.created_at ? new Date(w.created_at).toLocaleDateString("pt-BR") : ""} · {(w.workout_exercises ?? []).length} exercícios
+                    </small>
+                  </summary>
+                  <ul className="mt-3 space-y-1.5 text-sm">
+                    {[...(w.workout_exercises ?? [])].sort((a: any, b: any) => a.sort_order - b.sort_order).map((ex: any) => (
+                      <li key={ex.id} className="flex justify-between gap-3 border-b border-white/5 pb-1.5">
+                        <span className="font-semibold">{ex.exercise}</span>
+                        <span className="shrink-0 text-zinc-400">{ex.sets} × {ex.reps}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )) : <p className="text-sm text-zinc-400">Nenhuma ficha anterior ainda.</p>}
+            </div>
+          </details>
         </>)}
 
         {tab === "avaliacao" && (<>

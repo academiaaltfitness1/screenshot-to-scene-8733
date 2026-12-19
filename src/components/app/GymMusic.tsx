@@ -15,7 +15,7 @@ import {
   DEFAULT_PLAYLISTS, PLAYLIST_LOG_TITLE, SEED_EXTRA_BATCH, SEED_EXTRA_TRACKS,
   addTrackToPlaylist, applyPlaylistOp, clampSeekTime,
   createPlaylist, deletePlaylist, ensurePlaylists, formatTrackTime, mergeSeedPlaylists,
-  newPlaylistOpId, parsePlaylistOp,
+  newPlaylistOpId, parsePlaylistOp, playerVolumeFor,
   playlistOpBody, playlistOpReflected, reconstructPlaylists, rememberMusicCommand, removeFromQueue,
   removeTrackFromPlaylist, renamePlaylist, setQueueShuffle, shuffleTracks, upcomingQueue,
   type GymPlaylist, type MusicState, type MusicTrack, type PlaylistOp,
@@ -75,9 +75,17 @@ const PLAYLIST_OPS_APPLIED_KEY = "alt-playlist-ops-applied";
 
 const EMPTY_STATE: MusicState = ensurePlaylists({
   enabled: false, queue: [], index: 0, playing: false, shuffle: false, baseQueue: [],
-  volume: 70, updatedBy: "", at: 0,
+  volume: 85, updatedBy: "", at: 0,
   playlists: [], activePlaylistId: "", playlistsInitialized: false,
 });
+
+/** Aplica o volume no player desmutando: setVolume sozinho não desmuta,
+ *  e player mutado fazia o 100% da tela sair baixo/mudo na academia. */
+function applyPlayerVolume(player: any, displayVolume: number, ducked = false) {
+  const real = playerVolumeFor(displayVolume, ducked);
+  try { if (real > 0) player.unMute?.(); } catch { /* ignore */ }
+  try { player.setVolume(real); } catch { /* ignore */ }
+}
 
 function loadHostState(): MusicState {
   try {
@@ -277,7 +285,7 @@ export function GymMusicHost() {
       if (broadcast) broadcastState(stamped);
       const player = playerRef.current;
       if (player && playerReadyRef.current) {
-        try { player.setVolume(duckedRef.current ? Math.round(stamped.volume * 0.25) : stamped.volume); } catch { /* ignore */ }
+        applyPlayerVolume(player, stamped.volume, duckedRef.current);
       }
     },
     [broadcastState],
@@ -721,9 +729,7 @@ export function GymMusicHost() {
       const player = playerRef.current;
       if (player && playerReadyRef.current) {
         try {
-          player.setVolume(
-            duckedRef.current ? Math.round(stateRef.current.volume * 0.25) : stateRef.current.volume,
-          );
+          applyPlayerVolume(player, stateRef.current.volume, duckedRef.current);
         } catch { /* ignore */ }
       }
     };
@@ -753,7 +759,7 @@ export function GymMusicHost() {
         events: {
           onReady: (event: any) => {
             playerReadyRef.current = true;
-            try { event.target.setVolume(stateRef.current.volume); } catch { /* ignore */ }
+            applyPlayerVolume(event.target, stateRef.current.volume, duckedRef.current);
             if (stateRef.current.playing && stateRef.current.queue[stateRef.current.index]) {
               try {
                 event.target.loadVideoById(stateRef.current.queue[stateRef.current.index].id);
@@ -997,7 +1003,7 @@ export function GymMusicHost() {
             const player = playerRef.current;
             if (player && playerReadyRef.current) {
               try {
-                player.setVolume(duckedRef.current ? Math.round(volume * 0.25) : volume);
+                applyPlayerVolume(player, volume, duckedRef.current);
               } catch { /* ignore */ }
             }
           }}
@@ -1069,14 +1075,14 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   const [localPlaying, setLocalPlaying] = useState(false);
   const [localName, setLocalName] = useState("");
   const [localShuffle, setLocalShuffle] = useState(false);
-  const [localVolume, setLocalVolume] = useState(70);
+  const [localVolume, setLocalVolume] = useState(85);
   const localPlayerRef = useRef<any>(null);
   const localReadyRef = useRef(false);
   const localHostRef = useRef<HTMLDivElement | null>(null);
   const localRef = useRef<{
     queue: MusicTrack[]; index: number; playing: boolean; name: string; volume: number;
     shuffle: boolean; baseQueue: MusicTrack[];
-  }>({ queue: [], index: 0, playing: false, name: "", volume: 70, shuffle: false, baseQueue: [] });
+  }>({ queue: [], index: 0, playing: false, name: "", volume: 85, shuffle: false, baseQueue: [] });
   // Alterações de playlist guardadas no banco do ALT (diário) e as desta
   // tela ainda não refletidas na lista base.
   const [dbOps, setDbOps] = useState<PlaylistOp[] | null>(null);
@@ -1301,7 +1307,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
     const player = localPlayerRef.current;
     if (player && localReadyRef.current) {
       try {
-        player.setVolume(localRef.current.volume);
+        applyPlayerVolume(player, localRef.current.volume);
         // Trocar para a anterior na hora, no mesmo player deste aparelho.
         player.stopVideo();
         player.loadVideoById(music.id);
@@ -1325,7 +1331,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         events: {
           onReady: (event: any) => {
             localReadyRef.current = true;
-            try { event.target.setVolume(localRef.current.volume); } catch { /* ignore */ }
+            applyPlayerVolume(event.target, localRef.current.volume);
             const current = localRef.current.queue[localRef.current.index];
             if (current && localRef.current.playing) {
               try { event.target.loadVideoById(current.id); } catch { /* ignore */ }
@@ -1442,7 +1448,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   const changeLocalVolume = (volume: number) => {
     localRef.current = { ...localRef.current, volume };
     setLocalVolume(volume);
-    try { localPlayerRef.current?.setVolume(volume); } catch { /* ignore */ }
+    if (localPlayerRef.current) applyPlayerVolume(localPlayerRef.current, volume);
   };
 
   /**
@@ -2005,6 +2011,11 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             </span>
           </div>
 
+          <p className="text-[11px] leading-snug text-zinc-400">
+            O volume agora sai mais alto nas posições reduzidas, com folga até o 100%.
+            O 100% é o máximo do player do YouTube; para mais alto que isso, aumente o
+            volume do Windows/amplificador da recepção.
+          </p>
           {destino === "academia" && isReception && !state?.enabled && (
             <button onClick={() => void enableHere()}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#facc15] p-2.5 text-sm font-black text-black">

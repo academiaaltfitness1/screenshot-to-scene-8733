@@ -12,6 +12,7 @@ import {
   ensurePlaylists,
   formatTrackTime,
   parsePlaylistOp,
+  playerVolumeFor,
   playlistOpBody,
   playlistOpReflected,
   reconstructPlaylists,
@@ -54,6 +55,23 @@ describe("barra de progresso do player minimizado", () => {
     expect(clampSeekTime(30, 180)).toBe(30);
     expect(clampSeekTime(-5, 180)).toBe(0);
     expect(clampSeekTime(999, 180)).toBe(180);
+  });
+});
+
+describe("volume da música mais alto com folga", () => {
+  it("nas posições reduzidas sai bem mais alto que o número da tela", () => {
+    expect(playerVolumeFor(50)).toBe(68);
+    expect(playerVolumeFor(70)).toBe(82);
+    expect(playerVolumeFor(85)).toBe(91);
+  });
+  it("100 é o máximo real do player do YouTube, sem passar disso", () => {
+    expect(playerVolumeFor(100)).toBe(100);
+    expect(playerVolumeFor(150)).toBe(100);
+    expect(playerVolumeFor(0)).toBe(0);
+  });
+  it("durante a mensagem falada abaixa para um quarto e volta ao mesmo ponto", () => {
+    expect(playerVolumeFor(100, true)).toBe(25);
+    expect(playerVolumeFor(70, true)).toBe(21);
   });
 });
 

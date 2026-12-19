@@ -57,6 +57,24 @@ export interface MusicState {
   blocked?: boolean;
 }
 
+/**
+ * Volume real do player do YouTube a partir do volume mostrado na tela.
+ * O YouTube embutido aceita no máximo 100 e o áudio de outro site não
+ * passa pelo amplificador do navegador: acima de 100 não existe ganho
+ * de verdade dentro do ALT (para mais alto que o máximo, só o volume do
+ * Windows/amplificador da recepção). O que dá para fazer de verdade é
+ * a curva: nas posições reduzidas o som sai bem mais alto que antes
+ * (50 na tela = 68 no player, 70 = 82), então dá para trabalhar com o
+ * controle reduzido e ainda ter folga para aumentar até o máximo real.
+ * Durante a mensagem falada, abaixa para um quarto e volta ao mesmo ponto.
+ */
+export function playerVolumeFor(displayVolume: number, ducked = false): number {
+  const display = Math.min(100, Math.max(0, Number.isFinite(displayVolume) ? displayVolume : 0));
+  if (display <= 0) return 0;
+  const real = Math.round(100 * Math.pow(display / 100, 0.55));
+  return ducked ? Math.round(real * 0.25) : real;
+}
+
 /** Tempo da música para a barra do player minimizado (ex.: 1:05). */
 export function formatTrackTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";

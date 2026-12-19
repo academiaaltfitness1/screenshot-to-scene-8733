@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Megaphone, MessageCircle, Upload, Wallet } from "lucide-react";
+import { Copy, Megaphone, MessageCircle, Upload, Wallet, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase-app";
@@ -35,6 +35,33 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
   const showAnnouncements = mode !== "pagamentos";
   const qc = useQueryClient();
   const [uploading, setUploading] = useState<string | null>(null);
+  // Mensagem visualizada pode ser fechada no X e some do aplicativo,
+  // sem ficar ali para sempre. Fica guardado só neste aparelho, por
+  // aluno, sem apagar nada do banco.
+  const dismissedKey = "alt-aluno-avisos-fechados-" + studentId;
+  const [dismissedIds, setDismissedIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(dismissedKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
+    } catch { return []; }
+  });
+  function dismissAnnouncement(announcementId: string) {
+    setDismissedIds((current) => {
+      const next = current.includes(announcementId) ? current : [...current, announcementId].slice(-200);
+      try { localStorage.setItem(dismissedKey, JSON.stringify(next)); } catch { /* segue fechado nesta abertura */ }
+      return next;
+    });
+    // Fechar também conta como visualizada.
+    if (!readIds.has(announcementId)) void markRead(announcementId);
+  }
+  const closeButton = (announcementId: string) => (
+    <button type="button" onClick={() => dismissAnnouncement(announcementId)}
+      aria-label="Fechar esta mensagem" title="Fechar esta mensagem"
+      className="ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/20 text-zinc-300">
+      <X size={15} />
+    </button>
+  );
   const { data: pix } = useQuery({
     queryKey: ["student-pix-details"],
     enabled: showPayments,
@@ -138,7 +165,7 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
   // sem expor contato pessoal de ninguém.
   const readIds = new Set(reads.map((r) => r.announcement_id));
   const visibleAnnouncements = announcements
-    .filter((a) => (!a.ends_at || new Date(a.ends_at) > new Date()) && announcementVisibleToStudent(a.body, studentId, myClassIds))
+    .filter((a) => !dismissedIds.includes(a.id) && (!a.ends_at || new Date(a.ends_at) > new Date()) && announcementVisibleToStudent(a.body, studentId, myClassIds))
     // Mensagem nova primeiro: o aluno abre o aplicativo e já vê que tem aviso.
     .sort((a, b) => Number(readIds.has(a.id)) - Number(readIds.has(b.id)));
   const gymWhatsapp = (() => {
@@ -199,13 +226,14 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
                 <h3 className="font-black">{a.title}</h3>
                 {a.pinned && <span className="rounded bg-[#facc15] px-2 py-0.5 text-[10px] font-black text-black">IMPORTANTE</span>}
                 {!readIds.has(a.id) && <span className="rounded bg-red-500 px-2 py-0.5 text-[10px] font-black text-white">NOVO</span>}
+                {closeButton(a.id)}
               </div>
               {parseAltMessage(a.body).text && <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>}
               {readLine(a)}
             </div>
           </section>;
         })}
-        <section className="rounded-xl border border-white/10 bg-[#151515] p-3">
+        {messages.length > 0 && <section className="rounded-xl border border-white/10 bg-[#151515] p-3">
           <h2 className="mb-2 flex items-center gap-2 font-extrabold"><Megaphone className="text-[#facc15]" size={18} /> Avisos para você</h2>
           {messages.length ? <>
             <div className="divide-y divide-white/5">{messages.slice(0, 3).map((a) => (
@@ -214,6 +242,7 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
                 <h3 className="text-sm font-bold">{a.title}</h3>
                 {a.pinned && <span className="rounded bg-[#facc15] px-2 py-0.5 text-[10px] font-black text-black">IMPORTANTE</span>}
                 {!readIds.has(a.id) && <span className="rounded bg-red-500 px-2 py-0.5 text-[10px] font-black text-white">NOVO</span>}
+                {closeButton(a.id)}
               </div>
               <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>
               {readLine(a)}
@@ -227,6 +256,7 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
                 <h3 className="text-sm font-bold">{a.title}</h3>
                 {a.pinned && <span className="rounded bg-[#facc15] px-2 py-0.5 text-[10px] font-black text-black">IMPORTANTE</span>}
                 {!readIds.has(a.id) && <span className="rounded bg-red-500 px-2 py-0.5 text-[10px] font-black text-white">NOVO</span>}
+                {closeButton(a.id)}
               </div>
               <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm text-zinc-300">{parseAltMessage(a.body).text}</p>
               {readLine(a)}
@@ -235,7 +265,7 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
             )}
           </>
           : <p className="text-sm text-zinc-400">Nenhum aviso no momento.</p>}
-        </section>
+        </section>}
       </>;
     })()}
   </div>;

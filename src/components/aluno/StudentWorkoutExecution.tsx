@@ -124,7 +124,7 @@ export function ExerciseIllustration({ exercise, videoUrl, compact = false }: { 
 }
 
 /** Student-side execution; all ownership and progression rules are enforced by database RPC/RLS. */
-export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
+export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: { workouts: Workout[]; featuredWorkoutId?: string | null }) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -277,7 +277,7 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
   }
 
   return <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
-    <h2 className="mb-3 text-lg font-extrabold">Executar treino e acompanhar histórico</h2>
+    <h2 className="mb-3 text-lg font-extrabold">Seu treino</h2>
     {sessionId && activeWorkout ? <div className="mb-4 rounded-lg border border-[#facc15]/40 bg-black p-3">
       <p className="font-bold text-[#facc15]">Em andamento · Treino {activeWorkout.letter} — {activeWorkout.name}</p>
       <div className="mt-3 space-y-1">{[...activeWorkout.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order).map((ex,i)=>{
@@ -343,12 +343,32 @@ export function StudentWorkoutExecution({ workouts }: { workouts: Workout[] }) {
         </div>
       </details>)}</div>
       <button disabled={busy} onClick={finish} className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 p-3 font-bold text-white"><CheckCircle2 size={18}/> Concluir treino</button>
-    </div> : <div className="space-y-2">{workouts.map(w=><div key={w.id} className="flex items-center justify-between gap-3 rounded-lg bg-black p-3">
-      <div><p className="font-bold">Treino {w.letter} · {w.name}</p><p className="text-xs text-zinc-400">{w.workout_exercises.length} exercícios</p></div>
-      <button disabled={busy} onClick={()=>start(w)} className="flex items-center gap-1 rounded bg-[#facc15] px-3 py-2 text-sm font-bold text-black"><Play size={15}/> Iniciar</button>
-    </div>)}</div>}
-    <h3 className="mb-2 mt-5 font-bold">Histórico recente</h3>
-    {sessions.length ? <ul className="space-y-2">{sessions.map(s=><li key={s.id} className="flex justify-between gap-3 rounded bg-black p-3 text-sm"><span>Treino {s.letter} · {s.workout_name}<small className="block text-zinc-500">{new Date(s.started_at).toLocaleString("pt-BR")}</small></span><span className={s.status==="concluido"?"text-emerald-400":"text-zinc-400"}>{s.status==="concluido"?"Concluído":s.status==="em_andamento"?"Em andamento":"Cancelado"}</span></li>)}</ul> : <p className="text-sm text-zinc-400">Nenhum treino executado ainda.</p>}
-    <p className="mt-3 text-xs text-zinc-500">A sequência só avança ao concluir o treino. Registros e histórico ficam vinculados à sua conta.</p>
+    </div> : <div className="space-y-3">{[...workouts].sort((a,b)=>Number(b.id===featuredWorkoutId)-Number(a.id===featuredWorkoutId)).map(w=>{
+      const featured = w.id === featuredWorkoutId;
+      const exercises = [...w.workout_exercises].sort((a,b)=>a.sort_order-b.sort_order);
+      return <div key={w.id} className={"rounded-lg bg-black p-3 " + (featured ? "border border-[#facc15]/50" : "")}>
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="font-bold">Treino {w.letter} · {w.name}</p>
+            <p className="text-xs text-zinc-400">{featured ? "Treino para realizar agora · " : ""}{w.workout_exercises.length} exercícios</p>
+          </div>
+          <button disabled={busy} onClick={()=>start(w)} className="flex shrink-0 items-center gap-1 rounded bg-[#facc15] px-3 py-2 text-sm font-bold text-black"><Play size={15}/> Iniciar</button>
+        </div>
+        {featured && <>
+          <ul className="mt-3 space-y-1">{exercises.map((ex,i)=><li key={ex.id} className="flex justify-between gap-3 text-sm"><span className="min-w-0 flex-1 font-semibold">{i+1}. {ex.exercise}</span><span className="shrink-0 text-zinc-400">{ex.sets} × {ex.reps}</span></li>)}</ul>
+          {exercises[0] && <ExerciseIllustration exercise={exercises[0].exercise} videoUrl={exercises[0].video_url ?? null} compact />}
+          <p className="mt-2 text-xs text-zinc-400">Toque em Iniciar: cada exercício abre com ilustração e vídeo, um por vez, sem rolar a tela toda.</p>
+        </>}
+      </div>;
+    })}</div>}
+    {/* Histórico fechado e discreto: abre só se ele clicar, sem ocupar
+        o espaço do treino que ele veio fazer. */}
+    <details className="mt-4">
+      <summary className="cursor-pointer text-sm font-bold text-zinc-300">Histórico recente</summary>
+      <div className="mt-2">
+        {sessions.length ? <ul className="space-y-2">{sessions.map(s=><li key={s.id} className="flex justify-between gap-3 rounded bg-black p-3 text-sm"><span>Treino {s.letter} · {s.workout_name}<small className="block text-zinc-500">{new Date(s.started_at).toLocaleString("pt-BR")}</small></span><span className={s.status==="concluido"?"text-emerald-400":"text-zinc-400"}>{s.status==="concluido"?"Concluído":s.status==="em_andamento"?"Em andamento":"Cancelado"}</span></li>)}</ul> : <p className="text-sm text-zinc-400">Nenhum treino executado ainda.</p>}
+        <p className="mt-3 text-xs text-zinc-500">A sequência só avança ao concluir o treino. Registros e histórico ficam vinculados à sua conta.</p>
+      </div>
+    </details>
   </section>;
 }
