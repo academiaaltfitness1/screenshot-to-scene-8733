@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  ArrowLeft, ChevronRight, ListPlus, Loader2, Minus, Music, Pause, Pencil, Play, Plus,
-  Search, Shuffle, SkipBack, SkipForward, Smartphone, Trash2, Volume2, X,
+  ArrowLeft, ChevronRight, ListPlus, Loader2, Maximize2, Minimize2, Minus, Music, Pause,
+  Pencil, Play, Plus, Search, Shuffle, SkipBack, SkipForward, Smartphone, Trash2, Volume2, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -17,7 +17,7 @@ import {
   createPlaylist, deletePlaylist, ensurePlaylists, formatTrackTime, mergeSeedPlaylists,
   newPlaylistOpId, parsePlaylistOp,
   playlistOpBody, playlistOpReflected, reconstructPlaylists, rememberMusicCommand, removeFromQueue,
-  removeTrackFromPlaylist, renamePlaylist, shuffleTracks, upcomingQueue,
+  removeTrackFromPlaylist, renamePlaylist, setQueueShuffle, shuffleTracks, upcomingQueue,
   type GymPlaylist, type MusicState, type MusicTrack, type PlaylistOp,
 } from "@/lib/gym-music";
 
@@ -50,12 +50,13 @@ export type { MusicTrack };
 
 
 type MusicCommandBody =
-  | { action: "play" | "pause" | "next" | "prev"; by: string }
+  | { action: "play" | "pause" | "next" | "prev" | "stop"; by: string }
   | { action: "volume"; volume: number; by: string }
+  | { action: "set-shuffle"; shuffle: boolean; by: string }
   | { action: "play-track"; track: MusicTrack; by: string }
   | { action: "queue-track"; track: MusicTrack; by: string }
-  | { action: "play-list"; tracks: MusicTrack[]; by: string }
-  | { action: "play-playlist"; playlistId: string; tracks?: MusicTrack[]; queueTracks?: MusicTrack[]; by: string; opId?: string }
+  | { action: "play-list"; tracks: MusicTrack[]; shuffle?: boolean; by: string }
+  | { action: "play-playlist"; playlistId: string; tracks?: MusicTrack[]; queueTracks?: MusicTrack[]; shuffle?: boolean; by: string; opId?: string }
   | { action: "add-to-playlist"; playlistId: string; playlistName: string; track: MusicTrack; by: string; opId?: string }
   | { action: "remove-from-playlist"; playlistId: string; trackId: string; by: string; opId?: string }
   | { action: "create-playlist"; playlistId: string; name: string; by: string; opId?: string }
@@ -73,7 +74,8 @@ const SPEAKER_MANUAL_KEY = "alt-speaker-manual";
 const PLAYLIST_OPS_APPLIED_KEY = "alt-playlist-ops-applied";
 
 const EMPTY_STATE: MusicState = ensurePlaylists({
-  enabled: false, queue: [], index: 0, playing: false, volume: 70, updatedBy: "", at: 0,
+  enabled: false, queue: [], index: 0, playing: false, shuffle: false, baseQueue: [],
+  volume: 70, updatedBy: "", at: 0,
   playlists: [], activePlaylistId: "", playlistsInitialized: false,
 });
 
@@ -149,14 +151,32 @@ async function isReceptionHere(): Promise<boolean> {
   }
 }
 
+/**
+ * Um player só na academia: com várias abas do ALT abertas na recepção,
+ * só UMA aba é dona do player. Sem isto, duas abas tocavam ao mesmo
+ * tempo e as músicas misturavam. A dona renova a trava a cada poucos
+ * segundos; outra aba só assume se a dona fechar (trava vencida) e a
+ * antiga para o player dela na hora ao perceber que perdeu a trava.
+ */
 function claimMusicLock(): boolean {
   try {
     const now = Date.now();
     const raw = localStorage.getItem(MUSIC_LOCK_KEY);
     const lock = raw ? (JSON.parse(raw) as { id?: string; at?: number }) : null;
-    if (lock?.id && lock.id !== syncDeviceId() && now - (lock.at ?? 0) < 15_000) return false;
+    if (lock?.id && lock.id !== syncDeviceId() && now - (lock.at ?? 0) < 8_000) return false;
     localStorage.setItem(MUSIC_LOCK_KEY, JSON.stringify({ id: syncDeviceId(), at: now }));
     return true;
+  } catch {
+    return true;
+  }
+}
+
+/** Esta aba continua sendo a dona do player da academia? */
+function ownsMusicLock(): boolean {
+  try {
+    const raw = localStorage.getItem(MUSIC_LOCK_KEY);
+    const lock = raw ? (JSON.parse(raw) as { id?: string; at?: number }) : null;
+    return !lock?.id || lock.id === syncDeviceId();
   } catch {
     return true;
   }
@@ -202,6 +222,8 @@ export function GymMusicHost() {
   const playerReadyRef = useRef(false);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const duckedRef = useRef(false);
+  // Player minimizado ou grande: é o MESMO player, só muda o tamanho.
+  const [expanded, setExpanded] = useState(false);
   // Posição real da música para a barra arrastável do player minimizado.
   const [progress, setProgress] = useState({ current: 0, duration: 0 });
   const [scrubTime, setScrubTime] = useState<number | null>(null);
@@ -264,15 +286,36 @@ export function GymMusicHost() {
       });
       const player = playerRef.current;
       if (player && playerReadyRef.current) {
+        // Trocar de música para a anterior na hora, no mesmo player:
+        // nada de uma tocar por cima da outra.
+        try { player.stopVideo(); } catch { /* ignore */ }
         try { player.loadVideoById(track.id); } catch { /* ignore */ }
       }
     },
     [applyState],
   );
 
+  /** Para e destrói o player desta aba (fechar ou perder a trava). */
+  const destroyPlayer = useCallback(() => {
+    const player = playerRef.current;
+    playerRef.current = null;
+    playerReadyRef.current = false;
+    if (player) {
+      try { player.stopVideo(); } catch { /* ignore */ }
+      try { player.destroy(); } catch { /* ignore */ }
+    }
+  }, []);
+
   const handleCommand = useCallback(
     (cmd: MusicCommand) => {
       if (rememberMusicCommand(seenCommandsRef.current, cmd.cmdId)) return;
+      // Outra aba assumiu o player: esta para o dela e não obedece mais,
+      // para nunca tocarem duas músicas ao mesmo tempo na academia.
+      if (!ownsMusicLock()) {
+        destroyPlayer();
+        setIsHost(false);
+        return;
+      }
       const current = stateRef.current;
       const player = playerRef.current;
       const ready = player && playerReadyRef.current;
@@ -299,6 +342,18 @@ export function GymMusicHost() {
           applyState({ ...current, playing: false, updatedBy: cmd.by });
           if (ready) { try { player.pauseVideo(); } catch { /* ignore */ } }
           break;
+        case "stop":
+          // Fechar o player: para a música e some da tela. Ligar de novo
+          // em Música ("Ligar a música neste computador") ou tocar uma
+          // playlist reabre o mesmo player.
+          if (ready) { try { player.stopVideo(); } catch { /* ignore */ } }
+          applyState({ ...current, enabled: false, playing: false, updatedBy: cmd.by });
+          break;
+        case "set-shuffle":
+          // Aleatório/sequência dali para frente, sem parar a atual:
+          // só as próximas mudam de ordem.
+          applyState({ ...setQueueShuffle(current, cmd.shuffle), updatedBy: cmd.by });
+          break;
         case "next": {
           const next = current.index + 1;
           if (next < current.queue.length) playAt(current.queue, next, cmd.by);
@@ -318,17 +373,28 @@ export function GymMusicHost() {
             cmd.track,
             ...current.queue.slice(current.index + 1),
           ];
-          playAt(queue, current.index + 1, cmd.by);
+          const base = current.baseQueue?.length ? current.baseQueue : current.queue;
+          const baseQueue = [
+            ...base.slice(0, current.index + 1),
+            cmd.track,
+            ...base.slice(current.index + 1),
+          ];
+          playAt(queue, current.index + 1, cmd.by, { baseQueue });
           break;
         }
         case "queue-track": {
           const queue = [...current.queue, cmd.track];
-          if (!current.queue.length) playAt(queue, 0, cmd.by);
-          else applyState({ ...current, queue, updatedBy: cmd.by });
+          const baseQueue = [...(current.baseQueue?.length ? current.baseQueue : current.queue), cmd.track];
+          if (!current.queue.length) playAt(queue, 0, cmd.by, { baseQueue, shuffle: false });
+          else applyState({ ...current, queue, baseQueue, updatedBy: cmd.by });
           break;
         }
         case "play-list":
-          if (cmd.tracks.length) playAt(cmd.tracks, 0, cmd.by, { activePlaylistId: "" });
+          if (cmd.tracks.length) {
+            playAt(cmd.tracks, 0, cmd.by, {
+              activePlaylistId: "", baseQueue: cmd.tracks, shuffle: Boolean(cmd.shuffle),
+            });
+          }
           break;
         case "play-playlist": {
           const found = current.playlists.find((p) => p.id === cmd.playlistId);
@@ -354,7 +420,10 @@ export function GymMusicHost() {
           // queueTracks é a ordem escolhida (na sequência ou aleatório);
           // a playlist guardada continua na ordem dela.
           const queue = cmd.queueTracks?.length ? cmd.queueTracks : tracks;
-          playAt(queue, 0, cmd.by, { playlists, activePlaylistId: playlist.id });
+          playAt(queue, 0, cmd.by, {
+            playlists, activePlaylistId: playlist.id,
+            baseQueue: tracks, shuffle: Boolean(cmd.shuffle),
+          });
           break;
         }
         case "add-to-playlist":
@@ -431,7 +500,7 @@ export function GymMusicHost() {
         }
       }
     },
-    [applyState, playAt, markOpsApplied],
+    [applyState, playAt, markOpsApplied, destroyPlayer],
   );
   const handleCommandRef = useRef(handleCommand);
   handleCommandRef.current = handleCommand;
@@ -570,6 +639,8 @@ export function GymMusicHost() {
   }, [isHost, syncPlaylistLog]);
 
   // Descobre se este aparelho é a recepção e assume como player único.
+  // A trava é renovada a cada 3s; se outra aba assumir, esta para o
+  // player dela na hora (nunca duas músicas ao mesmo tempo).
   useEffect(() => {
     let cancelled = false;
     const evaluate = async () => {
@@ -582,13 +653,25 @@ export function GymMusicHost() {
           setState(saved);
           stateRef.current = saved;
         }
+        if (!mine && was) destroyPlayer();
         return mine;
       });
     };
     void evaluate();
-    const timer = window.setInterval(() => void evaluate(), 10_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, []);
+    const timer = window.setInterval(() => void evaluate(), 3_000);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === MUSIC_LOCK_KEY && !ownsMusicLock()) {
+        destroyPlayer();
+        setIsHost(false);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [destroyPlayer]);
 
   // Canal entre aparelhos: comandos de qualquer professor/administrador e
   // pedido de "o que está tocando?" de quem acabou de abrir.
@@ -637,6 +720,12 @@ export function GymMusicHost() {
     return () => window.removeEventListener("alt-duck-music", onDuck);
   }, [isHost]);
 
+  // Fechou o player ou perdeu a trava: destrói o player de verdade,
+  // para não ficar som tocando escondido nem player velho ao reabrir.
+  useEffect(() => {
+    if (!isHost || !state.enabled) destroyPlayer();
+  }, [isHost, state.enabled, destroyPlayer]);
+
   // Player do YouTube embutido (só na recepção, só depois de ligado).
   useEffect(() => {
     if (!isHost || !state.enabled || playerRef.current || !hostRef.current) return;
@@ -677,8 +766,18 @@ export function GymMusicHost() {
               // Terminou: avança sozinho para a próxima da fila.
               if (s.index + 1 < s.queue.length) playAt(s.queue, s.index + 1, s.updatedBy);
               else applyState({ ...s, playing: false });
-            } else if (event.data === 1 && !s.playing) {
-              applyState({ ...s, playing: true, blocked: false });
+            } else if (event.data === 1) {
+              // Tocando algo diferente do que a tela mostra (troca que
+              // não pegou): para a antiga e carrega a escolhida, no
+              // mesmo player. Nunca uma por cima da outra.
+              const loaded = playerRef.current?.getVideoData?.()?.video_id;
+              const wanted = s.queue[s.index]?.id;
+              if (s.playing && wanted && loaded && loaded !== wanted) {
+                try { playerRef.current.stopVideo(); } catch { /* ignore */ }
+                try { playerRef.current.loadVideoById(wanted); } catch { /* ignore */ }
+              } else if (!s.playing) {
+                applyState({ ...s, playing: true, blocked: false });
+              }
             } else if (event.data === 2 && s.playing) {
               // Ao trocar de música o player emite "pausado" da anterior:
               // só vale como pausa se for a música atual mesmo.
@@ -742,20 +841,61 @@ export function GymMusicHost() {
   const track = state.queue[state.index];
 
   const shownTime = scrubTime ?? progress.current;
+  const shuffleOn = Boolean(state.shuffle);
   return (
-    <div className="fixed bottom-3 right-3 z-40 w-[360px] max-w-[calc(100vw-24px)] rounded-xl border border-white/15 bg-black/90 p-2 text-white shadow-xl">
-      <div className="flex items-center gap-2">
-        <div ref={hostRef} className="h-[54px] w-24 shrink-0 overflow-hidden rounded-md [&_iframe]:h-full [&_iframe]:w-full" />
-        <div className="min-w-0 flex-1">
+    <div className={`fixed bottom-3 right-3 z-40 max-w-[calc(100vw-24px)] rounded-xl border border-white/15 bg-black/90 p-2 text-white shadow-xl ${expanded ? "w-[680px]" : "w-[360px]"}`}>
+      <div className="flex items-start gap-2">
+        {/* Mesmo player minimizado ou grande: só muda o tamanho, a
+            música não para nem troca ao expandir/minimizar. */}
+        <div
+          ref={hostRef}
+          className={`overflow-hidden rounded-md [&_iframe]:h-full [&_iframe]:w-full ${
+            expanded ? "aspect-video w-full" : "h-[54px] w-24 shrink-0"
+          }`}
+        />
+        <div className={`min-w-0 flex-1 ${expanded ? "hidden" : ""}`}>
           <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-[#facc15]">
             <Music size={12} /> Música da academia
           </p>
           <p className="truncate text-xs font-bold">{track?.title ?? "Nada tocando"}</p>
           <p className="truncate text-[11px] text-zinc-400">
             {state.playing ? "Tocando" : "Pausada"}
+            {shuffleOn ? " · aleatório" : " · na sequência"}
             {state.updatedBy ? ` · ${state.updatedBy}` : ""}
           </p>
         </div>
+        <div className="flex shrink-0 flex-col gap-1">
+          <button
+            aria-label={expanded ? "Minimizar o player" : "Expandir o player"}
+            title={expanded ? "Minimizar o player" : "Expandir para o player grande"}
+            onClick={() => setExpanded((v) => !v)}
+            className="rounded-lg border border-white/20 p-1.5"
+          >
+            {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+          </button>
+          <button
+            aria-label="Fechar e parar a música"
+            title="Fechar e parar a música"
+            onClick={() => {
+              setExpanded(false);
+              handleCommand({ action: "stop", by: "Recepção" });
+            }}
+            className="rounded-lg border border-white/20 p-1.5"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      </div>
+      {expanded && (
+        <p className="mt-1.5 truncate text-sm font-bold">
+          {track?.title ?? "Nada tocando"}
+          <span className="ml-2 text-xs font-normal text-zinc-400">
+            {state.playing ? "Tocando" : "Pausada"} na academia
+            {state.updatedBy ? ` · ${state.updatedBy}` : ""}
+          </span>
+        </p>
+      )}
+      <div className="mt-1.5 flex items-center justify-center gap-2">
         <button
           aria-label="Música anterior"
           title={state.index > 0 ? "Música anterior" : "Voltar ao começo da música"}
@@ -793,6 +933,21 @@ export function GymMusicHost() {
           className="rounded-lg border border-white/20 p-2 disabled:cursor-not-allowed disabled:opacity-35"
         >
           <SkipForward size={16} />
+        </button>
+        <button
+          aria-label={shuffleOn ? "Voltar para a sequência da playlist" : "Tocar as próximas em ordem aleatória"}
+          aria-pressed={shuffleOn}
+          title={shuffleOn
+            ? "Aleatório ligado: as próximas tocam embaralhadas. Toque para voltar à sequência."
+            : "Na sequência: toque para as próximas tocarem em ordem aleatória."}
+          onClick={() => handleCommand({ action: "set-shuffle", shuffle: !shuffleOn, by: "Recepção" })}
+          className={`flex items-center gap-1 rounded-lg border px-2 py-2 text-[11px] font-black ${
+            shuffleOn
+              ? "border-[#facc15] bg-[#facc15] text-black"
+              : "border-white/20 text-zinc-200"
+          }`}
+        >
+          <Shuffle size={15} /> {shuffleOn ? "Aleatório" : "Sequência"}
         </button>
       </div>
       <div className="mt-1.5 flex items-center gap-2 px-0.5">
@@ -865,13 +1020,15 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   const [localIndex, setLocalIndex] = useState(0);
   const [localPlaying, setLocalPlaying] = useState(false);
   const [localName, setLocalName] = useState("");
+  const [localShuffle, setLocalShuffle] = useState(false);
   const [localVolume, setLocalVolume] = useState(70);
   const localPlayerRef = useRef<any>(null);
   const localReadyRef = useRef(false);
   const localHostRef = useRef<HTMLDivElement | null>(null);
   const localRef = useRef<{
     queue: MusicTrack[]; index: number; playing: boolean; name: string; volume: number;
-  }>({ queue: [], index: 0, playing: false, name: "", volume: 70 });
+    shuffle: boolean; baseQueue: MusicTrack[];
+  }>({ queue: [], index: 0, playing: false, name: "", volume: 70, shuffle: false, baseQueue: [] });
   // Alterações de playlist guardadas no banco do ALT (diário) e as desta
   // tela ainda não refletidas na lista base.
   const [dbOps, setDbOps] = useState<PlaylistOp[] | null>(null);
@@ -1097,6 +1254,8 @@ export function GymMusicRemote({ byName }: { byName: string }) {
     if (player && localReadyRef.current) {
       try {
         player.setVolume(localRef.current.volume);
+        // Trocar para a anterior na hora, no mesmo player deste aparelho.
+        player.stopVideo();
         player.loadVideoById(music.id);
       } catch { /* segue para criar abaixo */ }
       return;
@@ -1134,7 +1293,14 @@ export function GymMusicRemote({ byName }: { byName: string }) {
                 syncLocal(current.queue, current.index, false, current.name);
               }
             } else if (event.data === 1) {
-              syncLocal(current.queue, current.index, true, current.name);
+              const loaded = localPlayerRef.current?.getVideoData?.()?.video_id;
+              const wanted = current.queue[current.index]?.id;
+              if (current.playing && wanted && loaded && loaded !== wanted) {
+                try { localPlayerRef.current.stopVideo(); } catch { /* ignore */ }
+                try { localPlayerRef.current.loadVideoById(wanted); } catch { /* ignore */ }
+              } else {
+                syncLocal(current.queue, current.index, true, current.name);
+              }
             } else if (event.data === 2) {
               syncLocal(current.queue, current.index, false, current.name);
             }
@@ -1144,12 +1310,63 @@ export function GymMusicRemote({ byName }: { byName: string }) {
     });
   };
 
-  const playLocalTracks = (tracks: MusicTrack[], name: string, startIndex = 0) => {
+  const playLocalTracks = (
+    tracks: MusicTrack[], name: string, startIndex = 0,
+    shuffle = false, baseQueue: MusicTrack[] = tracks,
+  ) => {
     if (!tracks.length) return;
+    // No computador da recepção, um som só: ouvir "no celular" aqui
+    // pausa a academia, para não tocarem duas músicas misturadas.
+    // No celular do professor, a academia continua tocando normal.
+    if (isReception && state?.playing) {
+      void send({ action: "pause", by: byName });
+    }
+    localRef.current = { ...localRef.current, shuffle, baseQueue };
+    setLocalShuffle(shuffle);
     playLocalAt(tracks, startIndex, name);
     setDestino("celular");
     setTab("tocando");
     toast.success(`Tocando ${name} neste celular — não sai na academia.`);
+  };
+
+  /** Aleatório/sequência dali para frente, sem parar a música atual. */
+  const toggleShuffleDestino = () => {
+    if (destino === "celular") {
+      const current = localRef.current;
+      if (!current.queue.length) {
+        toast.error("Nenhuma música tocando neste celular ainda. Toque uma playlist primeiro.");
+        return;
+      }
+      const next = setQueueShuffle(
+        {
+          ...EMPTY_STATE, queue: current.queue, index: current.index,
+          shuffle: current.shuffle, baseQueue: current.baseQueue,
+        },
+        !current.shuffle,
+      );
+      localRef.current = {
+        ...current, queue: next.queue, shuffle: Boolean(next.shuffle),
+        baseQueue: next.baseQueue ?? current.baseQueue,
+      };
+      setLocalQueue(next.queue);
+      setLocalShuffle(Boolean(next.shuffle));
+      toast.success(next.shuffle
+        ? "Aleatório ligado neste celular: as próximas tocam embaralhadas."
+        : "Na sequência neste celular: as próximas voltam à ordem da playlist.");
+      return;
+    }
+    const target = !state?.shuffle;
+    void sendAcademiaConfirmed(
+      { action: "set-shuffle", shuffle: target, by: byName },
+      (c) => Boolean(c.shuffle) === target,
+      "A recepção não confirmou o aleatório/sequência. Confira o ALT aberto lá.",
+    ).then(() => {
+      if (confirmedRef.current && Boolean(confirmedRef.current.shuffle) === target) {
+        toast.success(target
+          ? "Aleatório ligado na academia: as próximas tocam embaralhadas."
+          : "Na sequência na academia: as próximas voltam à ordem da playlist.");
+      }
+    });
   };
 
   const toggleLocal = () => {
@@ -1168,7 +1385,9 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   };
 
   const stopLocal = () => {
-    try { localPlayerRef.current?.pauseVideo(); } catch { /* ignore */ }
+    try { localPlayerRef.current?.stopVideo(); } catch { /* ignore */ }
+    localRef.current = { ...localRef.current, shuffle: false, baseQueue: [] };
+    setLocalShuffle(false);
     syncLocal([], 0, false, "");
   };
 
@@ -1270,30 +1489,33 @@ export function GymMusicRemote({ byName }: { byName: string }) {
     if (playlist.tracks.length) {
       const queue = ordered(playlist.tracks);
       if (destination === "celular") {
-        playLocalTracks(queue, playlist.name);
+        playLocalTracks(queue, playlist.name, 0, order === "aleatorio", playlist.tracks.length ? playlist.tracks : queue);
         return;
       }
+      if (isReception) stopLocal();
       setBusy(`play-${playlist.id}`);
       patchLocal((current) => ({
         ...current,
         queue,
         index: 0,
         playing: true,
+        shuffle: order === "aleatorio",
+        baseQueue: playlist.tracks,
         activePlaylistId: playlist.id,
       }));
       try {
         const cmd: MusicCommand = {
-          action: "play-playlist", playlistId: playlist.id, queueTracks: queue,
+          action: "play-playlist", playlistId: playlist.id, queueTracks: queue, shuffle: order === "aleatorio",
           by: byName, cmdId: newPlaylistOpId(),
         };
         await send(cmd);
         let ok = await waitConfirmed(
-          (c) => c.activePlaylistId === playlist.id && c.queue.length > 0, 3_000,
+          (c) => c.activePlaylistId === playlist.id && c.playing && c.queue[c.index]?.id === queue[0]?.id, 3_000,
         );
         if (!ok) {
           await send(cmd);
           ok = await waitConfirmed(
-            (c) => c.activePlaylistId === playlist.id && c.queue.length > 0, 5_000,
+            (c) => c.activePlaylistId === playlist.id && c.playing && c.queue[c.index]?.id === queue[0]?.id, 5_000,
           );
         }
         if (ok) {
@@ -1336,19 +1558,22 @@ export function GymMusicRemote({ byName }: { byName: string }) {
       void refreshPlaylistLog();
       const queue = ordered(found);
       if (destination === "celular") {
-        playLocalTracks(queue, playlist.name);
+        playLocalTracks(queue, playlist.name, 0, order === "aleatorio", found);
         toast.success(`Músicas guardadas na playlist ${playlist.name} para todo mundo.`);
         return;
       }
+      if (isReception) stopLocal();
       patchLocal((current) => ({
         ...current,
         queue,
         index: 0,
         playing: true,
+        shuffle: order === "aleatorio",
+        baseQueue: found,
         activePlaylistId: playlist.id,
       }));
       const cmd: MusicCommand = {
-        action: "play-playlist", playlistId: playlist.id, tracks: found, queueTracks: queue,
+        action: "play-playlist", playlistId: playlist.id, tracks: found, queueTracks: queue, shuffle: order === "aleatorio",
         by: byName, opId: op.id, cmdId: newPlaylistOpId(),
       };
       await send(cmd);
@@ -1379,9 +1604,13 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   /** Toca uma música no destino escolhido no topo (academia ou celular). */
   const playTrackDestino = (music: MusicTrack, playlistTracks?: MusicTrack[], index = 0) => {
     if (destino === "celular") {
-      playLocalTracks(playlistTracks?.length ? playlistTracks : [music], music.title, index);
+      playLocalTracks(
+        playlistTracks?.length ? playlistTracks : [music], music.title, index,
+        false, playlistTracks?.length ? playlistTracks : [music],
+      );
       return;
     }
+    if (isReception) stopLocal();
     void sendAcademiaConfirmed(
       { action: "play-track", track: music, by: byName },
       // Confirmado quando a recepção está com esta música na fila atual
@@ -1677,6 +1906,26 @@ export function GymMusicRemote({ byName }: { byName: string }) {
               Próxima <SkipForward size={18} />
             </button>
           </div>
+
+          {/* Aleatório/sequência no player que está tocando: decide
+              dali para frente, sem voltar para a playlist. */}
+          <button
+            onClick={toggleShuffleDestino}
+            aria-pressed={destino === "celular" ? localShuffle : Boolean(state?.shuffle)}
+            aria-label={(destino === "celular" ? localShuffle : state?.shuffle)
+              ? "Aleatório ligado: tocar para voltar à sequência"
+              : "Na sequência: tocar para as próximas em ordem aleatória"}
+            className={`flex w-full items-center justify-center gap-2 rounded-lg border p-2.5 text-sm font-black ${
+              (destino === "celular" ? localShuffle : state?.shuffle)
+                ? "border-[#facc15] bg-[#facc15] text-black"
+                : "border-white/20 text-zinc-100"
+            }`}
+          >
+            <Shuffle size={16} />
+            {(destino === "celular" ? localShuffle : state?.shuffle)
+              ? "Aleatório ligado — toque para voltar à sequência"
+              : "Na sequência — toque para aleatório"}
+          </button>
 
           <div className="flex items-center gap-2">
             <span className="flex items-center gap-1 text-sm font-bold text-zinc-200">

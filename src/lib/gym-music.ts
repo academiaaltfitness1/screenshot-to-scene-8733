@@ -35,6 +35,11 @@ export interface MusicState {
   queue: MusicTrack[];
   index: number;
   playing: boolean;
+  /** true = próximas em ordem aleatória; false = na sequência da playlist. */
+  shuffle?: boolean;
+  /** Ordem original (na sequência) da fila, para voltar do aleatório
+   *  sem parar a música que está tocando. */
+  baseQueue?: MusicTrack[];
   volume: number;
   updatedBy: string;
   at: number;
@@ -375,6 +380,53 @@ export function removeFromQueue(state: MusicState, queueIndex: number): MusicSta
     queue,
     index,
     playing: queue.length > 0 ? state.playing : false,
+  };
+}
+
+/**
+ * Alterna aleatório/sequência dali para frente, sem parar a música atual:
+ * só as próximas mudam de ordem. Ligar embaralha as próximas; desligar
+ * volta as próximas para a ordem original da playlist (baseQueue).
+ * Músicas já tocadas e a atual ficam onde estão.
+ */
+export function setQueueShuffle(
+  state: MusicState,
+  shuffle: boolean,
+  random: () => number = Math.random,
+): MusicState {
+  const baseQueue = state.baseQueue?.length ? state.baseQueue : state.queue;
+  const pastAndCurrent = state.queue.slice(0, state.index + 1);
+  const upcoming = state.queue.slice(state.index + 1);
+  let nextUpcoming: MusicTrack[];
+  if (shuffle) {
+    nextUpcoming = shuffleTracks(upcoming, random);
+  } else {
+    // Volta para a sequência original. Cada ocorrência na base é usada
+    // uma vez só (a mesma música pode estar duas vezes na fila); o que
+    // não está na base (colocado na fila depois) fica no fim, na ordem.
+    const used = new Set<number>();
+    const inBase: MusicTrack[] = [];
+    const notInBase: MusicTrack[] = [];
+    for (const track of upcoming) {
+      const at = baseQueue.findIndex((t, i) => t.id === track.id && !used.has(i));
+      if (at >= 0) {
+        used.add(at);
+        inBase.push(track);
+      } else {
+        notInBase.push(track);
+      }
+    }
+    inBase.sort((a, b) => {
+      const pos = (t: MusicTrack) => baseQueue.findIndex((x) => x.id === t.id);
+      return pos(a) - pos(b);
+    });
+    nextUpcoming = [...inBase, ...notInBase];
+  }
+  return {
+    ...state,
+    shuffle,
+    baseQueue,
+    queue: [...pastAndCurrent, ...nextUpcoming],
   };
 }
 

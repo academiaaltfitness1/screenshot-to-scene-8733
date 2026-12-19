@@ -19,6 +19,7 @@ import {
   removeFromQueue,
   removeTrackFromPlaylist,
   renamePlaylist,
+  setQueueShuffle,
   shuffleTracks,
   upcomingQueue,
   type MusicState,
@@ -301,5 +302,39 @@ describe("mais músicas e comando do professor igual ao da recepção", () => {
     expect(rememberMusicCommand(seen, "cmd-1")).toBe(true);
     expect(rememberMusicCommand(seen, "cmd-2")).toBe(false);
     expect(rememberMusicCommand(seen, undefined)).toBe(false);
+  });
+});
+
+describe("aleatório/sequência no player que está tocando", () => {
+  const fila = () => baseState({
+    queue: [track("a"), track("b"), track("c"), track("d"), track("e")],
+    baseQueue: [track("a"), track("b"), track("c"), track("d"), track("e")],
+    index: 1,
+    shuffle: false,
+  });
+
+  it("ligar o aleatório embaralha só as próximas, sem parar a atual", () => {
+    const next = setQueueShuffle(fila(), true, () => 0);
+    expect(next.shuffle).toBe(true);
+    expect(next.index).toBe(1);
+    expect(next.queue.slice(0, 2).map((t) => t.id)).toEqual(["a", "b"]);
+    expect(next.queue.slice(2).map((t) => t.id).sort()).toEqual(["c", "d", "e"]);
+    expect(next.queue.slice(2).map((t) => t.id)).not.toEqual(["c", "d", "e"]);
+  });
+
+  it("desligar volta as próximas para a sequência da playlist", () => {
+    const shuffled = setQueueShuffle(fila(), true, () => 0);
+    const back = setQueueShuffle(shuffled, false);
+    expect(back.shuffle).toBe(false);
+    expect(back.queue.map((t) => t.id)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(back.index).toBe(1);
+  });
+
+  it("música colocada na fila depois fica no fim ao voltar à sequência", () => {
+    const state = fila();
+    state.queue = [track("a"), track("b"), track("e"), track("x"), track("c"), track("d")];
+    state.shuffle = true;
+    const back = setQueueShuffle(state, false);
+    expect(back.queue.map((t) => t.id)).toEqual(["a", "b", "c", "d", "e", "x"]);
   });
 });
