@@ -24,6 +24,11 @@ import { GymMusicRemote } from "@/components/app/GymMusic";
 import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
 import { registerAppServiceWorker } from "@/lib/service-worker";
 import { POLLOCK7_SITES, ageFromBirthDate, bodyFatParameter, parseNeckCm, pollock7, type PollockSex } from "@/lib/pollock";
+import {
+  WORKOUT_TEMPLATE_LOG_TITLE, cloneWorkoutTemplatePlan, newWorkoutTemplateId,
+  parseWorkoutTemplateOp, reconstructWorkoutTemplates, workoutTemplateOpBody,
+  workoutTemplateSummary, type WorkoutTemplate,
+} from "@/lib/workout-templates";
 
 const shark = sharkAsset.url;
 
@@ -792,6 +797,8 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
   const [plan, setPlan] = useState<WorkoutDraft[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [templateName, setTemplateName] = useState("");
+  const [savingTemplate, setSavingTemplate] = useState(false);
   // Exercício sendo ditado: aparece na ficha ao vivo, enquanto ele fala,
   // antes mesmo de a frase fechar. Ao fechar, entra de verdade nos campos.
   const [voicePreview, setVoicePreview] = useState<VoiceExercise[]>([]);
@@ -813,6 +820,19 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
         .eq("student_id", selected.id).eq("active", true).order("letter");
       if (error) throw error;
       return data ?? [];
+    },
+  });
+  const { data: savedTemplates = [] } = useQuery({
+    queryKey: ["professor-workout-templates"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("announcements")
+        .select("body,created_at").eq("title", WORKOUT_TEMPLATE_LOG_TITLE)
+        .order("created_at", { ascending: false }).limit(500);
+      if (error) throw error;
+      const ops = (data ?? []).reverse()
+        .map((row: any) => parseWorkoutTemplateOp(row.body))
+        .filter(Boolean) as NonNullable<ReturnType<typeof parseWorkoutTemplateOp>>[];
+      return reconstructWorkoutTemplates(ops);
     },
   });
   useEffect(() => {
@@ -1005,7 +1025,61 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
       exercises: [...(w.workout_exercises ?? [])].sort((a: any, b: any) => a.sort_order - b.sort_order)
         .map((e: any) => ({ exercise: e.exercise, sets: e.sets, reps: e.reps, load: e.load, rest: e.rest, notes: e.notes ?? "" })),
     })));
-    toast.success("Ficha copiada. Ajuste e salve.");
+    const source = students.find((s: Student) => s.id === otherId);
+    setActiveIdx(0);
+    toast.success(`Treino de ${source?.name ?? "outro aluno"} copiado para ${selected.name.split(" ")[0]}. Ajuste e salve.`);
+  }
+
+  function applyTemplate(name: string, templatePlan: WorkoutDraft[]) {
+    if (plan.length && !confirm(`Aplicar o modelo “${name}” substitui a ficha que está sendo editada. Continuar?`)) return;
+    setPlan(cloneWorkoutTemplatePlan(templatePlan));
+    setActiveIdx(0);
+    toast.success(`Modelo “${name}” aplicado. Ajuste e salve para ${selected.name.split(" ")[0]}.`);
+  }
+
+  async function saveAsTemplate() {
+    const name = templateName.trim();
+    if (!name) { toast.error("Dê um nome ao modelo, ex.: ABC iniciante."); return; }
+    const cleanPlan = cloneWorkoutTemplatePlan(planRef.current);
+    if (!cleanPlan.length) { toast.error("Monte pelo menos um exercício antes de salvar o modelo."); return; }
+    const existing = savedTemplates.find((t) => t.name.trim().toLowerCase() === name.toLowerCase());
+    if (existing && !confirm(`Já existe o modelo “${existing.name}”. Atualizar com a ficha atual?`)) return;
+    setSavingTemplate(true);
+    try {
+      const template: WorkoutTemplate = {
+        id: existing?.id ?? newWorkoutTemplateId(), name, plan: cleanPlan,
+        updatedBy: me.name, updatedAt: Date.now(),
+      };
+      const { error } = await supabase.from("announcements").insert({
+        title: WORKOUT_TEMPLATE_LOG_TITLE,
+        body: workoutTemplateOpBody({
+          v: 1, id: newWorkoutTemplateId(), at: Date.now(), by: me.name,
+          kind: "save", template,
+        }),
+        created_by: me.id,
+      });
+      if (error) throw error;
+      setTemplateName("");
+      toast.success(existing ? `Modelo “${name}” atualizado.` : `Modelo “${name}” salvo. Ele fica disponível para toda a equipe.`);
+      qc.invalidateQueries({ queryKey: ["professor-workout-templates"] });
+    } catch (e) { toast.error(errMsg(e)); } finally { setSavingTemplate(false); }
+  }
+
+  async function deleteTemplate(template: WorkoutTemplate) {
+    if (!confirm(`Excluir o modelo “${template.name}” da lista? As fichas já salvas nos alunos não mudam.`)) return;
+    try {
+      const { error } = await supabase.from("announcements").insert({
+        title: WORKOUT_TEMPLATE_LOG_TITLE,
+        body: workoutTemplateOpBody({
+          v: 1, id: newWorkoutTemplateId(), at: Date.now(), by: me.name,
+          kind: "delete", templateId: template.id,
+        }),
+        created_by: me.id,
+      });
+      if (error) throw error;
+      toast.success(`Modelo “${template.name}” excluído da lista.`);
+      qc.invalidateQueries({ queryKey: ["professor-workout-templates"] });
+    } catch (e) { toast.error(errMsg(e)); }
   }
 
   async function save(planToSave: WorkoutDraft[] = planRef.current) {
@@ -1090,19 +1164,53 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
               exercício”, “volta lá no segundo exercício”, “coloque o segundo no último”,
               “coloque o último no primeiro”. “Salvar o treino” salva e “apaga tudo” limpa.
             </p>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <select defaultValue="" onChange={(e) => { const t = TEMPLATES[e.target.value]; if (t) { if (!plan.length || confirm("Aplicar o modelo substitui a ficha em edição. Continuar?")) setPlan(JSON.parse(JSON.stringify(t))); } e.target.value = ""; }}
-                className="rounded-lg border border-white/15 bg-black p-3">
-                <option value="">Modelo pronto…</option>
-                {Object.keys(TEMPLATES).map((k) => <option key={k} value={k}>{k}</option>)}
-              </select>
+            <div className="mt-3 rounded-xl border border-[#facc15]/30 bg-black p-3">
+              <p className="font-black text-[#facc15]">Copiar treino ou usar modelo pré-definido</p>
+              <p className="mt-1 text-sm text-zinc-400">
+                Copie a ficha já montada de outro aluno ou toque num modelo para preencher
+                automaticamente. Depois ajuste e salve para {selected.name.split(" ")[0]}.
+              </p>
               <select defaultValue="" onChange={(e) => { void copyFrom(e.target.value); e.target.value = ""; }}
-                className="rounded-lg border border-white/15 bg-black p-3">
-                <option value="">Copiar de outro aluno…</option>
+                className="mt-3 w-full rounded-lg border border-white/15 bg-[#151515] p-3 font-semibold">
+                <option value="">Copiar treino de outro aluno…</option>
                 {students.filter((s: Student) => s.id !== selected.id).map((s: Student) => (
                   <option key={s.id} value={s.id}>{s.matricula} — {s.name}</option>
                 ))}
               </select>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {Object.entries(TEMPLATES).map(([name, templatePlan]) => (
+                  <button key={name} onClick={() => applyTemplate(name, templatePlan)}
+                    className="rounded-lg bg-[#facc15] px-3 py-2.5 text-left font-black text-black">
+                    {name}
+                    <span className="block text-[11px] font-bold">{workoutTemplateSummary(templatePlan)}</span>
+                  </button>
+                ))}
+                {savedTemplates.map((template) => (
+                  <span key={template.id} className="flex overflow-hidden rounded-lg border border-[#facc15]/50">
+                    <button onClick={() => applyTemplate(template.name, template.plan)}
+                      className="px-3 py-2.5 text-left font-black text-[#facc15]">
+                      {template.name}
+                      <span className="block text-[11px] font-bold text-zinc-400">
+                        {workoutTemplateSummary(template.plan)}{template.updatedBy ? ` · ${template.updatedBy.split(" ")[0]}` : ""}
+                      </span>
+                    </button>
+                    <button aria-label={`Excluir modelo ${template.name}`} onClick={() => void deleteTemplate(template)}
+                      className="border-l border-white/10 px-2 text-red-400"><Trash2 size={16} /></button>
+                  </span>
+                ))}
+              </div>
+              <div className="mt-3 flex gap-2">
+                <input value={templateName} onChange={(e) => setTemplateName(e.target.value)}
+                  placeholder="Nome do novo modelo, ex.: ABC iniciante"
+                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#151515] p-3" />
+                <button onClick={() => void saveAsTemplate()} disabled={savingTemplate}
+                  className="shrink-0 rounded-lg border border-[#facc15] px-3 py-3 font-black text-[#facc15] disabled:opacity-50">
+                  {savingTemplate ? "Salvando…" : "Salvar ficha como modelo"}
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-zinc-500">
+                Pode salvar quantos modelos quiser. Mesmo nome atualiza o modelo existente.
+              </p>
             </div>
           </>
         )}
@@ -1346,6 +1454,8 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
   const qc = useQueryClient();
   const [form, setForm] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [templateName, setTemplateName] = useState("");
+  const [savingTemplate, setSavingTemplate] = useState(false);
   // Protocolo Pollock de 7 dobras: sexo e idade vêm do cadastro do aluno
   // (dá para corrigir aqui), o cálculo aparece ao vivo e o percentual
   // calculado é o que salva em % de gordura.

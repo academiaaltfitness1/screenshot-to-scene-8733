@@ -20,7 +20,7 @@ const INTERNAL_MARKER_RE = /\[\[ALT_[A-Z_]+/;
 
 // Títulos dos registros internos antigos, para o caso de algum ter sido
 // gravado sem o marcador no corpo.
-const INTERNAL_TITLES = ["Playlist da academia"];
+const INTERNAL_TITLES = ["Playlist da academia", "Modelos de treino da academia"];
 const INTERNAL_TITLE_PREFIXES = ["Check-in ", "Link de validação "];
 
 /** É promoção/comunicado geral do aluno (o que a tela Promoções mostra)? */
