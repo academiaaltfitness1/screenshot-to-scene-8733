@@ -14,8 +14,8 @@ import { releaseTurnstileSmart } from "@/lib/turnstile-release";
 import { todayISO } from "@/lib/access";
 import { errMsg } from "@/lib/format";
 import {
-  altMessageBody, parseAltMessage, parseVoiceWorkoutBatch, stripWorkoutMarkers,
-  withWorkoutValidity, workoutSavedAnnouncement, workoutValidity, type VoiceExercise,
+  altMessageBody, parseAltMessage, parseVoiceWorkoutBatch, parseWorkoutChangeNote, stripWorkoutMarkers,
+  withWorkoutValidity, workoutChangeNote, workoutSavedAnnouncement, workoutValidity, type VoiceExercise,
 } from "@/lib/professor";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
@@ -261,6 +261,24 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
     refetchInterval: 60000,
   });
 
+  const { data: changeRequests = [] } = useQuery({
+    queryKey: ["professor-change-requests"],
+    queryFn: async () => {
+      const { data, error } = await (supabase as any).from("student_workout_review_requests")
+        .select("id,student_id,note,created_at,students(name,matricula,photo_url)")
+        .eq("status", "pendente").order("created_at", { ascending: false }).limit(50);
+      if (error) throw error;
+      return data ?? [];
+    },
+    refetchInterval: 30000,
+  });
+  // Pedido chega para o professor escolhido; administrador vê todos e pode
+  // encaminhar. Pedido antigo sem professor escolhido aparece para todos.
+  const myChangeRequests = changeRequests.filter((r: any) => {
+    const chosen = parseWorkoutChangeNote(r.note).professorId;
+    return me.isAdmin || !chosen || chosen === me.id;
+  });
+
   const myClasses = classes.filter((c) => c.instructor_id === me.id);
   const visibleStudents = useMemo(() => {
     const base = onlyMine && myStudentIds.length ? students.filter((s) => myStudentIds.includes(s.id)) : students;
@@ -276,8 +294,20 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
     }
     return map;
   }, [attendance]);
-  const todayAttendance = attendance.filter((a) => a.occurred_at.slice(0, 10) === today && a.allowed);
-  const todayStudentIds = [...new Set(todayAttendance.map((a) => a.student_id).filter(Boolean))] as string[];
+  // Quem está na academia AGORA: última passagem de hoje foi entrada,
+  // há no máximo 3 horas (sem saída registrada depois).
+  const nowStudents = useMemo(() => {
+    const latest = new Map<string, any>();
+    for (const a of attendance) {
+      if (!a.student_id || !a.allowed || a.occurred_at.slice(0, 10) !== today) continue;
+      if (!latest.has(a.student_id)) latest.set(a.student_id, a);
+    }
+    return [...latest.values()]
+      .filter((a) => a.direction !== "saida" && Date.now() - new Date(a.occurred_at).getTime() <= 3 * 3600000)
+      .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
+      .map((a) => ({ student: students.find((st) => st.id === a.student_id), enteredAt: a.occurred_at }))
+      .filter((x) => x.student) as { student: Student; enteredAt: string }[];
+  }, [attendance, students, today]);
   const weekday = WEEKDAYS[new Date().getDay()];
   const todayClasses = myClasses.filter((c) => (c.weekdays ?? "").split(/[,\s]+/).some((d) => d.startsWith(weekday)));
 
@@ -328,7 +358,7 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
         {tab === "hoje" && (
           <HojeTab
             me={me} todayClasses={todayClasses} classes={classes}
-            todayStudents={students.filter((s) => todayStudentIds.includes(s.id))}
+            nowStudents={nowStudents} changeRequests={myChangeRequests}
             avisos={avisos} recados={recados} onOpenStudent={openStudent}
             onGoAulas={() => setTab("aulas")}
           />
@@ -360,8 +390,8 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
             <button key={id} onClick={() => setTab(id)}
               className={"relative flex flex-col items-center gap-1 py-3 text-[11px] font-bold " + (tab === id ? "text-[#facc15]" : "text-zinc-400")}>
               <Icon size={21} />{label}
-              {id === "hoje" && avisos.length > 0 && (
-                <span className="absolute right-3 top-1 rounded-full bg-red-500 px-1.5 text-[10px] font-black text-white">{avisos.length}</span>
+              {id === "hoje" && avisos.length + myChangeRequests.length > 0 && (
+                <span className="absolute right-3 top-1 rounded-full bg-red-500 px-1.5 text-[10px] font-black text-white">{avisos.length + myChangeRequests.length}</span>
               )}
             </button>
           ))}
@@ -401,7 +431,7 @@ async function sendAltMessage(target: Parameters<typeof altMessageBody>[0], titl
   if (error) throw error;
 }
 
-function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, onOpenStudent, onGoAulas }: any) {
+function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, avisos, recados, onOpenStudent, onGoAulas }: any) {
   const [releasing, setReleasing] = useState(false);
   async function release() {
     setReleasing(true);
@@ -410,6 +440,35 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
       toast.success(r.confirmed ? "Catraca liberada pela recepção." : "Pedido enviado. A recepção ainda não confirmou — confira o computador ligado.");
     } catch (e) { toast.error(errMsg(e)); } finally { setReleasing(false); }
   }
+  const qc = useQueryClient();
+  const { data: team = [] } = useQuery({
+    queryKey: ["professor-login-team"],
+    enabled: !!me.isAdmin && changeRequests.length > 0,
+    queryFn: async () => {
+      const { data } = await supabase.rpc("login_staff_list");
+      return (data ?? []).filter((t) => /professor|instrutor|admin/i.test(t.cargo ?? ""));
+    },
+  });
+  async function forward(request: any, professor: { id: string; full_name: string }) {
+    const parsed = parseWorkoutChangeNote(request.note);
+    const { error } = await (supabase as any).from("student_workout_review_requests")
+      .update({ note: workoutChangeNote(professor.id, professor.full_name, parsed.text) })
+      .eq("id", request.id).eq("status", "pendente");
+    if (error) { toast.error("Não foi possível encaminhar o pedido."); return; }
+    toast.success(`Pedido encaminhado para ${professor.full_name.split(" ")[0]}.`);
+    qc.invalidateQueries({ queryKey: ["professor-change-requests"] });
+  }
+  const muayNext = (() => {
+    // No momento, a aula da academia é Muay Thai, terça e quinta às 19:30.
+    const now = new Date();
+    for (let add = 0; add < 8; add++) {
+      const d = new Date(now); d.setDate(now.getDate() + add);
+      if ([2, 4].includes(d.getDay()) && (add > 0 || now.getHours() * 60 + now.getMinutes() < 19 * 60 + 30)) {
+        return add === 0 ? "hoje, às 19:30" : `${["domingo","segunda","terça","quarta","quinta","sexta","sábado"][d.getDay()]}, às 19:30`;
+      }
+    }
+    return "terça e quinta, às 19:30";
+  })();
   return (
     <>
       {/* O que mais usa, tudo na primeira tela, sem rolar: check-ins
@@ -426,7 +485,7 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
         <GymMusicRemote byName={me.name} />
       </Card>
 
-      <Card title="Aulas de hoje" icon={CalendarClock}>
+      <Card title="Aulas" icon={CalendarClock}>
         {todayClasses.length ? (
           <div className="space-y-2">
             {todayClasses.map((c: any) => (
@@ -436,16 +495,56 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
               </button>
             ))}
           </div>
-        ) : <p className="text-sm text-zinc-400">Nenhuma aula sua hoje{classes.length ? " (suas turmas aparecem na aba Aulas)" : ""}.</p>}
+        ) : (
+          <button onClick={onGoAulas} className="flex w-full items-center justify-between rounded-lg bg-black p-2.5 text-left">
+            <span><strong>Muay Thai</strong><small className="block text-zinc-400">Terça e quinta · próxima aula {muayNext}</small></span>
+            <span className="font-black text-[#facc15]">19:30</span>
+          </button>
+        )}
       </Card>
 
-      <Card title={`Na academia hoje (${todayStudents.length})`} icon={Users}>
-        {todayStudents.length ? (
-          <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">{todayStudents.slice(0, 30).map((s: Student) => (
-            <StudentRow key={s.id} s={s} hint="treinou hoje" onClick={() => onOpenStudent(s)} />
+      <Card title={`Na academia agora (${nowStudents.length})`} icon={Users}>
+        <p className="mb-2 text-xs text-zinc-400">Quem entrou e ainda não saiu — para você identificar e chamar pelo nome.</p>
+        {nowStudents.length ? (
+          <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">{nowStudents.map(({ student, enteredAt }: any) => (
+            <StudentRow key={student.id} s={student}
+              hint={`entrou às ${new Date(enteredAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`}
+              onClick={() => onOpenStudent(student)} />
           ))}</div>
-        ) : <p className="text-sm text-zinc-400">Ninguém passou na catraca ainda hoje.</p>}
+        ) : <p className="text-sm text-zinc-400">Ninguém na academia neste momento.</p>}
       </Card>
+
+      {changeRequests.length > 0 && (
+        <Card title={`Pedidos de troca de treino (${changeRequests.length})`} icon={Dumbbell}>
+          <p className="mb-2 text-xs text-zinc-400">Alunos que pediram troca de treino pelo aplicativo{me.isAdmin ? ". Você pode montar ou encaminhar para outro professor" : " para você"}.</p>
+          <div className="space-y-2">{changeRequests.map((r: any) => {
+            const parsed = parseWorkoutChangeNote(r.note);
+            const student = { id: r.student_id, name: r.students?.name ?? "Aluno", matricula: r.students?.matricula ?? "—", photo_url: r.students?.photo_url ?? null };
+            return (
+              <div key={r.id} className="rounded-lg bg-black p-3">
+                <StudentRow s={student as Student}
+                  hint={`pediu em ${new Date(r.created_at).toLocaleDateString("pt-BR")}${parsed.professorName ? ` · para ${parsed.professorName.split(" ")[0]}` : ""}`}
+                  onClick={() => onOpenStudent(student, "treino")} />
+                {parsed.text && <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-300">“{parsed.text}”</p>}
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button onClick={() => onOpenStudent(student, "treino")}
+                    className="rounded-lg bg-[#facc15] px-3 py-2 text-sm font-black text-black">Montar treino</button>
+                  {me.isAdmin && team.filter((t: any) => t.id !== parsed.professorId).length > 0 && (
+                    <select defaultValue="" aria-label="Encaminhar para outro professor"
+                      onChange={(e) => { const t = team.find((x: any) => x.id === e.target.value); if (t) void forward(r, t); e.currentTarget.value = ""; }}
+                      className="rounded-lg border border-white/20 bg-[#151515] px-3 py-2 text-sm font-bold">
+                      <option value="">Encaminhar para…</option>
+                      {team.filter((t: any) => t.id !== parsed.professorId).map((t: any) => (
+                        <option key={t.id} value={t.id}>{t.full_name}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+            );
+          })}</div>
+        </Card>
+      )}
 
       {recados.length > 0 && (
         <Card title="Recados da academia" icon={MessageCircle}>
@@ -458,14 +557,17 @@ function HojeTab({ me, todayClasses, classes, todayStudents, avisos, recados, on
         </Card>
       )}
 
-      <Card title={`Avisos (${avisos.length})`} icon={Bell}>
+      <Card title={`Avisos do seu trabalho (${avisos.length})`} icon={Bell}>
+        <p className="mb-2 text-xs text-zinc-400">
+          Lembretes para você cuidar dos seus alunos: treino vencendo ou ficha antiga,
+          avaliação vencida e aniversariante do dia. Toque no aluno para abrir a ficha dele.
+        </p>
         {avisos.length ? (
           <div className="max-h-80 space-y-1.5 overflow-y-auto pr-0.5">{avisos.map((a: any, i: number) => (
             <StudentRow key={i} s={a.student} hint={a.text} onClick={() => onOpenStudent(a.student)} />
           ))}</div>
-        ) : <p className="text-sm text-zinc-400">Nenhum aviso: treinos e avaliações em dia.</p>}
+        ) : <p className="text-sm text-zinc-400">Nenhum aviso: treinos e avaliações dos seus alunos estão em dia.</p>}
       </Card>
-      <p className="text-center text-xs text-zinc-500">Olá, {me.name.split(" ")[0]}. Você não vê contas nem valores aqui — só o trabalho com os alunos.</p>
     </>
   );
 }
@@ -890,6 +992,11 @@ function TreinoTab({ me, students, selected, onSelect }: any) {
       } else {
         toast.success(`Treino salvo. ${selected.name.split(" ")[0]} recebeu o aviso com seu nome no aplicativo.`);
       }
+      // Pedido de troca desse aluno fica atendido ao salvar a ficha nova.
+      await (supabase as any).from("student_workout_review_requests")
+        .update({ status: "atendido", reviewed_by: me.id, reviewed_at: new Date().toISOString() })
+        .eq("student_id", selected.id).eq("status", "pendente");
+      qc.invalidateQueries({ queryKey: ["professor-change-requests"] });
       qc.invalidateQueries({ queryKey: ["professor-workouts", selected.id] });
       qc.invalidateQueries({ queryKey: ["professor-workouts-meta"] });
       qc.invalidateQueries({ queryKey: ["professor-my-students", me.id] });
@@ -1129,7 +1236,7 @@ function AulasTab({ me, myClasses, allClasses, students, attendance }: any) {
               );
             })}
           </div>
-        ) : <p className="text-sm text-zinc-400">Nenhuma turma cadastrada ainda.</p>}
+        ) : <p className="text-sm text-zinc-400">Aula da academia: <strong className="text-white">Muay Thai, terça e quinta às 19:30</strong>. A turma aparece aqui quando a recepção vincular os alunos em Turmas.</p>}
       </Card>
       <p className="text-center text-xs text-zinc-500">Presença com um toque. A contagem de aulas ajuda na graduação do Muay Thai.</p>
     </div>

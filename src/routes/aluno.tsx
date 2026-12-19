@@ -6,7 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { StudentLogin } from "@/components/aluno/StudentLogin";
 import { ExerciseIllustration, StudentWorkoutExecution } from "@/components/aluno/StudentWorkoutExecution";
 import { StudentFinanceAnnouncements } from "@/components/aluno/StudentFinanceAnnouncements";
-import { StudentGoalProgress } from "@/components/aluno/StudentGoalProgress";
+import { RequestWorkoutChange, StudentGoalProgress } from "@/components/aluno/StudentGoalProgress";
 import { StudentAttendanceHistory } from "@/components/aluno/StudentAttendanceHistory";
 import { StudentMembershipQr } from "@/components/aluno/StudentMembershipQr";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
@@ -301,6 +301,7 @@ function StudentPortal() {
         </>)}
 
         {regular && tab === "treino" && (<>
+          {profile?.id && <RequestWorkoutChange studentId={profile.id} />}
           <section className="rounded-xl border border-white/10 bg-[#151515] p-4">
             <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><Dumbbell className="text-[#facc15]" /> Seu treino</h2>
             {nextWorkout ? renderWorkout(nextWorkout, true)

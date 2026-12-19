@@ -5,6 +5,8 @@ import {
   parseAltMessage,
   parseVoiceWorkout,
   parseVoiceWorkoutBatch,
+  parseWorkoutChangeNote,
+  workoutChangeNote,
 } from "./professor";
 
 describe("mensagem professor -> aluno sem expor contato", () => {
@@ -117,5 +119,21 @@ describe("ajustes por voz na ficha", () => {
       .toEqual([{ type: "move", from: "last", to: "last" }]);
     expect(parseVoiceWorkoutBatch("troca o segundo com o último"))
       .toEqual([{ type: "swap", a: 1, b: "last" }]);
+  });
+});
+
+describe("pedido de troca de treino com professor escolhido", () => {
+  it("guarda professor e recado, e lê de volta", () => {
+    const note = workoutChangeNote("11111111-1111-1111-1111-111111111111", "Lucimara Silva", "quero focar em pernas");
+    const parsed = parseWorkoutChangeNote(note);
+    expect(parsed.professorId).toBe("11111111-1111-1111-1111-111111111111");
+    expect(parsed.professorName).toBe("Lucimara Silva");
+    expect(parsed.text).toBe("quero focar em pernas");
+    expect(note.length).toBeLessThanOrEqual(300);
+  });
+  it("pedido antigo sem professor continua legível", () => {
+    expect(parseWorkoutChangeNote("revisar meu treino")).toEqual({
+      professorId: null, professorName: null, text: "revisar meu treino",
+    });
   });
 });

@@ -67,6 +67,21 @@ export function workoutSavedAnnouncement(studentId: string, studentName: string,
   };
 }
 
+// Pedido de troca de treino do aluno (student_workout_review_requests):
+// o professor escolhido vai num marcador no campo note, sem migração.
+const CHANGE_RE = /^\[\[ALT_TROCA:([0-9a-fA-F-]{36}):([^\]]+)\]\]\s*/;
+export function workoutChangeNote(professorId: string, professorName: string, note: string): string {
+  return `[[ALT_TROCA:${professorId}:${professorName.trim()}]] ${note.trim()}`.trim().slice(0, 300);
+}
+export function parseWorkoutChangeNote(note: string | null | undefined): {
+  professorId: string | null; professorName: string | null; text: string;
+} {
+  const raw = note ?? "";
+  const m = raw.match(CHANGE_RE);
+  if (!m) return { professorId: null, professorName: null, text: raw };
+  return { professorId: m[1], professorName: m[2], text: raw.slice(m[0].length) };
+}
+
 // Validade do treino guardada nas observações da ficha (sem migração):
 // [[ALT_VALIDADE:2027-01-18]] some da exibição para aluno e professor.
 const VALIDITY_RE = /\[\[ALT_VALIDADE:(\d{4}-\d{2}-\d{2})\]\]\s*/;
