@@ -131,7 +131,10 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
   const [selectedWorkout, setSelectedWorkout] = useState<string | null>(null);
   const [loads, setLoads] = useState<Record<string, string>>({});
   const [reps, setReps] = useState<Record<string, string>>({});
-  const [durations, setDurations] = useState<Record<string, string>>({});
+  // Série atual de cada exercício (0 = 1ª) e séries já registradas.
+  // A prescrição do professor é só leitura; o aluno registra o que fez.
+  const [currentSet, setCurrentSet] = useState<Record<string, number>>({});
+  const [doneSets, setDoneSets] = useState<Record<string, number[]>>({});
   const [restTimers, setRestTimers] = useState<Record<string, number>>({});
   const [clock, setClock] = useState(Date.now());
   const [doneIds, setDoneIds] = useState<string[]>([]);
@@ -209,6 +212,7 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
       if (error) throw error;
       setSessionId(data);
       setSelectedWorkout(workout.id);
+      setDoneIds([]); setCurrentIdx(0); setCurrentSet({}); setDoneSets({});
       toast.success("Treino iniciado. Registre suas séries durante a execução.");
       await client.invalidateQueries({ queryKey: ["student-workout-history"] });
     } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível iniciar."); }
@@ -231,21 +235,36 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
     finally { setBusy(false); }
   }
 
-  async function saveExerciseLogs(ex: Workout["workout_exercises"][number], status: "concluido" | "pulado", skipReason?: string) {
-    if (!sessionId) return;
-    const count = Math.max(1, Math.min(20, Number.parseInt(ex.sets, 10) || 1));
+  function setCount(ex: Workout["workout_exercises"][number]) {
+    return Math.max(1, Math.min(20, Number.parseInt(ex.sets, 10) || 1));
+  }
+
+  async function saveExerciseLogs(
+    ex: Workout["workout_exercises"][number],
+    status: "concluido" | "pulado",
+    skipReason?: string,
+    options?: { upTo?: number; silent?: boolean; advanceExercise?: boolean },
+  ) {
+    if (!sessionId) return false;
+    const total = setCount(ex);
+    const count = status === "pulado" ? total : Math.max(1, Math.min(total, options?.upTo ?? total));
+    const lastLoad = lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load;
+    // Meta do professor é só leitura: se ele fez as reps prescritas
+    // (número único) e não digitou nada, vale a meta. Faixa (10 a 15)
+    // em branco fica sem registro, para não inventar número.
+    const prescribedReps = /^\d+$/.test(String(ex.reps ?? "").trim()) ? Number.parseInt(ex.reps, 10) : Number.NaN;
     const rows = Array.from({ length: count }, (_, index) => {
       const key = ex.id + ":" + (index + 1);
-      const loadValue = (loads[key] ?? ex.load ?? "").replace(",", ".");
-      const load = loadValue.trim() ? Number(loadValue) : Number.NaN;
-      const repCount = Number.parseInt(reps[key] ?? "", 10);
-      const duration = Number.parseInt(durations[key] ?? "", 10);
+      const loadValue = (loads[key] ?? "").trim() || (lastLoad != null ? String(lastLoad) : ex.load ?? "");
+      const load = Number(String(loadValue).replace(",", "."));
+      const typedReps = Number.parseInt(reps[key] ?? "", 10);
+      const repCount = Number.isFinite(typedReps) ? typedReps : prescribedReps;
       return {
         session_id: sessionId, exercise_id: ex.id, exercise_name: ex.exercise,
         sort_order: ex.sort_order, set_number: index + 1,
         load: status === "pulado" || !Number.isFinite(load) ? null : load,
         reps: status === "pulado" || !Number.isFinite(repCount) ? null : repCount,
-        duration_seconds: status === "pulado" || !Number.isFinite(duration) ? null : duration,
+        duration_seconds: null,
         status, skip_reason: status === "pulado" ? skipReason ?? null : null,
       };
     });
@@ -256,15 +275,37 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
       if (deleteError) throw deleteError;
       const { error } = await supabase.from("workout_set_logs").insert(rows);
       if (error) throw error;
-      toast.success(status === "pulado" ? "Exercício marcado como pulado." : "Séries registradas.");
-      setDoneIds(v=>v.includes(ex.id)?v:[...v,ex.id]); setCurrentIdx(v=>v+1);
+      if (!options?.silent) toast.success(status === "pulado" ? "Exercício marcado como pulado." : "Exercício concluído.");
+      if (options?.advanceExercise !== false) {
+        setDoneIds(v=>v.includes(ex.id)?v:[...v,ex.id]); setCurrentIdx(v=>v+1);
+      }
       await client.invalidateQueries({ queryKey: ["student-last-set-logs"] });
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível registrar o exercício."); }
+      return true;
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível registrar o exercício."); return false; }
     finally { setBusy(false); }
   }
 
+  // Termina a série atual: registra o que ele fez, avança para a
+  // próxima e já dispara o descanso prescrito. Na última, conclui
+  // o exercício e vai ao próximo.
+  async function finishSet(ex: Workout["workout_exercises"][number]) {
+    const total = setCount(ex);
+    const current = Math.min(currentSet[ex.id] ?? 0, total - 1);
+    const done = Array.from(new Set([...(doneSets[ex.id] ?? []), current])).sort((a, b) => a - b);
+    setDoneSets(v => ({ ...v, [ex.id]: done }));
+    if (current >= total - 1) {
+      await saveExerciseLogs(ex, "concluido", undefined, { upTo: total });
+      return;
+    }
+    setCurrentSet(v => ({ ...v, [ex.id]: current + 1 }));
+    startRest(ex);
+    await saveExerciseLogs(ex, "concluido", undefined, { upTo: current + 1, silent: true, advanceExercise: false });
+  }
+
   async function logExercise(ex: Workout["workout_exercises"][number]) {
-    await saveExerciseLogs(ex, "concluido");
+    const done = doneSets[ex.id] ?? [];
+    const upTo = Math.max(done.length, (currentSet[ex.id] ?? 0) + 1);
+    await saveExerciseLogs(ex, "concluido", undefined, { upTo });
   }
 
   async function skipExercise(ex: Workout["workout_exercises"][number]) {
@@ -322,26 +363,60 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
           </div>;
         })()}
         <ExerciseIllustration exercise={ex.exercise} videoUrl={ex.video_url ?? null} />
-        <p className="mt-2 text-xs text-zinc-400">{ex.sets} séries · {ex.reps} repetições · descanso {ex.rest}</p>
-        <button type="button" onClick={()=>startRest(ex)} className="mt-2 rounded border border-[#facc15]/40 px-3 py-1.5 text-xs font-bold text-[#facc15]">
-          {(restTimers[ex.id] ?? 0) > clock ? "Descansando " + Math.ceil(((restTimers[ex.id] ?? clock) - clock) / 1000) + "s" : "Iniciar descanso (" + restSeconds(ex.rest) + "s)"}
-        </button>{lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load != null && <p className="mt-1 text-xs text-emerald-400">Última carga registrada: {Number(lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load).toLocaleString("pt-BR")} kg</p>}
-        <div className="mt-2 space-y-1">
-          <div className="grid grid-cols-[2rem_1fr_1fr_1fr] gap-1 px-1 text-[10px] font-bold uppercase text-zinc-500"><span>Série</span><span>Carga kg</span><span>Reps</span><span>Tempo seg.</span></div>
-          {Array.from({length: Math.max(1, Math.min(20, Number.parseInt(ex.sets, 10) || 1))}, (_, index) => {
-            const key = ex.id + ":" + (index + 1);
-            return <div key={key} className="grid grid-cols-[2rem_1fr_1fr_1fr] items-center gap-1 rounded-md bg-black/70 px-1 py-0.5">
-              <span className="text-xs font-black text-[#facc15]">{index + 1}ª</span>
-              <input aria-label={`Carga da série ${index + 1} em quilos`} inputMode="decimal" value={loads[key] ?? (lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load != null ? String(lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load) : ex.load ?? "")} onChange={e=>setLoads(v=>({...v,[key]:e.target.value}))} className="h-9 w-full min-w-0 rounded border border-white/15 bg-black px-2 text-sm text-white"/>
-              <input aria-label={`Repetições da série ${index + 1}`} inputMode="numeric" value={reps[key] ?? ex.reps ?? ""} onChange={e=>setReps(v=>({...v,[key]:e.target.value}))} className="h-9 w-full min-w-0 rounded border border-white/15 bg-black px-2 text-sm text-white"/>
-              <input aria-label={`Tempo da série ${index + 1} em segundos`} inputMode="numeric" value={durations[key] ?? ""} onChange={e=>setDurations(v=>({...v,[key]:e.target.value}))} className="h-9 w-full min-w-0 rounded border border-white/15 bg-black px-2 text-sm text-white" placeholder="—"/>
-            </div>;
-          })}
-        </div>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <button disabled={busy} onClick={()=>logExercise(ex)} className="rounded bg-[#facc15] px-3 py-2 text-sm font-bold text-black">Concluir exercício e ir ao próximo</button>
-          <button disabled={busy} onClick={()=>skipExercise(ex)} className="rounded border border-white/20 px-3 py-2 text-sm font-semibold text-zinc-200">Pular com motivo</button>
-        </div>
+        {(() => {
+          const total = setCount(ex);
+          const current = Math.min(currentSet[ex.id] ?? 0, total - 1);
+          const done = doneSets[ex.id] ?? [];
+          const key = ex.id + ":" + (current + 1);
+          const lastLoad = lastByName.get(ex.exercise.trim().toLocaleLowerCase("pt-BR"))?.load;
+          const resting = (restTimers[ex.id] ?? 0) > clock;
+          const restLeft = Math.ceil(((restTimers[ex.id] ?? clock) - clock) / 1000);
+          return <div className="mt-2">
+            {/* Prescrição do professor: só leitura, aluno não edita. */}
+            <p className="rounded-md bg-white/5 px-2 py-1.5 text-xs font-bold text-zinc-200">
+              Professor: {ex.sets} séries × {ex.reps} repetições{ex.load ? " · carga " + ex.load : ""} · descanso {ex.rest}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {Array.from({ length: total }, (_, index) => (
+                <button key={index} type="button" onClick={() => setCurrentSet(v => ({ ...v, [ex.id]: index }))}
+                  className={"rounded-full px-2.5 py-1 text-xs font-black " + (done.includes(index) ? "bg-emerald-600 text-white" : index === current ? "bg-[#facc15] text-black" : "border border-white/20 text-zinc-400")}>
+                  {done.includes(index) ? "✓ " : ""}{index + 1}ª
+                </button>
+              ))}
+              <span className="text-[11px] text-zinc-500">toque numa série para voltar nela</span>
+            </div>
+            {resting && <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-[#facc15]/40 px-2 py-1.5">
+              <span className="text-sm font-black text-[#facc15]">Descansando {restLeft}s</span>
+              <span className="text-[11px] text-zinc-400">próxima: {current + 1}ª série</span>
+              <button type="button" onClick={() => setRestTimers(v => ({ ...v, [ex.id]: 0 }))} className="rounded border border-white/20 px-2 py-1 text-[11px] font-bold text-zinc-200">Começar agora</button>
+            </div>}
+            {/* Registro do que ele fez nesta série — só isso é editável. */}
+            <p className="mt-2 text-xs font-bold text-zinc-300">Você está na {current + 1}ª de {total} séries — registre o que fez:</p>
+            <div className="mt-1 grid grid-cols-2 gap-1.5">
+              <label className="text-[10px] font-bold uppercase text-zinc-500">Carga que usou (kg)
+                <input aria-label={`Carga que você usou na série ${current + 1} em quilos`} inputMode="decimal"
+                  value={loads[key] ?? ""} onChange={e => setLoads(v => ({ ...v, [key]: e.target.value }))}
+                  placeholder={lastLoad != null ? String(lastLoad).replace(".", ",") : ex.load || "kg"}
+                  className="mt-0.5 h-9 w-full min-w-0 rounded border border-white/15 bg-black px-2 text-sm normal-case text-white" />
+              </label>
+              <label className="text-[10px] font-bold uppercase text-zinc-500">Reps que fez
+                <input aria-label={`Repetições que você fez na série ${current + 1}`} inputMode="numeric"
+                  value={reps[key] ?? ""} onChange={e => setReps(v => ({ ...v, [key]: e.target.value }))}
+                  placeholder={"meta " + ex.reps}
+                  className="mt-0.5 h-9 w-full min-w-0 rounded border border-white/15 bg-black px-2 text-sm normal-case text-white" />
+              </label>
+            </div>
+            <p className="mt-1 text-[11px] text-zinc-500">Fez a meta do professor? Pode deixar em branco. Carga em branco vale a última registrada.</p>
+            <button disabled={busy} onClick={() => finishSet(ex)} className="mt-2 w-full rounded bg-[#facc15] px-3 py-2.5 text-sm font-black text-black">
+              {current >= total - 1 ? "Terminei a última série — concluir exercício" : `Terminei a ${current + 1}ª série — descansar ${restSeconds(ex.rest)}s`}
+            </button>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button disabled={busy} onClick={() => logExercise(ex)} className="rounded border border-white/20 px-3 py-1.5 text-xs font-semibold text-zinc-200">Concluir exercício agora</button>
+              <button disabled={busy} onClick={() => skipExercise(ex)} className="rounded border border-white/20 px-3 py-1.5 text-xs font-semibold text-zinc-200">Pular com motivo</button>
+              {!resting && <button type="button" onClick={() => startRest(ex)} className="rounded border border-[#facc15]/40 px-3 py-1.5 text-xs font-bold text-[#facc15]">Descanso ({restSeconds(ex.rest)}s)</button>}
+            </div>
+          </div>;
+        })()}
       </details>)}</div>
       <button disabled={busy} onClick={finish} className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 p-3 font-bold text-white"><CheckCircle2 size={18}/> Concluir treino</button>
     </div> : <div className="space-y-3">{[...workouts].sort((a,b)=>Number(b.id===featuredWorkoutId)-Number(a.id===featuredWorkoutId)).map(w=>{
