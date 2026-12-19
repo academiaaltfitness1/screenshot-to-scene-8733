@@ -25,13 +25,49 @@ export const Route = createFileRoute("/aluno")({
   component: StudentPortal,
 });
 
+// Sessão guardada neste aparelho, lida direto do armazenamento, sem rede:
+// se o token venceu, o Supabase tenta renovar pela internet antes de
+// responder getSession(), e sem limite de tempo a abertura ficava presa
+// na tela do tubarão ("Entrando…") para sempre numa rede lenta.
+function storedStudentSignedIn(): boolean | null {
+  if (typeof window === "undefined") return null;
+  try {
+    for (const key of ["alt-auth-aluno-v2", "alt-sessao-aluno"]) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      const session = parsed?.access_token ? parsed : parsed?.currentSession;
+      if (!session?.access_token) continue;
+      const kind = session.user?.app_metadata?.["kind"] ?? session.user?.user_metadata?.["kind"];
+      if (!kind || kind === "student") return true;
+    }
+  } catch { /* sem armazenamento legível */ }
+  return null;
+}
+
 function StudentPortal() {
   useEffect(() => { registerAppServiceWorker("aluno"); }, []);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [signedIn, setSignedIn] = useState<boolean | null>(null);
-  const [splash, setSplash] = useState(true);
-  useEffect(() => { const t = setTimeout(() => setSplash(false), 5000); return () => clearTimeout(t); }, []);
+  const [signedIn, setSignedIn] = useState<boolean | null>(() => storedStudentSignedIn());
+  // Abertura com o tubarão uma vez por abertura do aplicativo: se a página
+  // recarregar sozinha procurando versão nova, ela não recomeça a contagem
+  // e prende o aluno na tela do tubarão. Toque também pula a abertura.
+  const [splash, setSplash] = useState(() => {
+    try { return sessionStorage.getItem("alt-aluno-abertura") !== "1"; } catch { return true; }
+  });
+  useEffect(() => {
+    if (!splash) return;
+    try { sessionStorage.setItem("alt-aluno-abertura", "1"); } catch { /* segue */ }
+    const t = setTimeout(() => setSplash(false), 5000);
+    return () => clearTimeout(t);
+  }, [splash]);
+  // Nunca preso no tubarão: se a abertura demorar, aparecem as saídas.
+  const [slowOpen, setSlowOpen] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlowOpen(true), 10000);
+    return () => clearTimeout(t);
+  }, []);
   const [tab, setTab] = useState<"home" | "pagamentos" | "treino" | "avaliacao" | "mais">("home");
   const [showQr, setShowQr] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
@@ -39,24 +75,26 @@ function StudentPortal() {
   const { data: profile, isLoading: profileLoading, isError: profileError, refetch: refetchProfile } = useQuery({
     queryKey: ["student-portal-profile"],
     enabled: signedIn,
+    retry: 1,
     queryFn: async () => {
-      const { data, error } = await supabase.rpc("aluno_me");
+      const { data, error } = await supabase.rpc("aluno_me").abortSignal(AbortSignal.timeout(12000));
       if (error) throw error;
       return Array.isArray(data) ? data[0] ?? null : data;
     },
     refetchInterval: 50000,
   });
-  const { data: pix, isLoading: pixLoading } = useQuery({
+  const { data: pix } = useQuery({
     queryKey: ["student-pix-details"],
     enabled: signedIn,
+    retry: 1,
     queryFn: async () => {
-      const { data, error } = await supabase.rpc("aluno_pix");
+      const { data, error } = await supabase.rpc("aluno_pix").abortSignal(AbortSignal.timeout(12000));
       if (error) throw error;
       return Array.isArray(data) ? data[0] ?? null : data;
     },
   });
   // Matrícula em dia libera o aplicativo; irregular só acessa pagamento.
-  const access = profile && !pixLoading
+  const access = profile
     ? checkAccess(
         { status: profile.status ?? "", valid_until: profile.valid_until ?? null, overdue_since: profile.overdue_since ?? null },
         todayISO(),
@@ -140,10 +178,18 @@ function StudentPortal() {
     // Sessão própria do ALT Aluno: abrir aqui usa só a chave do aluno,
     // sem ler nem derrubar o ALT Professor ou o ALT principal.
     let activated = false;
-    void activateAppSession("aluno")
-      .then(() => supabase.auth.getSession())
+    const sessionCheck = activateAppSession("aluno").then(() => supabase.auth.getSession());
+    void Promise.race([
+      sessionCheck,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 8000)),
+    ])
       .then(({ data }) => { activated = true; apply(data.session?.user); })
-      .catch(() => { activated = true; setSignedIn(false); });
+      .catch(() => {
+        activated = true;
+        // Rede lenta renovando a sessão não prende a abertura: com sessão
+        // guardada de aluno, entra; sem ela, vai para matrícula e senha.
+        setSignedIn((prev) => prev ?? storedStudentSignedIn() ?? false);
+      });
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       // O aviso inicial pode chegar antes da migração terminar; ele não
       // pode derrubar a abertura para a tela de senha.
@@ -161,7 +207,7 @@ function StudentPortal() {
   }
 
   if (splash) return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-black px-6 text-center text-white">
+    <main onClick={() => setSplash(false)} className="flex min-h-screen flex-col items-center justify-center bg-black px-6 text-center text-white">
       <img src={shark} alt="Mascote ALT FITNESS" className="w-64 max-w-[80vw] object-contain" />
       <h1 className="mt-4 text-4xl font-black tracking-wide">ALT <span className="text-yellow-400">FITNESS</span></h1>
       <p className="mt-2 text-sm text-zinc-300">Seu treino, sua evolução.</p>
@@ -174,6 +220,12 @@ function StudentPortal() {
       <div>
         <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-24 w-24 object-contain" />
         <p className="mt-3 font-bold text-zinc-300">Entrando no seu aplicativo…</p>
+        {slowOpen && (
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <button onClick={() => window.location.reload()} className="rounded-lg bg-[#facc15] px-4 py-2 font-black text-black">Tentar novamente</button>
+            <button onClick={() => setSignedIn(false)} className="rounded-lg border border-white/30 px-4 py-2 font-black text-white">Entrar com matrícula e senha</button>
+          </div>
+        )}
       </div>
     </main>
   );
@@ -184,11 +236,17 @@ function StudentPortal() {
     </main>
   );
 
-  if (profileLoading || pixLoading) return (
+  if (profileLoading) return (
     <main className="flex min-h-screen items-center justify-center bg-[#080808] px-6 text-center text-white">
       <div>
         <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-24 w-24 object-contain" />
         <p className="mt-3 font-bold text-zinc-300">Carregando seu aplicativo…</p>
+        {slowOpen && (
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <button onClick={() => void refetchProfile()} className="rounded-lg bg-[#facc15] px-4 py-2 font-black text-black">Tentar novamente</button>
+            <button onClick={logout} className="rounded-lg border border-white/30 px-4 py-2 font-black text-white">Entrar com matrícula e senha</button>
+          </div>
+        )}
       </div>
     </main>
   );

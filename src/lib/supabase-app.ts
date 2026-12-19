@@ -30,15 +30,25 @@ function createSupabaseFetch(supabaseUrl: string, supabaseKey: string): typeof f
       headers.delete("Authorization");
     }
     headers.set("apikey", supabaseKey);
+    // Renovação de sessão sem limite de tempo prendia a abertura do
+    // aplicativo na tela do tubarão numa rede lenta: chamada de
+    // autenticação desiste em 10s e a tela segue com a sessão guardada
+    // ou pede matrícula e senha, nunca espera para sempre.
+    const requestUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    let signal = init?.signal ?? (typeof Request !== "undefined" && input instanceof Request ? input.signal : undefined);
+    if (requestUrl.includes("/auth/v1/")) {
+      const timeout = AbortSignal.timeout(10000);
+      signal = signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timeout]) : timeout;
+    }
     if (serverUrl) {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (url.startsWith(`${publicUrl}/`)) {
         const target = serverUrl + url.slice(publicUrl.length);
         const request = typeof input === "string" || input instanceof URL ? target : new Request(target, input);
-        return fetch(request, { ...init, headers });
+        return fetch(request, { ...init, headers, signal });
       }
     }
-    return fetch(input, { ...init, headers });
+    return fetch(input, { ...init, headers, signal });
   };
 }
 

@@ -6,7 +6,7 @@
 // cópia dele, prendendo o aluno na tela "Esta página não carregou" mesmo
 // depois de limpar o cache do aluno.
 const APP = new URL(self.location.href).searchParams.get("app") || "principal";
-const VERSION = "v12";
+const VERSION = "v13";
 const CACHE = `alt-${APP}-${VERSION}`;
 const SHELL = APP === "principal" ? "/" : `/${APP}`;
 

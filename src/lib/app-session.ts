@@ -172,8 +172,12 @@ export function activateAppSession(app: AppId): Promise<boolean> {
   if (running) return running;
   const run = (async () => {
     try {
-      const locks = (navigator as Navigator & { locks?: { request: (name: string, cb: () => Promise<boolean>) => Promise<boolean> } }).locks;
-      return locks ? await locks.request(`alt-auth-${app}`, () => doActivate(app)) : await doActivate(app);
+      const locks = (navigator as Navigator & { locks?: { request: (name: string, options: { signal: AbortSignal }, cb: () => Promise<boolean>) => Promise<boolean> } }).locks;
+      // Trava segurada por uma aba antiga não pode prender a abertura:
+      // se não liberar em 8s, desiste e a tela segue sem esperar.
+      return locks
+        ? await locks.request(`alt-auth-${app}`, { signal: AbortSignal.timeout(8000) }, () => doActivate(app))
+        : await doActivate(app);
     } catch {
       return false;
     } finally {
