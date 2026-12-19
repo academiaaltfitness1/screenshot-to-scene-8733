@@ -156,7 +156,7 @@ function SistemaPage() {
         </section>
         <section className="grid gap-3 sm:grid-cols-2">
           <h3 className="text-lg font-bold sm:col-span-2">Financeiro</h3>
-          {text("pix_key", "Chave Pix da academia (editável)", "É esta chave que aparece para o aluno no alerta de mensalidade, na aba Pagamentos e no QR Pix. Para trocar, apague, escreva a nova e toque em Salvar — vale na hora para todos os alunos.")}
+          {text("pix_key", "Chave Pix da academia (editável)", "A chave da academia já vem salva aqui e é ela que aparece para o aluno no alerta de mensalidade, na aba Pagamentos e no QR Pix. Para trocar, apague, escreva a nova e toque em Salvar — vale na hora para todos os alunos.")}
           {text("bill_alert_days", "Avisar contas com quantos dias de antecedência")}
         </section>
         <section className="grid gap-3 sm:grid-cols-2">

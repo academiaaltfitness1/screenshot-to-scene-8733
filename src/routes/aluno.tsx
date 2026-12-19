@@ -14,6 +14,7 @@ import { stripWorkoutMarkers, workoutValidity } from "@/lib/professor";
 import { checkAccess, todayISO } from "@/lib/access";
 import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
 import { registerAppServiceWorker } from "@/lib/service-worker";
+import { resolvePixKey } from "@/lib/pix-key";
 const shark = sharkAsset.url;
 
 export const Route = createFileRoute("/aluno")({
@@ -93,7 +94,8 @@ function StudentPortal() {
     queryFn: async () => {
       const { data, error } = await supabase.rpc("aluno_pix").abortSignal(AbortSignal.timeout(12000));
       if (error) throw error;
-      return Array.isArray(data) ? data[0] ?? null : data;
+      const row = Array.isArray(data) ? data[0] ?? null : data;
+      return { ...(row ?? {}), pix_key: resolvePixKey(row?.pix_key) };
     },
   });
   // Matrícula em dia libera o aplicativo; irregular só acessa pagamento.

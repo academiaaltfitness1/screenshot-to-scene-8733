@@ -1,6 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase-app";
 import type { ModuleKey } from "@/lib/modules";
+import { resolvePixKey } from "@/lib/pix-key";
 
 export interface StaffInfo {
   userId: string;
@@ -57,7 +58,9 @@ export const settingsQuery = queryOptions({
   queryFn: async () => {
     const { data, error } = await supabase.from("settings").select("*").eq("id", 1).maybeSingle();
     if (error) throw error;
-    return data;
+    // Chave Pix já salva como padrão: campo vazio no banco mostra a
+    // chave da academia (editável em Utilitários → Sistema → Financeiro).
+    return data ? { ...data, pix_key: resolvePixKey(data.pix_key) } : data;
   },
   // Keep the desktop footer's agent heartbeat current without requiring a manual F5.
   refetchInterval: 30_000,

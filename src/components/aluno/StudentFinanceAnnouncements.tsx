@@ -7,6 +7,7 @@ import { supabase } from "@/lib/supabase-app";
 import { buildPixPayload } from "@/lib/pix";
 import { announcementVisibleToStudent, parseAltMessage } from "@/lib/professor";
 import { absenceMessageStillValid, billingAlert } from "@/lib/student-alerts";
+import { resolvePixKey } from "@/lib/pix-key";
 
 type Bill = { id: string; description: string; amount: number; due_date: string; paid_at: string | null };
 
@@ -60,7 +61,9 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
     queryFn: async () => {
       const { data, error } = await supabase.rpc("aluno_pix");
       if (error) throw error;
-      return Array.isArray(data) ? data[0] ?? null : data;
+      const row = Array.isArray(data) ? data[0] ?? null : data;
+      // Sem chave salva no banco, vale a padrão da academia.
+      return { ...(row ?? {}), pix_key: resolvePixKey(row?.pix_key) };
     },
   });
   const { data: announcements = [] } = useQuery({
