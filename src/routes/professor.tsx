@@ -18,6 +18,7 @@ import {
   withWorkoutValidity, workoutChangeNote, workoutSavedAnnouncement, workoutValidity, type VoiceExercise,
 } from "@/lib/professor";
 import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
+import { tubaraoMusculoso } from "@/assets/tubarao-musculoso";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
 import { PartnerCheckins } from "@/components/app/PartnerCheckins";
 import { ExerciseIllustration } from "@/components/aluno/StudentWorkoutExecution";
@@ -641,16 +642,17 @@ function ChangeRequestConversation({ me, request, studentName, requestText }: an
 
 // Cada assunto da tela Hoje colorido como aprovado (Música roxo/rosa,
 // Aulas azul, Na academia verde, Pedidos amarelo/laranja), com o
-// tubarão inteiro da ALT FITNESS como marca d'água em cada botão —
-// identidade da academia sem tirar as cores. Nome inteiro (sem
-// cortar) e contagem clara.
-const HOJE_TONES: Record<string, { bg: string; border: string; chip: string; icon: string; hint: string }> = {
-  musica: { bg: "linear-gradient(150deg,#3b0764 0%,#701a75 55%,#831843 100%)", border: "#e879f9", chip: "#e879f9", icon: "#2a0a3a", hint: "#f5d0fe" },
-  aulas: { bg: "linear-gradient(150deg,#082f49 0%,#075985 55%,#155e75 100%)", border: "#38bdf8", chip: "#38bdf8", icon: "#06202e", hint: "#bae6fd" },
-  agora: { bg: "linear-gradient(150deg,#052e16 0%,#166534 55%,#3f6212 100%)", border: "#4ade80", chip: "#4ade80", icon: "#0a2413", hint: "#bbf7d0" },
-  pedidos: { bg: "linear-gradient(150deg,#451a03 0%,#92400e 45%,#a16207 100%)", border: "#facc15", chip: "#facc15", icon: "#2a1a02", hint: "#fef08a" },
-  recados: { bg: "linear-gradient(150deg,#083344 0%,#155e75 55%,#115e59 100%)", border: "#2dd4bf", chip: "#2dd4bf", icon: "#062a2a", hint: "#99f6e4" },
-  avisos: { bg: "linear-gradient(150deg,#450a0a 0%,#991b1b 55%,#9a3412 100%)", border: "#f87171", chip: "#f87171", icon: "#2a0808", hint: "#fecaca" },
+// tubarão musculoso de camiseta amarela levantando halter (imagem
+// enviada e aprovada por Ademar em 2026-12-20) de fundo em cada
+// botão, tingido pela cor do assunto — identidade da academia sem
+// tirar as cores. Nome inteiro (sem cortar) e contagem clara.
+const HOJE_TONES: Record<string, { bg: string; overlay: string; border: string; chip: string; icon: string; hint: string }> = {
+  musica: { bg: "linear-gradient(150deg,#3b0764 0%,#701a75 55%,#831843 100%)", overlay: "linear-gradient(150deg,rgba(59,7,100,0.88) 0%,rgba(112,26,117,0.62) 55%,rgba(131,24,67,0.78) 100%)", border: "#e879f9", chip: "#e879f9", icon: "#2a0a3a", hint: "#f5d0fe" },
+  aulas: { bg: "linear-gradient(150deg,#082f49 0%,#075985 55%,#155e75 100%)", overlay: "linear-gradient(150deg,rgba(8,47,73,0.88) 0%,rgba(7,89,133,0.62) 55%,rgba(21,94,117,0.78) 100%)", border: "#38bdf8", chip: "#38bdf8", icon: "#06202e", hint: "#bae6fd" },
+  agora: { bg: "linear-gradient(150deg,#052e16 0%,#166534 55%,#3f6212 100%)", overlay: "linear-gradient(150deg,rgba(5,46,22,0.88) 0%,rgba(22,101,52,0.62) 55%,rgba(63,98,18,0.78) 100%)", border: "#4ade80", chip: "#4ade80", icon: "#0a2413", hint: "#bbf7d0" },
+  pedidos: { bg: "linear-gradient(150deg,#451a03 0%,#92400e 45%,#a16207 100%)", overlay: "linear-gradient(150deg,rgba(69,26,3,0.88) 0%,rgba(146,64,14,0.62) 55%,rgba(161,98,7,0.78) 100%)", border: "#facc15", chip: "#facc15", icon: "#2a1a02", hint: "#fef08a" },
+  recados: { bg: "linear-gradient(150deg,#083344 0%,#155e75 55%,#115e59 100%)", overlay: "linear-gradient(150deg,rgba(8,51,68,0.88) 0%,rgba(21,94,117,0.62) 55%,rgba(17,94,89,0.78) 100%)", border: "#2dd4bf", chip: "#2dd4bf", icon: "#062a2a", hint: "#99f6e4" },
+  avisos: { bg: "linear-gradient(150deg,#450a0a 0%,#991b1b 55%,#9a3412 100%)", overlay: "linear-gradient(150deg,rgba(69,10,10,0.88) 0%,rgba(153,27,27,0.62) 55%,rgba(154,52,18,0.78) 100%)", border: "#f87171", chip: "#f87171", icon: "#2a0808", hint: "#fecaca" },
 };
 
 function HojeButton({ icon: Icon, label, hint, badge, open, onClick, tone = "pedidos" }: any) {
@@ -659,10 +661,12 @@ function HojeButton({ icon: Icon, label, hint, badge, open, onClick, tone = "ped
     <button onClick={onClick} aria-expanded={open}
       style={{ background: t.bg, borderColor: t.border }}
       className="relative flex h-full min-h-[58px] flex-col justify-between gap-2 overflow-hidden rounded-2xl border-2 p-3.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] active:brightness-125">
-      {/* Tubarão inteiro da ALT FITNESS como marca d'água do botão:
-          object-contain, sem cortar nem deformar, atrás do texto. */}
-      <img src={shark} alt="" aria-hidden draggable={false}
-        className="pointer-events-none absolute bottom-1 right-1 h-[76%] max-w-[72%] select-none object-contain opacity-30 drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]" />
+      {/* Tubarão musculoso de camiseta amarela levantando halter, de
+          fundo no botão inteiro, tingido pela cor aprovada do assunto
+          para o nome e a contagem continuarem legíveis. */}
+      <img src={tubaraoMusculoso} alt="" aria-hidden draggable={false}
+        className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-[68%_center]" />
+      <span aria-hidden style={{ background: t.overlay }} className="pointer-events-none absolute inset-0" />
       {/* Ícone gigante de fundo, bem apagado, preenchendo o botão */}
       <Icon aria-hidden size={150} strokeWidth={1}
         className="pointer-events-none absolute -bottom-8 -right-6 rotate-[-12deg] text-white/10" />
@@ -682,7 +686,7 @@ function HojeButton({ icon: Icon, label, hint, badge, open, onClick, tone = "ped
       </span>
       <span className="relative min-w-0">
         <span className="block text-[19px] font-black leading-tight text-white [overflow-wrap:anywhere] [text-shadow:0_1px_6px_rgba(0,0,0,0.65)]">{label}</span>
-        {hint ? <span style={{ color: t.hint }} className="mt-0.5 block text-[13px] font-bold leading-snug">{hint}</span> : null}
+        {hint ? <span style={{ color: t.hint }} className="mt-0.5 block text-[13px] font-bold leading-snug [text-shadow:0_1px_6px_rgba(0,0,0,0.8)]">{hint}</span> : null}
       </span>
     </button>
   );
