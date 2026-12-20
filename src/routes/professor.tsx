@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  ArrowDown, ArrowLeft, ArrowUp, BadgeCheck, Bell, CalendarClock, ChevronDown, ClipboardList, Dumbbell, Home, LayoutGrid,
+  ArrowDown, ArrowLeft, ArrowUp, BadgeCheck, Bell, CalendarClock, ChevronDown, ChevronRight, ClipboardList, Dumbbell, Home, LayoutGrid,
   Loader2, LogOut, MessageCircle, Music, Ruler, Save, Search,
   Trash2, Unlock, UserRound, Users,
 } from "lucide-react";
@@ -639,18 +639,46 @@ function ChangeRequestConversation({ me, request, studentName, requestText }: an
   );
 }
 
-function HojeButton({ icon: Icon, label, hint, badge, open, onClick }: any) {
+// Cada assunto da tela Hoje com identidade própria nas cores ALT:
+// fundo colorido escuro, ícone grande em círculo da cor do assunto,
+// nome inteiro (sem cortar) e contagem clara. Nada de botão preto
+// genérico com espaço vazio.
+const HOJE_TONES: Record<string, { bg: string; border: string; chip: string; icon: string; hint: string }> = {
+  musica: { bg: "linear-gradient(150deg,#3b0764 0%,#701a75 55%,#831843 100%)", border: "#e879f9", chip: "#e879f9", icon: "#2a0a3a", hint: "#f5d0fe" },
+  aulas: { bg: "linear-gradient(150deg,#082f49 0%,#075985 55%,#155e75 100%)", border: "#38bdf8", chip: "#38bdf8", icon: "#06202e", hint: "#bae6fd" },
+  agora: { bg: "linear-gradient(150deg,#052e16 0%,#166534 55%,#3f6212 100%)", border: "#4ade80", chip: "#4ade80", icon: "#0a2413", hint: "#bbf7d0" },
+  pedidos: { bg: "linear-gradient(150deg,#451a03 0%,#92400e 45%,#a16207 100%)", border: "#facc15", chip: "#facc15", icon: "#2a1a02", hint: "#fef08a" },
+  recados: { bg: "linear-gradient(150deg,#083344 0%,#155e75 55%,#115e59 100%)", border: "#2dd4bf", chip: "#2dd4bf", icon: "#062a2a", hint: "#99f6e4" },
+  avisos: { bg: "linear-gradient(150deg,#450a0a 0%,#991b1b 55%,#9a3412 100%)", border: "#f87171", chip: "#f87171", icon: "#2a0808", hint: "#fecaca" },
+};
+
+function HojeButton({ icon: Icon, label, hint, badge, open, onClick, tone = "pedidos" }: any) {
+  const t = HOJE_TONES[tone] ?? HOJE_TONES.pedidos;
   return (
     <button onClick={onClick} aria-expanded={open}
-      className={"flex h-full min-h-[58px] items-center gap-2.5 rounded-xl border p-3 text-left " +
-        (open ? "border-[#facc15] bg-[#facc15]/10" : "border-white/10 bg-[#151515]")}>
-      <Icon className="shrink-0 text-[#facc15]" size={22} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[15px] font-black leading-tight">{label}</span>
-        {hint ? <span className="block truncate text-[11px] text-zinc-400">{hint}</span> : null}
+      style={{ background: t.bg, borderColor: t.border }}
+      className="relative flex h-full min-h-[58px] flex-col justify-between gap-2 overflow-hidden rounded-2xl border-2 p-3.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] active:brightness-125">
+      {/* Ícone gigante de fundo, bem apagado, preenchendo o botão */}
+      <Icon aria-hidden size={150} strokeWidth={1}
+        className="pointer-events-none absolute -bottom-8 -right-6 rotate-[-12deg] text-white/10" />
+      <span className="relative flex items-start justify-between gap-2">
+        <span style={{ background: t.chip, color: t.icon }}
+          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl shadow-lg">
+          <Icon size={32} strokeWidth={2.4} />
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {badge > 0 && (
+            <span className="rounded-full bg-red-500 px-2 py-0.5 text-xs font-black text-white shadow">{badge} novo{badge > 1 ? "s" : ""}</span>
+          )}
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-black/35 text-white">
+            <ChevronRight size={20} strokeWidth={3} />
+          </span>
+        </span>
       </span>
-      {badge > 0 && <span className="shrink-0 rounded-full bg-red-500 px-1.5 text-[11px] font-black text-white">{badge}</span>}
-      <ChevronDown size={16} className={"shrink-0 text-zinc-400 transition-transform " + (open ? "rotate-180" : "")} />
+      <span className="relative min-w-0">
+        <span className="block text-[19px] font-black leading-tight text-white [overflow-wrap:anywhere]">{label}</span>
+        {hint ? <span style={{ color: t.hint }} className="mt-0.5 block text-[13px] font-bold leading-snug">{hint}</span> : null}
+      </span>
     </button>
   );
 }
@@ -770,15 +798,15 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, unrea
           Sem nada aberto, os botões preenchem o resto da tela — nada de
           espaço preto embaixo nem rolar para cima e para baixo. */}
       <div className="grid min-h-0 flex-1 auto-rows-fr grid-cols-2 gap-2">
-        <HojeButton icon={Music} label="Música" hint="tocar e volume" open={false} onClick={() => toggle("musica")} />
-        <HojeButton icon={CalendarClock} label="Aulas" hint={todayClasses.length ? `${todayClasses.length} hoje` : `Muay Thai ${muayNext}`} open={false} onClick={() => toggle("aulas")} />
-        <HojeButton icon={Users} label="Na academia" hint={`${nowStudents.length} agora`} open={false} onClick={() => toggle("agora")} />
-        <HojeButton icon={Dumbbell} label="Pedidos de treino" hint={unreadChangeRequests ? `${unreadChangeRequests} novo(s)` : changeRequests.length ? "para montar" : "nenhum"} badge={unreadChangeRequests} open={false} onClick={() => toggle("pedidos")} />
+        <HojeButton tone="musica" icon={Music} label="Música" hint="tocar, pausar e volume" open={false} onClick={() => toggle("musica")} />
+        <HojeButton tone="aulas" icon={CalendarClock} label="Aulas" hint={todayClasses.length ? `${todayClasses.length} aula(s) hoje` : `Muay Thai ${muayNext}`} open={false} onClick={() => toggle("aulas")} />
+        <HojeButton tone="agora" icon={Users} label="Na academia" hint={nowStudents.length === 1 ? "1 aluno agora" : `${nowStudents.length} alunos agora`} open={false} onClick={() => toggle("agora")} />
+        <HojeButton tone="pedidos" icon={Dumbbell} label="Pedidos de treino" hint={changeRequests.length ? `${changeRequests.length} para montar` : "nenhum pendente"} badge={unreadChangeRequests} open={false} onClick={() => toggle("pedidos")} />
         {visibleRecados.length > 0 && (
-          <HojeButton icon={MessageCircle} label="Recados" hint={`${visibleRecados.length} da academia`} open={false} onClick={() => toggle("recados")} />
+          <HojeButton tone="recados" icon={MessageCircle} label="Recados" hint={`${visibleRecados.length} da academia`} open={false} onClick={() => toggle("recados")} />
         )}
         {avisos.length > 0 && (
-          <HojeButton icon={Bell} label="Avisos" hint={`${avisos.length} do seu trabalho`} open={false} onClick={() => toggle("avisos")} />
+          <HojeButton tone="avisos" icon={Bell} label="Avisos" hint={`${avisos.length} do seu trabalho`} open={false} onClick={() => toggle("avisos")} />
         )}
       </div>
 
