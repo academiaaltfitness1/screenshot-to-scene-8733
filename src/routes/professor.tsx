@@ -663,9 +663,11 @@ function HojeButton({ icon: Icon, label, hint, badge, open, onClick, tone = "ped
       className="relative flex h-full min-h-[58px] flex-col justify-between gap-2 overflow-hidden rounded-2xl border-2 p-3.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] active:brightness-125">
       {/* Tubarão musculoso de camiseta amarela levantando halter, de
           fundo no botão inteiro, tingido pela cor aprovada do assunto
-          para o nome e a contagem continuarem legíveis. */}
+          para o nome e a contagem continuarem legíveis. Virado ao
+          contrário (espelhado) a pedido de Ademar: o rosto fica do
+          lado direito, livre do ícone do assunto no canto esquerdo. */}
       <img src={tubaraoMusculoso} alt="" aria-hidden draggable={false}
-        className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-[68%_center]" />
+        className="pointer-events-none absolute inset-0 h-full w-full -scale-x-100 select-none object-cover object-[32%_center]" />
       <span aria-hidden style={{ background: t.overlay }} className="pointer-events-none absolute inset-0" />
       {/* Ícone gigante de fundo, bem apagado, preenchendo o botão */}
       <Icon aria-hidden size={150} strokeWidth={1}
