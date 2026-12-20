@@ -1601,14 +1601,9 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                       <input list="alt-exercicios" value={e.exercise} onChange={(ev) => updEx(k, { exercise: ev.target.value })}
                         placeholder="Exercício" aria-label={`Exercício ${k + 1}`}
                         className="min-w-0 flex-1 rounded border border-[#facc15]/40 bg-[#151515] px-2 py-1.5 text-sm font-black text-[#facc15] placeholder:font-semibold placeholder:text-zinc-500" />
-                      <button aria-label={`Subir exercício ${k + 1}`} title="Subir" disabled={k === 0} onClick={() => moveEx(k, -1)}
-                        className="flex shrink-0 items-center justify-center rounded border border-white/15 px-1.5 py-1.5 text-white disabled:opacity-25"><ArrowUp size={15} /></button>
-                      <button aria-label={`Descer exercício ${k + 1}`} title="Descer" disabled={k === active.exercises.length - 1} onClick={() => moveEx(k, 1)}
-                        className="flex shrink-0 items-center justify-center rounded border border-white/15 px-1.5 py-1.5 text-white disabled:opacity-25"><ArrowDown size={15} /></button>
-                      <button aria-label="Remover exercício" onClick={() => updWorkout({ exercises: active.exercises.filter((_, j) => j !== k) })}
-                        className="flex shrink-0 items-center justify-center rounded border border-white/15 px-1.5 py-1.5 text-red-400"><Trash2 size={14} /></button>
                     </div>
-                    <div className="mt-1 grid grid-cols-4 gap-1 pl-6">
+                    <div className="mt-1 flex items-stretch gap-1 pl-6">
+                      <div className="grid min-w-0 flex-1 grid-cols-4 items-center gap-1">
                       {(["sets", "reps", "load", "rest"] as const).map((field) => (
                         <label key={field} className="flex items-center gap-1 text-[9px] font-bold uppercase leading-none text-zinc-500">
                           {field === "sets" ? "Séries" : field === "reps" ? "Reps" : field === "load" ? "Carga" : "Desc."}
@@ -1617,6 +1612,13 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                             className="min-w-0 flex-1 rounded border border-white/15 bg-[#151515] px-0.5 py-1 text-center text-[13px] font-semibold normal-case text-white" />
                         </label>
                       ))}
+                      </div>
+                      <button aria-label={`Subir exercício ${k + 1}`} title="Subir" disabled={k === 0} onClick={() => moveEx(k, -1)}
+                        className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-lg border border-white/25 bg-white/5 text-white active:bg-white/15 disabled:opacity-25"><ArrowUp size={24} strokeWidth={2.5} /></button>
+                      <button aria-label={`Descer exercício ${k + 1}`} title="Descer" disabled={k === active.exercises.length - 1} onClick={() => moveEx(k, 1)}
+                        className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-lg border border-white/25 bg-white/5 text-white active:bg-white/15 disabled:opacity-25"><ArrowDown size={24} strokeWidth={2.5} /></button>
+                      <button aria-label="Remover exercício" onClick={() => updWorkout({ exercises: active.exercises.filter((_, j) => j !== k) })}
+                        className="flex h-11 w-10 shrink-0 touch-manipulation items-center justify-center rounded-lg border border-white/15 text-red-400 active:bg-white/10"><Trash2 size={18} /></button>
                     </div>
                     <details className="pl-6 leading-none">
                       <summary className="cursor-pointer py-0.5 text-[10px] font-bold leading-none text-zinc-500">
