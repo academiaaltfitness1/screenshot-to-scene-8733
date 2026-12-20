@@ -639,10 +639,11 @@ function ChangeRequestConversation({ me, request, studentName, requestText }: an
   );
 }
 
-// Cada assunto da tela Hoje com identidade própria nas cores ALT:
-// fundo colorido escuro, ícone grande em círculo da cor do assunto,
-// nome inteiro (sem cortar) e contagem clara. Nada de botão preto
-// genérico com espaço vazio.
+// Cada assunto da tela Hoje colorido como aprovado (Música roxo/rosa,
+// Aulas azul, Na academia verde, Pedidos amarelo/laranja), com o
+// tubarão inteiro da ALT FITNESS como marca d'água em cada botão —
+// identidade da academia sem tirar as cores. Nome inteiro (sem
+// cortar) e contagem clara.
 const HOJE_TONES: Record<string, { bg: string; border: string; chip: string; icon: string; hint: string }> = {
   musica: { bg: "linear-gradient(150deg,#3b0764 0%,#701a75 55%,#831843 100%)", border: "#e879f9", chip: "#e879f9", icon: "#2a0a3a", hint: "#f5d0fe" },
   aulas: { bg: "linear-gradient(150deg,#082f49 0%,#075985 55%,#155e75 100%)", border: "#38bdf8", chip: "#38bdf8", icon: "#06202e", hint: "#bae6fd" },
@@ -658,6 +659,10 @@ function HojeButton({ icon: Icon, label, hint, badge, open, onClick, tone = "ped
     <button onClick={onClick} aria-expanded={open}
       style={{ background: t.bg, borderColor: t.border }}
       className="relative flex h-full min-h-[58px] flex-col justify-between gap-2 overflow-hidden rounded-2xl border-2 p-3.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] active:brightness-125">
+      {/* Tubarão inteiro da ALT FITNESS como marca d'água do botão:
+          object-contain, sem cortar nem deformar, atrás do texto. */}
+      <img src={shark} alt="" aria-hidden draggable={false}
+        className="pointer-events-none absolute bottom-1 right-1 h-[76%] max-w-[72%] select-none object-contain opacity-30 drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]" />
       {/* Ícone gigante de fundo, bem apagado, preenchendo o botão */}
       <Icon aria-hidden size={150} strokeWidth={1}
         className="pointer-events-none absolute -bottom-8 -right-6 rotate-[-12deg] text-white/10" />
@@ -676,7 +681,7 @@ function HojeButton({ icon: Icon, label, hint, badge, open, onClick, tone = "ped
         </span>
       </span>
       <span className="relative min-w-0">
-        <span className="block text-[19px] font-black leading-tight text-white [overflow-wrap:anywhere]">{label}</span>
+        <span className="block text-[19px] font-black leading-tight text-white [overflow-wrap:anywhere] [text-shadow:0_1px_6px_rgba(0,0,0,0.65)]">{label}</span>
         {hint ? <span style={{ color: t.hint }} className="mt-0.5 block text-[13px] font-bold leading-snug">{hint}</span> : null}
       </span>
     </button>
