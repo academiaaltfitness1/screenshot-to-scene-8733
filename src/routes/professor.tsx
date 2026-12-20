@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  ArrowLeft, BadgeCheck, Bell, CalendarClock, ChevronDown, ClipboardList, Dumbbell, Home, LayoutGrid,
+  ArrowDown, ArrowLeft, ArrowUp, BadgeCheck, Bell, CalendarClock, ChevronDown, ClipboardList, Dumbbell, Home, LayoutGrid,
   Loader2, LogOut, MessageCircle, Music, Ruler, Save, Search,
   Trash2, Unlock, UserRound, Users,
 } from "lucide-react";
@@ -1455,6 +1455,17 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
     setPlan(plan.map((w, i) => i === activeIdx ? { ...w, ...patch } : w));
   const updEx = (k: number, patch: Partial<Ex>) =>
     active && updWorkout({ exercises: active.exercises.map((e, j) => j === k ? { ...e, ...patch } : e) });
+  // Setas subir/descer: troca com o vizinho e a numeração (k + 1) se refaz
+  // sozinha — subir até o 1 empurra os demais para baixo, na ordem.
+  const moveEx = (k: number, dir: -1 | 1) => {
+    if (!active) return;
+    const to = k + dir;
+    if (to < 0 || to >= active.exercises.length) return;
+    const exercises = [...active.exercises];
+    [exercises[k], exercises[to]] = [exercises[to], exercises[k]];
+    updWorkout({ exercises });
+    setLastAdded(to);
+  };
 
   return (
     <div className="space-y-2">
@@ -1559,13 +1570,6 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                 </label>
               </div>
               <div className="mt-2 space-y-1">
-                {active.exercises.length > 0 && (
-                  <div className="grid grid-cols-[1.1rem_minmax(0,1fr)_2.1rem_2.6rem_2.8rem_2.8rem_1.7rem] items-end gap-1 px-1 text-[9px] font-bold uppercase leading-none text-zinc-500">
-                    <span /><span className="text-[#facc15]">Exercício</span><span className="text-center">Séries</span>
-                    <span className="text-center">Reps</span><span className="text-center">Carga</span>
-                    <span className="text-center">Desc.</span><span />
-                  </div>
-                )}
                 {active.exercises.map((e, k) => (
                   <div key={k} id={`alt-prof-ex-${k}`} className={"rounded-lg bg-black p-1.5 " + (k === lastAdded ? "ring-2 ring-[#facc15]" : "")}>
                     {(() => {
@@ -1592,17 +1596,27 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                         </>
                       );
                     })()}
-                    <div className="grid grid-cols-[1.1rem_minmax(0,1fr)_2.1rem_2.6rem_2.8rem_2.8rem_1.7rem] items-center gap-1">
-                      <span className="text-center text-xs font-black text-[#facc15]">{k + 1}</span>
+                    <div className="flex items-center gap-1">
+                      <span className="w-5 shrink-0 text-center text-sm font-black text-[#facc15]">{k + 1}</span>
                       <input list="alt-exercicios" value={e.exercise} onChange={(ev) => updEx(k, { exercise: ev.target.value })}
-                        placeholder="Exercício" className="min-w-0 rounded border border-[#facc15]/40 bg-[#151515] px-1.5 py-1 text-sm font-black text-[#facc15] placeholder:font-semibold placeholder:text-zinc-500" />
-                      {(["sets", "reps", "load", "rest"] as const).map((field) => (
-                        <input key={field} value={e[field]} onChange={(ev) => updEx(k, { [field]: ev.target.value })}
-                          aria-label={field === "sets" ? "Séries" : field === "reps" ? "Repetições" : field === "load" ? "Carga" : "Descanso"}
-                          className="min-w-0 rounded border border-white/15 bg-[#151515] px-0.5 py-1 text-center text-[13px] font-semibold text-white" />
-                      ))}
+                        placeholder="Exercício" aria-label={`Exercício ${k + 1}`}
+                        className="min-w-0 flex-1 rounded border border-[#facc15]/40 bg-[#151515] px-2 py-1.5 text-sm font-black text-[#facc15] placeholder:font-semibold placeholder:text-zinc-500" />
+                      <button aria-label={`Subir exercício ${k + 1}`} title="Subir" disabled={k === 0} onClick={() => moveEx(k, -1)}
+                        className="flex shrink-0 items-center justify-center rounded border border-white/15 px-1.5 py-1.5 text-white disabled:opacity-25"><ArrowUp size={15} /></button>
+                      <button aria-label={`Descer exercício ${k + 1}`} title="Descer" disabled={k === active.exercises.length - 1} onClick={() => moveEx(k, 1)}
+                        className="flex shrink-0 items-center justify-center rounded border border-white/15 px-1.5 py-1.5 text-white disabled:opacity-25"><ArrowDown size={15} /></button>
                       <button aria-label="Remover exercício" onClick={() => updWorkout({ exercises: active.exercises.filter((_, j) => j !== k) })}
-                        className="flex items-center justify-center rounded border border-white/15 py-1.5 text-red-400"><Trash2 size={14} /></button>
+                        className="flex shrink-0 items-center justify-center rounded border border-white/15 px-1.5 py-1.5 text-red-400"><Trash2 size={14} /></button>
+                    </div>
+                    <div className="mt-1 grid grid-cols-4 gap-1 pl-6">
+                      {(["sets", "reps", "load", "rest"] as const).map((field) => (
+                        <label key={field} className="flex items-center gap-1 text-[9px] font-bold uppercase leading-none text-zinc-500">
+                          {field === "sets" ? "Séries" : field === "reps" ? "Reps" : field === "load" ? "Carga" : "Desc."}
+                          <input value={e[field]} onChange={(ev) => updEx(k, { [field]: ev.target.value })}
+                            aria-label={field === "sets" ? "Séries" : field === "reps" ? "Repetições" : field === "load" ? "Carga" : "Descanso"}
+                            className="min-w-0 flex-1 rounded border border-white/15 bg-[#151515] px-0.5 py-1 text-center text-[13px] font-semibold normal-case text-white" />
+                        </label>
+                      ))}
                     </div>
                     <details className="pl-6 leading-none">
                       <summary className="cursor-pointer py-0.5 text-[10px] font-bold leading-none text-zinc-500">
