@@ -1880,7 +1880,7 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
   });
   const fields: [string, string][] = [
     ["weight", "Peso corporal (kg)"], ["height", "Altura (cm)"], ["body_fat", "Gordura (%)"],
-    ["muscle_mass", "Massa magra — ossos, músculos e vísceras (kg)"], ["pescoco", "Pescoço (cm)"],
+    ["muscle_mass", "Peso magro — músculos+ossos+vísceras (kg)"], ["pescoco", "Pescoço (cm)"],
     ["chest", "Tórax (cm)"], ["waist", "Cintura (cm)"],
     ["abdomen", "Abdômen (cm)"], ["hip", "Quadril (cm)"], ["arm_right", "Braço dir. (cm)"],
     ["arm_left", "Braço esq. (cm)"], ["thigh_right", "Coxa dir. (cm)"], ["thigh_left", "Coxa esq. (cm)"],
@@ -1955,9 +1955,9 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
                 </label>
               ))}
             </div>
-            <div className="mt-4 rounded-xl border border-[#facc15]/30 bg-black p-3">
+            <div className="mt-2 rounded-xl border border-[#facc15]/30 bg-black p-2.5">
               <p className="font-extrabold">Body Move · Protocolo Pollock — 7 dobras cutâneas</p>
-              <p className="mt-0.5 text-xs text-zinc-400">Coleta no padrão Body Move: antropometria completa e dobras cutâneas em 1ª/2ª/3ª medida com mediana, abaixo. Percentual, massa magra/gorda, IMC e cintura/quadril calculam na hora e o demonstrativo de evolução aparece para o aluno.</p>
+              <p className="mt-0.5 text-xs text-zinc-400">Dobras em 1ª/2ª/3ª medida com mediana abaixo. Peso magro = músculos + ossos + vísceras. Enter vai ao próximo campo.</p>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <label className="text-xs text-zinc-400">Sexo
                   <select value={sexo} onChange={(e) => setSexo(e.target.value as PollockSex)}
@@ -1972,7 +1972,7 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
                 </label>
               </div>
               {pollock ? (
-                <div className="mt-3 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+                <div className="mt-2 grid grid-cols-4 gap-1.5 text-center">
                   {[[`${pollock.soma} mm`, "soma das dobras"], [String(pollock.densidade), "densidade corporal"],
                     [`${pollock.percentualGordura}%`, "gordura corporal"],
                     [pollock.massaMagra ? `${pollock.massaMagra} kg` : "—", "massa magra"]].map(([value, label]) => (
@@ -1997,7 +1997,7 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
                 const ideal = idealWeightRange(n("height"));
                 if (imc == null && rcq == null && !ideal) return null;
                 return (
-                  <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                  <div className="mt-1.5 grid grid-cols-3 gap-1.5 text-center">
                     <div className="rounded-lg bg-[#151515] p-2.5"><p className="text-xl font-black text-[#facc15]">{imc != null ? imc : "—"}</p><p className="text-[11px] text-zinc-400">IMC{imc != null ? ` · ${bmiLabel(imc)}` : ""}</p></div>
                     <div className="rounded-lg bg-[#151515] p-2.5"><p className="text-xl font-black text-[#facc15]">{rcq != null ? rcq.toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : "—"}</p><p className="text-[11px] text-zinc-400">cintura/quadril{rcq != null ? ` · ${waistHipLabel(rcq, sexo)}` : ""}</p></div>
                     <div className="rounded-lg bg-[#151515] p-2.5"><p className="text-xl font-black text-[#facc15]">{ideal ? `${ideal.min}–${ideal.max} kg` : "—"}</p><p className="text-[11px] text-zinc-400">peso ideal (IMC)</p></div>
@@ -2008,11 +2008,11 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
                 <p className="mt-3 text-sm text-zinc-400">Preencha as dobras (pelo menos duas medidas de cada) e a idade para ver o cálculo{pollock === null && !form.weight ? " (informe o peso acima para massa magra/gorda)" : ""}.</p>
               )}
             </div>
-            <div className="mt-3">
+            <div className="mt-2">
               <BodyMoveFields variant="dark" extra={form} measures={medidas} onMeasures={setMedidas}
                 onExtra={(key, v) => setForm({ ...form, [key]: v })} />
             </div>
-            <div className="mt-3">
+            <div className="mt-2">
               <BodyCompositionPanel variant="dark" sexo={sexo}
                 peso={form.weight ? Number(form.weight.replace(",", ".")) : null}
                 percentual={pollock?.percentualGordura ?? (form.body_fat ? Number(form.body_fat.replace(",", ".")) : null)} />

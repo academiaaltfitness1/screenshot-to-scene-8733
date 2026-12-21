@@ -46,7 +46,7 @@ export function StudentPhysicalAssessment({ studentId }: { studentId: string }) 
   const pesoIdeal = latest ? idealWeightRange(latest.height != null ? Number(latest.height) : null) : null;
 
   return (
-    <section className="rounded-xl border border-[#facc15]/30 bg-[#151515] p-4">
+    <section className="rounded-xl border border-[#facc15]/30 bg-[#151515] p-3">
       <h2 className="flex items-center gap-2 text-lg font-extrabold">
         <Ruler className="text-[#facc15]" /> Avaliação física
       </h2>
@@ -68,10 +68,10 @@ export function StudentPhysicalAssessment({ studentId }: { studentId: string }) 
           {[
             [percentual != null ? `${fmt(percentual)}%` : "—", "gordura corporal"],
             [peso != null ? `${fmt(peso)} kg` : "—", "peso corporal"],
-            [massaMagra != null ? `${fmt(massaMagra)} kg` : "—", "massa magra (ossos, músculos e vísceras)"],
-            [massaGorda != null ? `${fmt(massaGorda)} kg` : "—", "massa gorda"],
+            [massaMagra != null ? `${fmt(massaMagra)} kg` : "—", "peso magro: músculos + ossos + vísceras"],
+            [massaGorda != null ? `${fmt(massaGorda)} kg` : "—", "peso gordo: só a gordura"],
           ].map(([value, label]) => (
-            <div key={label} className="rounded-lg bg-black p-3">
+            <div key={label} className="rounded-lg bg-black p-2">
               <p className="text-2xl font-black text-[#facc15]">{value}</p>
               <p className="text-[11px] text-zinc-400">{label}</p>
             </div>
@@ -80,9 +80,9 @@ export function StudentPhysicalAssessment({ studentId }: { studentId: string }) 
 
         {(imc != null || rcq != null || pesoIdeal) && (
           <div className="mt-2 grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-lg bg-black p-3"><p className="text-xl font-black text-[#facc15]">{imc != null ? fmt(imc) : "—"}</p><p className="text-[11px] text-zinc-400">IMC{imc != null ? ` · ${bmiLabel(imc)}` : ""}</p></div>
-            <div className="rounded-lg bg-black p-3"><p className="text-xl font-black text-[#facc15]">{rcq != null ? fmt(rcq, 2) : "—"}</p><p className="text-[11px] text-zinc-400">cintura/quadril{rcq != null && pollock ? ` · ${waistHipLabel(rcq, pollock.sexo)}` : ""}</p></div>
-            <div className="rounded-lg bg-black p-3"><p className="text-xl font-black text-[#facc15]">{pesoIdeal ? `${fmt(pesoIdeal.min)}–${fmt(pesoIdeal.max)} kg` : "—"}</p><p className="text-[11px] text-zinc-400">peso ideal (IMC)</p></div>
+            <div className="rounded-lg bg-black p-2"><p className="text-xl font-black text-[#facc15]">{imc != null ? fmt(imc) : "—"}</p><p className="text-[11px] text-zinc-400">IMC{imc != null ? ` · ${bmiLabel(imc)}` : ""}</p></div>
+            <div className="rounded-lg bg-black p-2"><p className="text-xl font-black text-[#facc15]">{rcq != null ? fmt(rcq, 2) : "—"}</p><p className="text-[11px] text-zinc-400">cintura/quadril{rcq != null && pollock ? ` · ${waistHipLabel(rcq, pollock.sexo)}` : ""}</p></div>
+            <div className="rounded-lg bg-black p-2"><p className="text-xl font-black text-[#facc15]">{pesoIdeal ? `${fmt(pesoIdeal.min)}–${fmt(pesoIdeal.max)} kg` : "—"}</p><p className="text-[11px] text-zinc-400">peso ideal (IMC)</p></div>
           </div>
         )}
 
@@ -190,7 +190,7 @@ export function StudentPhysicalAssessment({ studentId }: { studentId: string }) 
           return (
             <div className="mt-3 rounded-lg bg-black p-3">
               <p className="text-sm font-bold">Sua evolução — última × anterior ({fmtDate(anterior.assessed_at)} → {fmtDate(latest.assessed_at)})</p>
-              <ul className="mt-1.5 space-y-1 text-sm">
+              <ul className="mt-1.5 grid gap-x-6 text-sm sm:grid-cols-2">
                 {linhas.map(([label, d, unit, menorMelhor]) => d == null ? null : (
                   <li key={label} className="flex justify-between">
                     <span className="text-zinc-300">{label}</span>

@@ -143,14 +143,14 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
   );
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-md border border-border bg-card/60 p-3" data-assessment-form onKeyDown={handleAssessmentEnter}>
+    <div className="space-y-2">
+      <div className="rounded-md border border-border bg-card/60 p-2.5" data-assessment-form onKeyDown={handleAssessmentEnter}>
         <p className="text-sm font-semibold">Nova avaliação física — Body Move · Pollock 7 dobras cutâneas</p>
         <p className="text-xs text-muted-foreground">
-          Coleta no padrão Body Move: a equipe lança aqui peso, altura, as 7 dobras e circunferências; o aluno só visualiza o demonstrativo, o parâmetro do corpo atlético e a evolução/comparativo no ALT Aluno.
+          Equipe lança peso, altura, dobras e circunferências; o aluno vê o resultado e a evolução no ALT Aluno. Enter vai ao próximo campo.
         </p>
         <div className="mt-2"><AssessmentVoiceButton variant="light" /></div>
-        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Field label="Data">
             <Input type="date" value={form.assessed_at ?? todayISO()} onChange={(e) => setForm({ ...form, assessed_at: e.target.value })} />
           </Field>
@@ -158,7 +158,7 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
           {input("height", "Altura (cm)", form.height ?? "", (v) => setForm({ ...form, height: v }))}
           {input("muscle_mass", "Massa magra (kg)", form.muscle_mass ?? "", (v) => setForm({ ...form, muscle_mass: v }))}
           <p className="col-span-2 self-end pb-1 text-[11px] leading-tight text-muted-foreground sm:col-span-4">
-            Massa magra = ossos, músculos e vísceras (tudo que não é gordura). Em branco, calcula pelo Pollock.
+            Peso magro (massa magra) = músculos + ossos + vísceras, tudo que não é gordura. Em branco, calcula pelo Pollock.
           </p>
           <Field label="Sexo">
             <Select value={sexo} onValueChange={(v) => setSexo(v as PollockSex)}>
@@ -176,12 +176,12 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
         </div>
 
         {pollock ? (
-          <div className="mt-3 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+          <div className="mt-2 grid grid-cols-4 gap-1.5 text-center">
             {[[`${fmt(pollock.soma)} mm`, "soma das dobras"], [fmt(pollock.densidade, 4), "densidade corporal"],
               [`${fmt(pollock.percentualGordura)}%`, "gordura corporal"],
               [pollock.massaMagra ? `${fmt(pollock.massaMagra)} kg` : "—", "massa magra"]].map(([value, label]) => (
-              <div key={label} className="rounded-md bg-secondary p-2.5">
-                <p className="text-xl font-black">{value}</p>
+              <div key={label} className="rounded-md bg-secondary p-1.5">
+                <p className="text-lg font-black sm:text-xl">{value}</p>
                 <p className="text-[11px] text-muted-foreground">{label}</p>
               </div>
             ))}
@@ -190,7 +190,7 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
           <p className="mt-3 text-sm text-muted-foreground">Preencha as dobras (pelo menos duas medidas de cada), a idade e o peso para ver o cálculo na hora.</p>
         )}
         {parametro && percentual != null && (
-          <p className="mt-2 rounded-md bg-secondary p-2.5 text-sm">
+          <p className="mt-1.5 rounded-md bg-secondary px-2.5 py-1.5 text-sm">
             Onde está: <strong>{parametro.atual.label}</strong> ({fmt(percentual)}%).
             Onde deveria estar (corpo atlético): <strong>{parametro.atletico.min}% a {parametro.atletico.max}%</strong>
             {parametro.dentroDoAtletico ? " — já está nessa faixa." : parametro.faltam > 0 ? ` — faltam ${fmt(parametro.faltam)} pontos.` : "."}
@@ -198,43 +198,43 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
         )}
 
         {(imc != null || rcq != null || pesoIdeal) && (
-          <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-md bg-secondary p-2.5"><p className="text-xl font-black">{imc != null ? fmt(imc) : "—"}</p><p className="text-[11px] text-muted-foreground">IMC{imc != null ? ` · ${bmiLabel(imc)}` : ""}</p></div>
-            <div className="rounded-md bg-secondary p-2.5"><p className="text-xl font-black">{rcq != null ? fmt(rcq, 2) : "—"}</p><p className="text-[11px] text-muted-foreground">cintura/quadril{rcq != null ? ` · ${waistHipLabel(rcq, sexo)}` : ""}</p></div>
-            <div className="rounded-md bg-secondary p-2.5"><p className="text-xl font-black">{pesoIdeal ? `${fmt(pesoIdeal.min)}–${fmt(pesoIdeal.max)} kg` : "—"}</p><p className="text-[11px] text-muted-foreground">peso ideal (IMC)</p></div>
+          <div className="mt-1.5 grid grid-cols-3 gap-1.5 text-center">
+            <div className="rounded-md bg-secondary p-1.5"><p className="text-lg font-black sm:text-xl">{imc != null ? fmt(imc) : "—"}</p><p className="text-[11px] text-muted-foreground">IMC{imc != null ? ` · ${bmiLabel(imc)}` : ""}</p></div>
+            <div className="rounded-md bg-secondary p-1.5"><p className="text-lg font-black sm:text-xl">{rcq != null ? fmt(rcq, 2) : "—"}</p><p className="text-[11px] text-muted-foreground">cintura/quadril{rcq != null ? ` · ${waistHipLabel(rcq, sexo)}` : ""}</p></div>
+            <div className="rounded-md bg-secondary p-1.5"><p className="text-lg font-black sm:text-xl">{pesoIdeal ? `${fmt(pesoIdeal.min)}–${fmt(pesoIdeal.max)} kg` : "—"}</p><p className="text-[11px] text-muted-foreground">peso ideal (IMC)</p></div>
           </div>
         )}
 
-        <div className="mt-4">
+        <div className="mt-2">
           <BodyMoveFields variant="light" extra={form} measures={medidas} onMeasures={setMedidas}
             onExtra={(key, v) => setForm({ ...form, [key]: v })} />
         </div>
-        <div className="mt-3">
+        <div className="mt-2">
           <BodyCompositionPanel variant="light" peso={peso} percentual={percentual} sexo={sexo} />
         </div>
 
-        <p className="mt-4 text-sm font-semibold">Circunferências</p>
-        <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+        <p className="mt-2 text-sm font-semibold">Circunferências</p>
+        <div className="mt-1 grid grid-cols-3 gap-2 sm:grid-cols-5">
           {CIRCUNFERENCIAS.map(([key, label]) =>
             input(key, label, form[key] ?? "", (v) => setForm({ ...form, [key]: v })))}
         </div>
-        <Field label="Observações" className="mt-3">
+        <Field label="Observações" className="mt-2">
           <Textarea rows={2} value={form.notes ?? ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
         </Field>
-        <Button className="mt-3 w-full" variant="hero" data-assessment-save disabled={save.isPending} onClick={() => save.mutate()}>
+        <Button className="mt-2 w-full" variant="hero" data-assessment-save disabled={save.isPending} onClick={() => save.mutate()}>
           Salvar avaliação
         </Button>
       </div>
 
-      <div className="rounded-md border border-border bg-card/60 p-3">
+      <div className="rounded-md border border-border bg-card/60 p-2.5">
         <p className="text-sm font-semibold">Histórico e evolução</p>
         {isLoading ? <p className="mt-2 text-sm text-muted-foreground">Carregando…</p>
         : rows.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">Nenhuma avaliação registrada ainda.</p>
         : (<>
           {comparativo.some(([, d]) => d != null) && (
-            <div className="mt-2 rounded-md bg-secondary p-2.5 text-sm">
+            <div className="mt-1.5 rounded-md bg-secondary px-2.5 py-1.5 text-sm">
               <p className="font-bold">Última × anterior ({fmtDate(previous.assessed_at)} → {fmtDate(latest.assessed_at)})</p>
-              <ul className="mt-1 space-y-0.5">
+              <ul className="mt-1 grid gap-x-6 sm:grid-cols-2">
                 {comparativo.map(([label, d, unit, menorMelhor]) => d == null ? null : (
                   <li key={label} className="flex justify-between">
                     <span>{label}</span>

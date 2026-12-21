@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import {
-  BODYMOVE_SKINFOLDS, bodyComposition, skinfoldMedians,
+  BODYMOVE_SKINFOLDS, bodyComposition, bodyFatParameter, skinfoldMedians,
   type PollockSex, type SkinfoldMeasures,
 } from "@/lib/pollock";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
@@ -12,11 +12,11 @@ const fmt = (v: number | null | undefined, casas = 2) =>
 
 type Variant = "light" | "dark";
 const cls = (v: Variant) => v === "dark"
-  ? { box: "rounded-xl border border-[#facc15]/30 bg-black p-3", title: "font-extrabold", sub: "text-xs text-zinc-400",
-      label: "text-xs text-zinc-400", input: "mt-1 w-full rounded-lg border border-white/15 bg-[#151515] p-2.5 text-white",
+  ? { box: "rounded-xl border border-[#facc15]/30 bg-black p-2.5", title: "font-extrabold", sub: "text-xs text-zinc-400",
+      label: "text-xs text-zinc-400", input: "mt-0.5 w-full rounded-lg border border-white/15 bg-[#151515] px-2 py-1.5 text-white",
       cell: "rounded-lg bg-[#151515] p-2.5", strong: "text-[#facc15]" }
-  : { box: "rounded-md border border-border bg-card/60 p-3", title: "text-sm font-semibold", sub: "text-xs text-muted-foreground",
-      label: "text-xs text-muted-foreground", input: "mt-1 w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm",
+  : { box: "rounded-md border border-border bg-card/60 p-2.5", title: "text-sm font-semibold", sub: "text-xs text-muted-foreground",
+      label: "text-xs text-muted-foreground", input: "mt-0.5 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm",
       cell: "rounded-md bg-secondary p-2.5", strong: "" };
 
 
@@ -266,11 +266,11 @@ export function BodyMoveFields({ variant, extra, onExtra, measures, onMeasures }
     ["calf_right", "Panturrilha dir. (cm)"], ["calf_left", "Panturrilha esq. (cm)"],
   ];
   return (
-    <div className="space-y-3">
+    <div className="grid items-start gap-2 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.35fr)]">
       <div className={c.box}>
         <p className={c.title}>Antropometria — perimetria direita e esquerda</p>
-        <p className={c.sub}>Massa corporal, estatura, pescoço, tórax, cintura, abdome e quadril ficam nos campos acima; braço e coxa direita/esquerda nas circunferências. Aqui vão ombro, antebraço e panturrilha dos dois lados.</p>
-        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <p className={c.sub}>Ombro, antebraço e panturrilha dos dois lados (o resto fica nos campos acima).</p>
+        <div className="mt-1.5 grid grid-cols-2 gap-1.5">
           {antropometria.map(([key, label]) => (
             <label key={key} className={c.label}>{label}
               <input inputMode="decimal" value={extra[key] ?? ""} onChange={(e) => onExtra(key, e.target.value)} className={c.input} />
@@ -291,8 +291,8 @@ export function BodyMoveFields({ variant, extra, onExtra, measures, onMeasures }
 
       <div className={c.box}>
         <p className={c.title}>Dobras cutâneas (mm) — 1ª, 2ª e 3ª medida</p>
-        <p className={c.sub}>Como no BodyMove: a dobra é calculada pela mediana — preencha pelo menos duas amostras de cada dobra para obter o valor mediano. O Pollock de 7 usa as medianas de tricipital, peitoral, subescapular, axilar-média, suprailíaca, abdominal e coxa.</p>
-        <div className="mt-2 space-y-1.5">
+        <p className={c.sub}>Preencha pelo menos duas medidas de cada dobra: vale a mediana, e o Pollock 7 usa as medianas.</p>
+        <div className="mt-1.5 space-y-1">
           <div className="grid grid-cols-[1fr_repeat(4,minmax(0,0.72fr))] items-center gap-1.5 text-[11px] font-bold">
             <span>Dobra</span><span>1ª medida</span><span>2ª medida</span><span>3ª medida</span><span>Mediana</span>
           </div>
@@ -302,7 +302,7 @@ export function BodyMoveFields({ variant, extra, onExtra, measures, onMeasures }
               {[0, 1, 2].map((idx) => (
                 <input key={idx} inputMode="decimal" aria-label={`${label} ${idx + 1}ª medida`}
                   value={String(measures[key]?.[idx] ?? "")}
-                  onChange={(e) => setMeasure(key, idx, e.target.value)} className={c.input + " mt-0 px-2 py-1.5 text-right"} />
+                  onChange={(e) => setMeasure(key, idx, e.target.value)} className={c.input + " mt-0 px-2 py-1 text-right"} />
               ))}
               <strong className={`text-right ${c.strong}`}>{fmt(medianas[key])}</strong>
             </div>
@@ -321,39 +321,58 @@ export function BodyCompositionPanel({ variant, peso, percentual, sexo }: {
   const comp = bodyComposition(peso, percentual, sexo);
   if (!comp) return null;
   const c = cls(variant);
+  const par = bodyFatParameter(comp.gorduraAtual, sexo);
   const barras: [string, number, string][] = [
-    ["Atual", comp.pesoAtual, "bg-sky-500"], ["P. Mín", comp.pesoIdealMin, "bg-red-500"],
-    ["P. Máx", comp.pesoIdealMax, "bg-slate-400"], ["Gordo", comp.pesoGordo, "bg-amber-500"],
-    ["Magro", comp.pesoMagro, "bg-emerald-500"],
+    ["Peso atual", comp.pesoAtual, "bg-sky-500"], ["Peso ideal mín.", comp.pesoIdealMin, "bg-red-500"],
+    ["Peso ideal máx.", comp.pesoIdealMax, "bg-slate-400"], ["Peso gordo", comp.pesoGordo, "bg-amber-500"],
+    ["Peso magro", comp.pesoMagro, "bg-emerald-500"],
   ];
   const max = Math.max(...barras.map(([, v]) => v), 1);
+  const destaques: [string, string, string][] = [
+    [`${fmt(comp.gorduraAtual)}%`, "Gordura corporal", "parte do peso que é gordura"],
+    [`${fmt(comp.pesoGordo)} kg`, "Peso gordo", "só a gordura do corpo"],
+    [`${fmt(comp.pesoMagro)} kg`, "Peso magro (massa magra)", "músculos + ossos + vísceras — tudo que não é gordura"],
+  ];
   const linhas: [string, string][] = [
-    ["Gordura atual", `${fmt(comp.gorduraAtual)} %`], ["Ideal mínimo", `${fmt(comp.idealMin)} %`],
-    ["Ideal máximo", `${fmt(comp.idealMax)} %`], ["Peso atual", `${fmt(comp.pesoAtual)} kg`],
-    ["Ideal mínimo", `${fmt(comp.pesoIdealMin)} kg`], ["Ideal máximo", `${fmt(comp.pesoIdealMax)} kg`],
-    ["Peso gordo", `${fmt(comp.pesoGordo)} kg`], ["Peso magro", `${fmt(comp.pesoMagro)} kg`],
+    ["Gordura ideal", `${fmt(comp.idealMin)}% a ${fmt(comp.idealMax)}%`],
+    ["Peso atual", `${fmt(comp.pesoAtual)} kg`],
+    ["Peso ideal", `${fmt(comp.pesoIdealMin)} a ${fmt(comp.pesoIdealMax)} kg`],
+    ["Corpo atlético", `${par.atletico.min}% a ${par.atletico.max}% de gordura`],
   ];
   return (
     <div className={c.box}>
-      <p className={c.title}>Composição corporal — Protocolo Pollock (7 dobras)</p>
-      <div className="mt-2 grid gap-3 sm:grid-cols-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className={c.title}>Composição corporal — Pollock 7 dobras</p>
+        <span className="rounded-full bg-emerald-600 px-3 py-1 text-sm font-black text-white">Resultado: {comp.resultado}</span>
+      </div>
+      <p className="mt-1 text-sm">
+        Onde está: <strong className={c.strong}>{par.atual.label} ({fmt(comp.gorduraAtual)}% de gordura)</strong>.
+        Onde deveria estar (corpo atlético): <strong>{par.atletico.min}% a {par.atletico.max}%</strong>
+        {par.dentroDoAtletico ? " — já está nessa faixa." : par.faltam > 0 ? ` — faltam ${fmt(par.faltam)} pontos.` : "."}
+      </p>
+      <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+        {destaques.map(([value, label, hint]) => (
+          <div key={label} className={c.cell}>
+            <p className={`text-2xl font-black sm:text-3xl ${c.strong}`}>{value}</p>
+            <p className="text-xs font-bold sm:text-sm">{label}</p>
+            <p className={c.sub}>{hint}</p>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 grid items-end gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+        <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm lg:grid-cols-1">
+          {linhas.map(([label, value]) => (
+            <li key={label} className="flex justify-between gap-2"><span>{label}:</span><strong className={c.strong}>{value}</strong></li>
+          ))}
+        </ul>
         <div>
-          <p className="text-sm font-bold">Resultados</p>
-          <ul className="mt-1 space-y-0.5 text-sm">
-            {linhas.map(([label, value], i) => (
-              <li key={i} className="flex justify-between"><span>{label}:</span><strong className={c.strong}>{value}</strong></li>
-            ))}
-            <li className="flex justify-between border-t pt-1"><span>Resultado:</span><strong className={c.strong}>{comp.resultado}</strong></li>
-          </ul>
-        </div>
-        <div>
-          <p className="text-center text-sm font-bold">Composição corporal (kg)</p>
-          <div className="mt-2 flex h-36 items-end gap-2">
+          <p className="text-center text-sm font-bold">Gráfico do peso (kg)</p>
+          <div className="mt-1 flex h-32 items-end gap-2">
             {barras.map(([label, value, color]) => (
               <div key={label} className="flex flex-1 flex-col items-center justify-end gap-1">
-                <span className="text-[11px] font-bold">{fmt(value)}</span>
-                <div className={`w-full rounded-t ${color}`} style={{ height: `${Math.max(6, (value / max) * 104)}px` }} />
-                <span className="text-[11px]">{label}</span>
+                <span className="text-base font-black sm:text-lg">{fmt(value)}</span>
+                <div className={`w-full rounded-t ${color}`} style={{ height: `${Math.max(6, (value / max) * 82)}px` }} />
+                <span className="text-center text-[11px] font-bold leading-tight sm:text-xs">{label}</span>
               </div>
             ))}
           </div>

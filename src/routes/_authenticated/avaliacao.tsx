@@ -41,7 +41,7 @@ const MEASURES: [keyof Assessment, string][] = [
   ["weight", "Peso corporal (kg)"],
   ["height", "Altura (cm)"],
   ["body_fat", "% Gordura"],
-  ["muscle_mass", "Massa magra — ossos, músculos e vísceras (kg)"],
+  ["muscle_mass", "Peso magro — músculos+ossos+vísceras (kg)"],
   ["chest", "Tórax (cm)"],
   ["waist", "Cintura (cm)"],
   ["abdomen", "Abdômen (cm)"],
@@ -258,17 +258,16 @@ function AssessmentDialog({ a, onClose }: { a: Partial<Assessment>; onClose: () 
   };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[92vh] max-w-4xl overflow-auto">
+      <DialogContent className="max-h-[94vh] max-w-5xl overflow-auto p-4">
         <DialogHeader>
           <DialogTitle>Avaliação física — Body Move · Pollock 7 dobras cutâneas</DialogTitle>
         </DialogHeader>
-        <div data-assessment-form onKeyDown={handleAssessmentEnter} className="space-y-3">
+        <div data-assessment-form onKeyDown={handleAssessmentEnter} className="space-y-2">
           <AssessmentVoiceButton variant="light" />
           <p className="text-xs text-muted-foreground">
-            Digite e aperte Enter para ir ao próximo campo, ou toque em Preencher avaliação por voz.
-            Antropometria, dobras cutâneas com mediana e composição corporal iguais às telas do BodyMove.
+            Enter vai ao próximo campo. Peso magro = músculos + ossos + vísceras (tudo que não é gordura).
           </p>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
             <Field label="Data">
               <Input type="date" value={String(f["assessed_at"] ?? "")} onChange={(e) => setF({ ...f, assessed_at: e.target.value })} />
             </Field>
@@ -295,7 +294,7 @@ function AssessmentDialog({ a, onClose }: { a: Partial<Assessment>; onClose: () 
             </div>
           </div>
           {pollock ? (
-            <p className="rounded-md bg-secondary p-2.5 text-sm">
+            <p className="rounded-md bg-secondary px-2.5 py-1.5 text-sm">
               Pollock 7 dobras: soma <strong>{pollock.soma} mm</strong> · gordura <strong>{pollock.percentualGordura}%</strong>
               {pollock.massaMagra ? <> · massa magra <strong>{pollock.massaMagra} kg</strong></> : null}
               {parametro && percentual != null ? <> · onde está: <strong>{parametro.atual.label}</strong>; corpo atlético: <strong>{parametro.atletico.min}% a {parametro.atletico.max}%</strong></> : null}
