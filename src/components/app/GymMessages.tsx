@@ -949,6 +949,10 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             <span className="text-xs text-muted-foreground">400% é a altura aprovada. Arraste para baixar ou aumentar; muda na hora, mesmo durante a fala.</span>
           </div>
 
+          <p className="text-xs text-muted-foreground">
+            São dois intervalos diferentes: o <b>anúncio automático</b> (embaixo, no intervalo que você escolheu — ex.: de 15 em 15 minutos) fala as mensagens marcadas “No anúncio automático”. Já o <b>“Repetir esta sozinha”</b> de cada mensagem é separado: só vale para aquela mensagem e, <b>desmarcado, não repete nada</b> — o número apagado é só o valor pronto caso você marque.
+          </p>
+
           <div className="grid gap-2">
             {config.presets.map((preset) => (
               <div key={preset.id} className="grid gap-1 rounded border border-border p-2">
@@ -982,14 +986,17 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                         updatePreset(preset.id, { repeatEveryMinutes: e.target.checked ? (Number(preset.repeatEveryMinutes) || 20) : 0 });
                       }}
                     />
-                    Repetir a cada
+                    Repetir esta sozinha a cada
                   </label>
                   <Input
-                    type="number" min={1} step={1} className="h-8 w-16"
+                    type="number" min={1} step={1} className="h-8 w-16 disabled:opacity-40"
+                    disabled={(Number(preset.repeatEveryMinutes) || 0) <= 0}
                     value={Number(preset.repeatEveryMinutes) || 20}
                     onChange={(e) => updatePreset(preset.id, { repeatEveryMinutes: Math.max(0, Number(e.target.value) || 0) })}
                   />
-                  <span className="text-xs font-semibold">minutos</span>
+                  <span className={(Number(preset.repeatEveryMinutes) || 0) > 0 ? "text-xs font-semibold" : "text-xs font-semibold text-muted-foreground opacity-60"}>
+                    minutos{(Number(preset.repeatEveryMinutes) || 0) > 0 ? " (só esta, separada do anúncio automático)" : " (desmarcado: não repete)"}
+                  </span>
                   <Input type="time" className="h-8 w-28" value={preset.time} onChange={(e) => updatePreset(preset.id, { time: e.target.value, daily: true })} />
                   <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfig((c) => ({
                       ...c,
@@ -1051,7 +1058,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
               <input type="checkbox" checked={config.randomMode} onChange={(e) => setConfig((c) => ({ ...c, randomMode: e.target.checked }))} />
               Mensagens aleatórias
             </label>
-            <span className="text-xs text-muted-foreground">Usa as mensagens marcadas “No anúncio automático” aqui em cima. Aleatórias sorteia uma delas; desmarcado, fala na ordem. Deixe o ALT aberto no computador da recepção.</span>
+            <span className="text-xs text-muted-foreground">Este é o intervalo do anúncio automático: de {config.intervalMinutes} em {config.intervalMinutes} minutos, fala as mensagens marcadas “No anúncio automático” aqui em cima. É separado do “Repetir esta sozinha” de cada mensagem (ex.: o Natal, marcado de 20 em 20). Aleatórias sorteia uma delas; desmarcado, fala na ordem. Deixe o ALT aberto no computador da recepção.</span>
           </div>
 
           <div className="grid gap-1 rounded border border-border p-2">
