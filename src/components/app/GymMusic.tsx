@@ -13,8 +13,9 @@ import { supabase } from "@/lib/supabase-app";
 import { searchYoutubeVideos } from "@/lib/youtube.functions";
 import {
   DEFAULT_PLAYLISTS, PLAYLIST_LOG_TITLE, SEED_EXTRA_BATCH, SEED_EXTRA_TRACKS,
+  SEED_EXTRA2_BATCH, SEED_EXTRA2_TRACKS, seedPlaylistsToRecord,
   addTrackToPlaylist, applyPlaylistOp, clampSeekTime,
-  createPlaylist, deletePlaylist, ensurePlaylists, formatTrackTime, mergeSeedPlaylists,
+  createPlaylist, deletePlaylist, ensurePlaylists, formatTrackTime,
   newPlaylistOpId, parsePlaylistOp, playerVolumeFor,
   playlistOpBody, playlistOpReflected, reconstructPlaylists, rememberMusicCommand, removeFromQueue,
   removeTrackFromPlaylist, renamePlaylist, setQueueShuffle, shuffleTracks, upcomingQueue,
@@ -566,41 +567,43 @@ export function GymMusicHost() {
       }
 
       // Playlists prontas dos estilos da academia (rock pesado/metal, rock
-      // clássico, hip hop/rap maromba e eletrônico, já cheias) entram uma
-      // vez só, para todo mundo. Excluída antes não volta: a exclusão do
-      // diário é respeitada e o registro "seed" marca que já entraram.
+      // clássico, hip hop/rap maromba, eletrônico e rave eletrônica, já
+      // cheias) entram uma vez só, para todo mundo — inclusive uma pronta
+      // nova para quem já tinha as outras. Excluída antes não volta: a
+      // exclusão do diário é respeitada e o registro "seed" marca as que
+      // já entraram.
       let seedOp: PlaylistOp | null = null;
-      if (!ops.some((op) => op.kind === "seed")) {
-        const deletedIds = new Set(
-          ops.filter((op) => op.kind === "delete").map((op) => op.playlistId),
-        );
-        const merged = mergeSeedPlaylists(nextPlaylists, deletedIds);
-        const added = merged.filter(
-          (pl) => !nextPlaylists.some((existing) => existing.id === pl.id),
-        );
+      const seedToRecord = seedPlaylistsToRecord(ops, nextPlaylists);
+      if (seedToRecord.unrecordedIds.length) {
         seedOp = {
           v: 1, id: newPlaylistOpId(), at: Date.now(), by: "Recepção",
-          kind: "seed", playlists: added,
+          kind: "seed", playlists: seedToRecord.added,
+          seedIds: seedToRecord.unrecordedIds,
         };
-        nextPlaylists = merged;
+        nextPlaylists = [...nextPlaylists, ...seedToRecord.added];
         nextInitialized = true;
       }
 
-      // Músicas novas das playlists prontas (mais rap maromba, rock
-      // pesado e eletrônico) entram uma vez só para todo mundo, sem
+      // Músicas novas das playlists prontas (repertório bem maior de rap
+      // maromba, rock pesado e eletrônico) entram uma vez só, sem
       // duplicar e sem ressuscitar playlist excluída. O registro fica
       // no diário mesmo se já estavam lá, para música excluída depois
       // não voltar sozinha na próxima sincronização.
-      const extraOps: PlaylistOp[] = Object.entries(SEED_EXTRA_TRACKS)
-        .filter(([playlistId]) =>
-          !ops.some(
-            (op) => op.kind === "seed-extra" && op.batch === SEED_EXTRA_BATCH && op.playlistId === playlistId,
-          ),
-        )
-        .map(([playlistId, tracks]) => ({
-          v: 1 as const, id: newPlaylistOpId(), at: Date.now(), by: "Recepção",
-          kind: "seed-extra" as const, batch: SEED_EXTRA_BATCH, playlistId, tracks,
-        }));
+      const extraOps: PlaylistOp[] = [
+        { batch: SEED_EXTRA_BATCH, tracksByPlaylist: SEED_EXTRA_TRACKS },
+        { batch: SEED_EXTRA2_BATCH, tracksByPlaylist: SEED_EXTRA2_TRACKS },
+      ].flatMap(({ batch, tracksByPlaylist }) =>
+        Object.entries(tracksByPlaylist)
+          .filter(([playlistId]) =>
+            !ops.some(
+              (op) => op.kind === "seed-extra" && op.batch === batch && op.playlistId === playlistId,
+            ),
+          )
+          .map(([playlistId, tracks]) => ({
+            v: 1 as const, id: newPlaylistOpId(), at: Date.now(), by: "Recepção",
+            kind: "seed-extra" as const, batch, playlistId, tracks,
+          })),
+      );
       for (const extraOp of extraOps) {
         nextPlaylists = applyPlaylistOp(
           { playlists: nextPlaylists, playlistsInitialized: true }, extraOp,

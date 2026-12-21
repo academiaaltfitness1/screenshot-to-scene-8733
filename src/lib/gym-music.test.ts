@@ -3,6 +3,9 @@ import {
   DEFAULT_PLAYLISTS,
   SEED_EXTRA_BATCH,
   SEED_EXTRA_TRACKS,
+  SEED_EXTRA2_BATCH,
+  SEED_EXTRA2_TRACKS,
+  seedPlaylistsToRecord,
   SEED_PLAYLISTS,
   addTrackToPlaylist,
   applyPlaylistOp,
@@ -213,7 +216,19 @@ describe("playlist sem recepção conectada (diário no banco)", () => {
       "Rock clássico",
       "Hip hop / Rap maromba",
       "Eletrônico",
+      "Rave eletrônica",
     ]);
+    // Repertório bem maior (2026-12-21), só rock/eletrônico/hip hop.
+    const counts = Object.fromEntries(SEED_PLAYLISTS.map((p) => [p.id, p.tracks.length]));
+    expect(counts["rock-pesado-metal"]).toBe(50);
+    expect(counts["hip-hop-rap-maromba"]).toBe(57);
+    expect(counts["eletronico-treino"]).toBe(48);
+    expect(counts["rave-eletronica"]).toBe(40);
+    for (const playlist of SEED_PLAYLISTS) {
+      for (const music of playlist.tracks) {
+        expect(music.title.toLowerCase()).not.toMatch(/funk (treino|carioca|mandel)|sertanejo|samba/);
+      }
+    }
     for (const playlist of SEED_PLAYLISTS) {
       expect(playlist.tracks.length).toBeGreaterThanOrEqual(12);
       expect(new Set(playlist.tracks.map((t) => t.id)).size).toBe(playlist.tracks.length);
@@ -312,6 +327,59 @@ describe("mais músicas e comando do professor igual ao da recepção", () => {
     };
     const after = applyPlaylistOp({ playlists: [], playlistsInitialized: true }, op);
     expect(after.playlists).toEqual([]);
+  });
+
+
+  it("repertório maior entra em quem já tinha as playlists, sem duplicar", () => {
+    for (const [playlistId, extras] of Object.entries(SEED_EXTRA2_TRACKS)) {
+      const seed = SEED_PLAYLISTS.find((pl) => pl.id === playlistId)!;
+      for (const extra of extras) {
+        expect(seed.tracks.some((t) => t.id === extra.id)).toBe(true);
+      }
+      expect(extras.length).toBeGreaterThanOrEqual(26);
+      const op: PlaylistOp = {
+        v: 1, id: `extra2-${playlistId}`, at: 1, by: "Recepção", kind: "seed-extra",
+        batch: SEED_EXTRA2_BATCH, playlistId, tracks: extras,
+      };
+      const current = {
+        playlists: [{ id: playlistId, name: seed.name, tracks: [track("a")], updatedBy: "" }],
+        playlistsInitialized: true,
+      };
+      const twice = applyPlaylistOp(applyPlaylistOp(current, op), op);
+      const ids = twice.playlists[0].tracks.map((t) => t.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids.length).toBe(1 + extras.length);
+    }
+  });
+
+  it("rave eletrônica chega a quem já tinha as outras prontas e excluída não volta", () => {
+    const op = (partial: Record<string, unknown>): PlaylistOp =>
+      ({ v: 1, id: `op-${Math.random()}`, at: 1, by: "Recepção", ...partial }) as PlaylistOp;
+    const oldSeed = SEED_PLAYLISTS.filter((p) => p.id !== "rave-eletronica");
+    const ops: PlaylistOp[] = [
+      op({ kind: "seed", playlists: oldSeed }),
+      op({ kind: "snapshot", playlists: oldSeed, playlistsInitialized: true }),
+    ];
+    const rebuilt = reconstructPlaylists(ops);
+    const rave = rebuilt.playlists.find((p) => p.id === "rave-eletronica")!;
+    expect(rave.name).toBe("Rave eletrônica");
+    expect(rave.tracks.length).toBe(40);
+    // Recepção registra a rave; depois excluir não ressuscita.
+    const recorded = seedPlaylistsToRecord(ops, rebuilt.playlists);
+    expect(recorded.unrecordedIds).toEqual(["rave-eletronica"]);
+    const afterDelete = reconstructPlaylists([
+      ...ops,
+      op({ kind: "seed", playlists: [rave], seedIds: recorded.unrecordedIds }),
+      op({ kind: "snapshot", playlists: rebuilt.playlists, playlistsInitialized: true }),
+      op({ kind: "delete", playlistId: "rave-eletronica" }),
+    ]);
+    expect(afterDelete.playlists.some((p) => p.id === "rave-eletronica")).toBe(false);
+    // Excluída antes de a recepção registrar também não entra.
+    const deletedFirst = reconstructPlaylists([
+      ...ops,
+      op({ kind: "delete", playlistId: "rave-eletronica" }),
+    ]);
+    expect(deletedFirst.playlists.some((p) => p.id === "rave-eletronica")).toBe(false);
   });
 
   it("comando reenviado pelo celular executa uma vez só na recepção", () => {

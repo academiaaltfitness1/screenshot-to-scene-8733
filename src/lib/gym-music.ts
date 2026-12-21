@@ -151,6 +151,161 @@ export const SEED_EXTRA_TRACKS: Record<string, MusicTrack[]> = {
   ],
 };
 
+
+/**
+ * Repertório bem maior (pedido de 2026-12-21): playlist nova de rave
+ * eletrônica e muito mais rock pesado/metal, hip hop/rap maromba e
+ * eletrônico. Só rock, eletrônico/rave e hip hop/rap — nada de funk,
+ * sertanejo ou samba. Entram uma vez só pelo registro "seed-extra"
+ * deste lote, sem duplicar e sem ressuscitar playlist excluída.
+ * Vídeo bloqueado para tocar embutido pula para a próxima no player.
+ */
+export const SEED_EXTRA2_BATCH = "2026-12-21-rave-e-repertorio-maior";
+export const SEED_EXTRA2_TRACKS: Record<string, MusicTrack[]> = {
+  "rock-pesado-metal": [
+      seedTrack("hTWKbfoikeg", "Nirvana - Smells Like Teen Spirit", "Nirvana"),
+      seedTrack("eBG7P-K-r1Y", "Foo Fighters - Everlong", "Foo Fighters"),
+      seedTrack("YlUKcNNmywk", "Red Hot Chili Peppers - Californication", "Red Hot Chili Peppers"),
+      seedTrack("v2H4l9RpkwM", "Linkin Park - Breaking The Habit", "Linkin Park"),
+      seedTrack("zUzd9KyIDrM", "System Of A Down - B.Y.O.B.", "System Of A Down"),
+      seedTrack("DelhLppPSxY", "Avenged Sevenfold - Hail To The King", "Avenged Sevenfold"),
+      seedTrack("o_l4Ab5FRwM", "Five Finger Death Punch - Wrong Side Of Heaven", "Five Finger Death Punch"),
+      seedTrack("DWaB4PXCwFU", "Breaking Benjamin - The Diary Of Jane", "Breaking Benjamin"),
+      seedTrack("u9Dg-g7t2l4", "Disturbed - The Sound Of Silence", "Disturbed"),
+      seedTrack("A8MO7fkZc5o", "Metallica - Sad But True", "Metallica"),
+      seedTrack("-Tdu4uKSZ3M", "Iron Maiden - Fear Of The Dark", "Iron Maiden"),
+      seedTrack("nM__lPTWThU", "Judas Priest - Painkiller", "Judas Priest"),
+      seedTrack("3mbvWn1EY6g", "Motorhead - Ace Of Spades", "Motorhead"),
+      seedTrack("tMDFv5m18Pw", "Ozzy Osbourne - Crazy Train", "Ozzy Osbourne"),
+      seedTrack("5s7_WbiR79E", "Black Sabbath - Iron Man", "Black Sabbath"),
+      seedTrack("i97OkCXwotE", "Pantera - Cowboys From Hell", "Pantera"),
+      seedTrack("vfpgpf6QVnI", "Megadeth - Symphony Of Destruction", "Megadeth"),
+      seedTrack("z8ZqFlw6hYg", "Slayer - Raining Blood", "Slayer"),
+      seedTrack("Rbm6GXllBiw", "Guns N' Roses - Paradise City", "Guns N' Roses"),
+      seedTrack("etAIpkdhU9Q", "AC/DC - Hells Bells", "AC/DC"),
+      seedTrack("CSJXle3LP_Q", "Korn - Coming Undone", "Korn"),
+      seedTrack("WPpDyIJdasg", "Deftones - Change (In The House Of Flies)", "Deftones"),
+      seedTrack("ZpUYjpKg9KY", "Limp Bizkit - Break Stuff", "Limp Bizkit"),
+      seedTrack("3L4YrGaR8E4", "Rage Against The Machine - Bulls On Parade", "Rage Against The Machine"),
+      seedTrack("QJJYpsA5tv8", "Bring Me The Horizon - Can You Feel My Heart", "Bring Me The Horizon"),
+      seedTrack("VqoyKzgkqR4", "Ghost - Square Hammer", "Ghost"),
+  ],
+  "hip-hop-rap-maromba": [
+      seedTrack("S9bCLPwzSC0", "Eminem - Mockingbird", "Eminem"),
+      seedTrack("j5-yKhDd64s", "Eminem - Not Afraid", "Eminem"),
+      seedTrack("9XvXF1LrWgA", "Eminem - Godzilla ft. Juice WRLD", "Eminem"),
+      seedTrack("_CL6n0FJZpk", "Dr. Dre - Still D.R.E. ft. Snoop Dogg", "Dr. Dre"),
+      seedTrack("Wa5B22KAkEk", "Snoop Dogg & Wiz Khalifa - Young, Wild & Free", "Snoop Dogg"),
+      seedTrack("Z-48u_uWMHY", "Kendrick Lamar - Alright", "Kendrick Lamar"),
+      seedTrack("uxpDa-c-4Mc", "Drake - Hotline Bling", "Drake"),
+      seedTrack("DRsWd7P9IAE", "Drake - In My Feelings", "Drake"),
+      seedTrack("Dst9gZkq1a8", "Travis Scott - Goosebumps", "Travis Scott"),
+      seedTrack("UceaB4D0jpo", "Post Malone - Rockstar ft. 21 Savage", "Post Malone"),
+      seedTrack("wXhTHyIgQ_U", "Post Malone - Circles", "Post Malone"),
+      seedTrack("PEGccV-NOm8", "Cardi B - Bodak Yellow", "Cardi B"),
+      seedTrack("S-sJp1FfG7Q", "Migos - Bad And Boujee ft. Lil Uzi Vert", "Migos"),
+      seedTrack("7ysFgElQtjI", "Lil Nas X - Old Town Road ft. Billy Ray Cyrus", "Lil Nas X"),
+      seedTrack("WwoM5fLITfk", "Jay-Z - 99 Problems", "Jay-Z"),
+      seedTrack("6vwNcNOTVzY", "Kanye West - Gold Digger ft. Jamie Foxx", "Kanye West"),
+      seedTrack("L53gjP-TtGE", "Kanye West - Power", "Kanye West"),
+      seedTrack("UKjj4hk0pV4", "Nas - N.Y. State Of Mind", "Nas"),
+      seedTrack("41qC3w3UUkU", "2Pac - Hit 'Em Up", "2Pac"),
+      seedTrack("glEiPXAYE-U", "The Notorious B.I.G. - Hypnotize", "The Notorious B.I.G."),
+      seedTrack("PBwAxmrE194", "Wu-Tang Clan - C.R.E.A.M.", "Wu-Tang Clan"),
+      seedTrack("PWgvGjAhvIw", "Outkast - Hey Ya!", "Outkast"),
+      seedTrack("VYOjWnS4cMY", "Childish Gambino - This Is America", "Childish Gambino"),
+      seedTrack("uUjIA3Rt7gk", "Flo Rida - My House", "Flo Rida"),
+      seedTrack("EPo5wWmKEaI", "Pitbull - Give Me Everything ft. Ne-Yo", "Pitbull"),
+      seedTrack("GGXzlRoNtHU", "DJ Khaled - All I Do Is Win", "DJ Khaled"),
+      seedTrack("fnlJw9H0xAM", "NF - The Search", "NF"),
+      seedTrack("z5rRZdiu1UE", "Beastie Boys - Sabotage", "Beastie Boys"),
+      seedTrack("ThlhSnRk21E", "DMX - Ruff Ryders Anthem", "DMX"),
+      seedTrack("vimZj8HW0Kg", "LL Cool J - Mama Said Knock You Out", "LL Cool J"),
+      seedTrack("h4UqMyldS7Q", "Ice Cube - It Was A Good Day", "Ice Cube"),
+      seedTrack("Kbj2Zss-5GY", "A$AP Rocky - Praise The Lord", "A$AP Rocky"),
+      seedTrack("xvZqHgFz51I", "Future - Mask Off", "Future"),
+      seedTrack("_YzD9KW82sk", "Lil Baby & Gunna - Drip Too Hard", "Lil Baby"),
+  ],
+  "eletronico-treino": [
+      seedTrack("jUe8uoKdHao", "David Guetta - Without You ft. Usher", "David Guetta"),
+      seedTrack("5dbEhBKGOtY", "David Guetta - Play Hard ft. Ne-Yo, Akon", "David Guetta"),
+      seedTrack("6ACl8s_tBzE", "Calvin Harris - Blame ft. John Newman", "Calvin Harris"),
+      seedTrack("kOkQ4T5WO9E", "Calvin Harris - This Is What You Came For ft. Rihanna", "Calvin Harris"),
+      seedTrack("cHHLHGNpQUk", "Avicii - Waiting For Love", "Avicii"),
+      seedTrack("UtF6Jej8yb4", "Avicii - The Nights", "Avicii"),
+      seedTrack("jzD_yyEcp0M", "Marshmello & Anne-Marie - Friends", "Marshmello"),
+      seedTrack("2i2khp_npdE", "Alan Walker - Sing Me To Sleep", "Alan Walker"),
+      seedTrack("M-P4QBt-FWw", "Alan Walker - Darkside ft. Au/Ra, Tomine Harket", "Alan Walker"),
+      seedTrack("gAjR4_CbPpQ", "Daft Punk - Harder, Better, Faster, Stronger", "Daft Punk"),
+      seedTrack("WSeNSzJ2-Jw", "Skrillex - Scary Monsters And Nice Sprites", "Skrillex"),
+      seedTrack("2cXDgFwE13g", "Skrillex - First Of The Year (Equinox)", "Skrillex"),
+      seedTrack("iw4oRym4HSM", "Zedd - Spectrum ft. Matthew Koma", "Zedd"),
+      seedTrack("D5drYkLiLI8", "Kygo & Selena Gomez - It Ain't Me", "Kygo"),
+      seedTrack("e2vBLd5Egnk", "Martin Garrix & Dua Lipa - Scared To Be Lonely", "Martin Garrix"),
+      seedTrack("Lpjcm1F8tY8", "Martin Garrix - High On Life ft. Bonn", "Martin Garrix"),
+      seedTrack("CFF0mV24WCY", "Tiesto - Red Lights", "Tiesto"),
+      seedTrack("nCgQDjiotG0", "Tiesto - The Business", "Tiesto"),
+      seedTrack("mfJhMfOPWdE", "Armin van Buuren - Blah Blah Blah", "Armin van Buuren"),
+      seedTrack("PT2_F-1esPk", "The Chainsmokers - Closer ft. Halsey", "The Chainsmokers"),
+      seedTrack("Io0fBr1XBUA", "The Chainsmokers - Don't Let Me Down ft. Daya", "The Chainsmokers"),
+      seedTrack("YqeW9_5kURI", "Major Lazer - Lean On ft. MO, DJ Snake", "Major Lazer"),
+      seedTrack("HMUDVMiITOU", "DJ Snake & Lil Jon - Turn Down For What", "DJ Snake"),
+      seedTrack("m-M1AtrxztU", "Clean Bandit - Rather Be ft. Jess Glynne", "Clean Bandit"),
+      seedTrack("VjHMDlAPMUw", "Lost Frequencies - Are You With Me", "Lost Frequencies"),
+      seedTrack("RhghZPu0UtY", "Meduza - Piece Of Your Heart ft. Goodboys", "Meduza"),
+      seedTrack("nYh-n7EOtMA", "Regard - Ride It", "Regard"),
+  ],
+};
+
+export const RAVE_PLAYLIST: GymPlaylist = {
+  id: "rave-eletronica",
+  name: "Rave eletrônica",
+  searchTerm: "rave eletrônica psytrance treino playlist",
+  updatedBy: "",
+  tracks: [
+      seedTrack("y6120QOlsfU", "Darude - Sandstorm", "Darude"),
+      seedTrack("CC5ca6Hsb2Q", "Robert Miles - Children", "Robert Miles"),
+      seedTrack("P8JEm4d6Wu4", "Faithless - Insomnia", "Faithless"),
+      seedTrack("iTFrCbQGyvM", "Underworld - Born Slippy .NUXX", "Underworld"),
+      seedTrack("wmin5WkOuPw", "The Prodigy - Firestarter", "The Prodigy"),
+      seedTrack("16y1AkoZkmQ", "The Prodigy - Smack My Bitch Up", "The Prodigy"),
+      seedTrack("6_PAHbqq-o4", "The Prodigy - Breathe", "The Prodigy"),
+      seedTrack("iTxOKsyZ0Lw", "The Chemical Brothers - Block Rockin' Beats", "The Chemical Brothers"),
+      seedTrack("tpKCqp9CALQ", "The Chemical Brothers - Hey Boy Hey Girl", "The Chemical Brothers"),
+      seedTrack("Xu3FTEmN-eg", "The Chemical Brothers - Galvanize", "The Chemical Brothers"),
+      seedTrack("F7jSp2xmmEE", "Fatboy Slim - Right Here, Right Now", "Fatboy Slim"),
+      seedTrack("ruAi4VBoBSM", "Fatboy Slim - Praise You", "Fatboy Slim"),
+      seedTrack("wCDIYvFmgW8", "Fatboy Slim - Weapon Of Choice", "Fatboy Slim"),
+      seedTrack("_kE0pxRkMtQ", "Groove Armada - Superstylin'", "Groove Armada"),
+      seedTrack("5rAOyh7YmEc", "Basement Jaxx - Where's Your Head At", "Basement Jaxx"),
+      seedTrack("sFZjqVnWBhc", "Daft Punk - Da Funk", "Daft Punk"),
+      seedTrack("6yP1tcy9a10", "ATB - 9PM (Till I Come)", "ATB"),
+      seedTrack("Lgs9QUtWc3M", "Alice Deejay - Better Off Alone", "Alice Deejay"),
+      seedTrack("68ugkg9RePc", "Eiffel 65 - Blue (Da Ba Dee)", "Eiffel 65"),
+      seedTrack("iRA82xLsb_w", "Eric Prydz - Opus", "Eric Prydz"),
+      seedTrack("qetW6R9Jxs4", "Eric Prydz - Call On Me", "Eric Prydz"),
+      seedTrack("tKi9Z-f6qX4", "Deadmau5 - Strobe", "Deadmau5"),
+      seedTrack("h7ArUgxtlJs", "Deadmau5 - Ghosts 'n' Stuff ft. Rob Swire", "Deadmau5"),
+      seedTrack("gcejLp72iCE", "Knife Party - Internet Friends", "Knife Party"),
+      seedTrack("e-IWRmpefzE", "Knife Party - Bonfire", "Knife Party"),
+      seedTrack("04QpInkz9so", "Pendulum - Blood Sugar", "Pendulum"),
+      seedTrack("hbe3CQamF8k", "Pendulum - Propane Nightmares", "Pendulum"),
+      seedTrack("oABEGc8Dus0", "Rudimental - Feel The Love ft. John Newman", "Rudimental"),
+      seedTrack("V5bYDhZBFLA", "Benny Benassi - Satisfaction", "Benny Benassi"),
+      seedTrack("v0NSeysrDYw", "Bob Sinclar - Love Generation", "Bob Sinclar"),
+      seedTrack("4G6QDNC4jPs", "Cascada - Everytime We Touch", "Cascada"),
+      seedTrack("qXKd7uuehlw", "Basshunter - DotA", "Basshunter"),
+      seedTrack("6Zbi0XmGtMw", "Vengaboys - We Like To Party", "Vengaboys"),
+      seedTrack("9EcjWd-O4jI", "Technotronic - Pump Up The Jam", "Technotronic"),
+      seedTrack("JYIaWeVL1JM", "Snap! - Rhythm Is A Dancer", "Snap!"),
+      seedTrack("cvgUdrzGNys", "Culture Beat - Mr. Vain", "Culture Beat"),
+      seedTrack("d73tiBBzvFM", "Ace Of Base - All That She Wants", "Ace Of Base"),
+      seedTrack("mOYZaiDZ7BM", "Rednex - Cotton Eye Joe", "Rednex"),
+      seedTrack("13EsiCjsssY", "Moby - Porcelain", "Moby"),
+      seedTrack("z3YMxM1_S48", "Moby - Natural Blues", "Moby"),
+  ],
+};
+
 export const SEED_PLAYLISTS: GymPlaylist[] = [
   {
     id: "rock-pesado-metal",
@@ -175,6 +330,7 @@ export const SEED_PLAYLISTS: GymPlaylist[] = [
       seedTrack("2G5rfPISIwo", "Iron Maiden - The Trooper", "Iron Maiden"),
       seedTrack("F_6IjeprfEs", "Sepultura - Roots Bloody Roots", "Sepultura"),
       ...SEED_EXTRA_TRACKS["rock-pesado-metal"],
+      ...SEED_EXTRA2_TRACKS["rock-pesado-metal"],
     ],
   },
   {
@@ -220,6 +376,7 @@ export const SEED_PLAYLISTS: GymPlaylist[] = [
       seedTrack("_JZom_gVfuw", "The Notorious B.I.G. - Juicy", "The Notorious B.I.G."),
       seedTrack("GtUVQei3nX4", "Snoop Dogg - Drop It Like It's Hot", "Snoop Dogg"),
       ...SEED_EXTRA_TRACKS["hip-hop-rap-maromba"],
+      ...SEED_EXTRA2_TRACKS["hip-hop-rap-maromba"],
     ],
   },
   {
@@ -242,8 +399,10 @@ export const SEED_PLAYLISTS: GymPlaylist[] = [
       seedTrack("IxxstCcJlsc", "Zedd - Clarity ft. Foxes", "Zedd"),
       seedTrack("9Sc-ir2UwGU", "Kygo - Firestone", "Kygo"),
       ...SEED_EXTRA_TRACKS["eletronico-treino"],
+      ...SEED_EXTRA2_TRACKS["eletronico-treino"],
     ],
   },
+  RAVE_PLAYLIST,
 ];
 
 export const SEED_PLAYLIST_IDS = new Set(SEED_PLAYLISTS.map((p) => p.id));
@@ -269,6 +428,35 @@ function materializeSeed(playlists: GymPlaylist[], playlistId: string): GymPlayl
   if (playlists.some((p) => p.id === playlistId)) return playlists;
   const seed = SEED_PLAYLISTS.find((p) => p.id === playlistId);
   return seed ? [...playlists, clonePlaylist(seed)] : playlists;
+}
+
+
+/**
+ * Playlists prontas que ainda não entraram no diário: nem registradas
+ * num registro "seed" anterior, nem excluídas, nem já presentes.
+ * É assim que uma playlist pronta nova (ex.: Rave eletrônica) chega a
+ * quem já tinha as outras, sem ressuscitar a que ele excluiu.
+ */
+export function seedPlaylistsToRecord(
+  ops: PlaylistOp[],
+  playlists: GymPlaylist[],
+): { added: GymPlaylist[]; unrecordedIds: string[] } {
+  const recorded = new Set<string>();
+  const deleted = new Set<string>();
+  for (const op of ops) {
+    if (op.kind === "seed") {
+      for (const seed of op.playlists ?? []) recorded.add(seed.id);
+      for (const id of op.seedIds ?? []) recorded.add(id);
+    }
+    if (op.kind === "delete") deleted.add(op.playlistId);
+  }
+  const unrecorded = SEED_PLAYLISTS.filter((seed) => !recorded.has(seed.id));
+  return {
+    added: unrecorded
+      .filter((seed) => !deleted.has(seed.id) && !playlists.some((p) => p.id === seed.id))
+      .map(clonePlaylist),
+    unrecordedIds: unrecorded.map((seed) => seed.id),
+  };
 }
 
 /** Renomeia a playlist. Vale para todo mundo; nome repetido não entra. */
@@ -478,7 +666,7 @@ export type PlaylistOp =
   | { v: 1; id: string; at: number; by: string; kind: "delete"; playlistId: string }
   | { v: 1; id: string; at: number; by: string; kind: "fill"; playlistId: string; tracks: MusicTrack[] }
   | { v: 1; id: string; at: number; by: string; kind: "rename"; playlistId: string; name: string }
-  | { v: 1; id: string; at: number; by: string; kind: "seed"; playlists: GymPlaylist[] }
+  | { v: 1; id: string; at: number; by: string; kind: "seed"; playlists: GymPlaylist[]; seedIds?: string[] }
   | { v: 1; id: string; at: number; by: string; kind: "seed-extra"; batch: string; playlistId: string; tracks: MusicTrack[] };
 
 export interface PlaylistsSnapshot {
@@ -637,12 +825,16 @@ export function reconstructPlaylists(ops: PlaylistOp[]): PlaylistsSnapshot & { h
     }
   }
   // Playlists prontas dos estilos da academia aparecem para todo mundo,
-  // mesmo antes de a recepção registrar a entrada delas. Depois que a
-  // recepção registra (op "seed"), o diário manda: excluída não volta.
-  if (!hasSeedOp) {
+  // mesmo antes de a recepção registrar a entrada delas — inclusive uma
+  // pronta nova (Rave eletrônica) para quem já tinha as outras. Depois
+  // que a recepção registra (op "seed"), o diário manda: excluída não
+  // volta, porque registrada ou com exclusão no diário ela não entra.
+  void hasSeedOp;
+  const { added } = seedPlaylistsToRecord(ops, current.playlists);
+  if (added.length) {
     current = {
       ...current,
-      playlists: mergeSeedPlaylists(current.playlists, deletedIds),
+      playlists: [...current.playlists, ...added],
       playlistsInitialized: true,
     };
   }

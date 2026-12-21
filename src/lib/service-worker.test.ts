@@ -10,9 +10,9 @@ describe("recuperação do aplicativo instalado", () => {
     expect(shouldAutoRecover(MAX_AUTO_RECOVER + 5)).toBe(false);
   });
 
-  it("cache v64 separado por aplicativo", () => {
-    expect(appServiceWorker("aluno").cache).toBe("alt-aluno-v64");
-    expect(appServiceWorker("professor").cache).toBe("alt-professor-v64");
-    expect(appServiceWorker("principal").cache).toBe("alt-principal-v64");
+  it("cache v65 separado por aplicativo", () => {
+    expect(appServiceWorker("aluno").cache).toBe("alt-aluno-v65");
+    expect(appServiceWorker("professor").cache).toBe("alt-professor-v65");
+    expect(appServiceWorker("principal").cache).toBe("alt-principal-v65");
   });
 });
