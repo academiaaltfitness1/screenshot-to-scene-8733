@@ -14,7 +14,7 @@ import {
   idealWeightRange, parseBodyMoveNote, parseNeckCm, parsePollockNote, pollock7, pollockFromMedians,
   skinfoldMedians, waistHipLabel, waistHipRatio, type PollockSex, type SkinfoldMeasures,
 } from "@/lib/pollock";
-import { BodyCompositionPanel, BodyMoveFields } from "@/components/app/BodyMoveFields";
+import { AssessmentVoiceButton, BodyCompositionPanel, BodyMoveFields, handleAssessmentEnter } from "@/components/app/BodyMoveFields";
 import { bmi, bmiLabel } from "@/lib/bmi";
 
 const num = (v?: string) => (v?.trim() ? Number(v.replace(",", ".")) : null);
@@ -144,11 +144,12 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-md border border-border bg-card/60 p-3">
+      <div className="rounded-md border border-border bg-card/60 p-3" data-assessment-form onKeyDown={handleAssessmentEnter}>
         <p className="text-sm font-semibold">Nova avaliação física — Body Move · Pollock 7 dobras cutâneas</p>
         <p className="text-xs text-muted-foreground">
           Coleta no padrão Body Move: a equipe lança aqui peso, altura, as 7 dobras e circunferências; o aluno só visualiza o demonstrativo, o parâmetro do corpo atlético e a evolução/comparativo no ALT Aluno.
         </p>
+        <div className="mt-2"><AssessmentVoiceButton variant="light" /></div>
         <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           <Field label="Data">
             <Input type="date" value={form.assessed_at ?? todayISO()} onChange={(e) => setForm({ ...form, assessed_at: e.target.value })} />
@@ -161,7 +162,7 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
           </p>
           <Field label="Sexo">
             <Select value={sexo} onValueChange={(v) => setSexo(v as PollockSex)}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectTrigger data-voice-label="Sexo"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="masculino">Masculino</SelectItem>
                 <SelectItem value="feminino">Feminino</SelectItem>
@@ -220,7 +221,7 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
         <Field label="Observações" className="mt-3">
           <Textarea rows={2} value={form.notes ?? ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
         </Field>
-        <Button className="mt-3 w-full" variant="hero" disabled={save.isPending} onClick={() => save.mutate()}>
+        <Button className="mt-3 w-full" variant="hero" data-assessment-save disabled={save.isPending} onClick={() => save.mutate()}>
           Salvar avaliação
         </Button>
       </div>

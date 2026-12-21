@@ -1,7 +1,10 @@
+import { useRef, useState, type KeyboardEvent } from "react";
 import {
   BODYMOVE_SKINFOLDS, bodyComposition, skinfoldMedians,
   type PollockSex, type SkinfoldMeasures,
 } from "@/lib/pollock";
+import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
+import { parseVoiceDateValue, spokenNumber } from "@/lib/voice-agent";
 
 const fmt = (v: number | null | undefined, casas = 2) =>
   v == null || !Number.isFinite(Number(v)) ? "—"
@@ -15,6 +18,230 @@ const cls = (v: Variant) => v === "dark"
   : { box: "rounded-md border border-border bg-card/60 p-3", title: "text-sm font-semibold", sub: "text-xs text-muted-foreground",
       label: "text-xs text-muted-foreground", input: "mt-1 w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm",
       cell: "rounded-md bg-secondary p-2.5", strong: "" };
+
+
+// ---------------------------------------------------------------------------
+// Enter campo a campo + voz na avaliação BodyMove (recepção e professor).
+// Enter nunca salva/submete: só avança na ordem da tela; no último campo
+// apenas sai do campo. Observações (textarea) mantém Enter como quebra de
+// linha. A voz preenche campo a campo, entende "próximo"/"volta" e só
+// salva depois de "salvar" + "confirma".
+// ---------------------------------------------------------------------------
+
+type AssessmentField = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLElement;
+
+function assessmentFields(root: HTMLElement): AssessmentField[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(
+    'input, select, textarea, [role="combobox"]',
+  )).filter((el) => {
+    const input = el as HTMLInputElement;
+    const type = (input.type ?? "").toLowerCase();
+    if (["hidden", "file", "password", "submit", "button", "image", "reset"].includes(type)) return false;
+    if ((el as HTMLButtonElement).disabled) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  });
+}
+
+function assessmentLabel(el: HTMLElement): string {
+  const direct = el.getAttribute("data-voice-label") || el.getAttribute("aria-label");
+  if (direct) return direct.trim();
+  const wrapping = el.closest("label");
+  if (wrapping?.textContent) return wrapping.textContent.replace(/\s+/g, " ").trim();
+  let node: HTMLElement | null = el.parentElement;
+  for (let depth = 0; node && depth < 3; depth++) {
+    const label = node.querySelector<HTMLElement>(":scope > label");
+    if (label?.textContent && !label.contains(el)) return label.textContent.replace(/\s+/g, " ").trim();
+    node = node.parentElement;
+  }
+  return (el.getAttribute("placeholder") ?? "").trim();
+}
+
+function focusAssessmentField(el: AssessmentField | undefined) {
+  if (!el) return;
+  el.focus();
+  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  const input = el as HTMLInputElement;
+  if (typeof input.select === "function" && input.type !== "date") {
+    try { input.select(); } catch { /* campo sem seleção */ }
+  }
+}
+
+export function handleAssessmentEnter(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== "Enter") return;
+  const target = event.target as HTMLElement;
+  if (target.tagName === "TEXTAREA") return; // observação: Enter quebra linha
+  if (!target.matches('input, select, [role="combobox"]')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const root = target.closest<HTMLElement>("[data-assessment-form]");
+  if (!root) return;
+  const fields = assessmentFields(root);
+  const index = fields.indexOf(target as AssessmentField);
+  const next = fields[index + 1];
+  if (next) focusAssessmentField(next);
+  else target.blur(); // último campo: não salva sozinho
+}
+
+const normalizeSpoken = (text: string) => text
+  .normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+  .replace(/[^a-z0-9]+/g, " ").trim();
+
+function spokenDecimal(raw: string): string | null {
+  const plain = normalizeSpoken(raw).replace(/\b(kg|quilos?|cm|centimetros?|mm|milimetros?|anos?|por cento)\b/g, " ").trim();
+  const numeric = plain.match(/\d+(?:[.,]\d+)?/);
+  if (numeric && plain.replace(numeric[0], "").trim() === "") return numeric[0].replace(".", ",");
+  const [intPart, fracPart] = plain.split(/\s+(?:virgula|ponto)\s+/);
+  const inteiro = spokenNumber(intPart);
+  if (inteiro == null) return null;
+  if (!fracPart) return String(inteiro);
+  const fracao = spokenNumber(fracPart);
+  if (fracao == null) return null;
+  return `${inteiro},${String(fracao).padStart(2, "0")}`;
+}
+
+function setAssessmentValue(el: AssessmentField, value: string) {
+  if (el.getAttribute("role") === "combobox" && el.tagName !== "SELECT") {
+    // Select da recepção (Radix): abre e clica na opção falada.
+    el.click();
+    window.setTimeout(() => {
+      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+        .find((o) => normalizeSpoken(o.textContent ?? "") === normalizeSpoken(value));
+      option?.click();
+    }, 120);
+    return;
+  }
+  const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype
+    : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+  setter?.call(el, value);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+export function AssessmentVoiceButton({ variant }: { variant: Variant }) {
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const [status, setStatus] = useState("Toque e fale campo a campo: “peso sessenta e cinco”, “próximo”, “volta”. Salvar só confirmando.");
+  const [pendingSave, setPendingSave] = useState(false);
+
+  function root() {
+    return anchorRef.current?.closest<HTMLElement>("[data-assessment-form]") ?? null;
+  }
+
+  function move(direction: 1 | -1) {
+    const container = root(); if (!container) return;
+    const fields = assessmentFields(container);
+    const current = fields.indexOf(document.activeElement as AssessmentField);
+    const target = fields[current < 0 ? 0 : current + direction];
+    if (!target) {
+      setStatus(direction > 0 ? "Último campo. Confira e diga “salvar”." : "Primeiro campo da avaliação.");
+      return;
+    }
+    focusAssessmentField(target);
+    setStatus(`Campo ${assessmentLabel(target)} — pode falar o valor.`);
+  }
+
+  function fill(el: AssessmentField, rawValue: string) {
+    const label = assessmentLabel(el);
+    const input = el as HTMLInputElement;
+    let value = rawValue.trim();
+    if (el.tagName === "SELECT" || el.getAttribute("role") === "combobox") {
+      const options = el.tagName === "SELECT"
+        ? Array.from((el as HTMLSelectElement).options).map((o) => o.value)
+        : ["masculino", "feminino", "Pollock", "McArdle", "Lohman", "Outro"];
+      const match = options.find((o) => normalizeSpoken(o) === normalizeSpoken(value));
+      if (!match) { setStatus(`${label}: fale uma das opções (${options.join(", ")}).`); return; }
+      value = match;
+    } else if (input.type === "date") {
+      const date = parseVoiceDateValue(value);
+      if (!date) { setStatus("Não entendi a data. Fale dia, mês e ano."); return; }
+      value = date;
+    } else if (el.tagName !== "TEXTAREA" && !/padrao|outro/i.test(normalizeSpoken(label))) {
+      const decimal = spokenDecimal(value);
+      if (decimal == null) { setStatus(`${label}: não entendi o número. Fale de novo, ou diga “próximo”.`); return; }
+      value = decimal;
+    }
+    setAssessmentValue(el, value);
+    const container = root();
+    const fields = container ? assessmentFields(container) : [];
+    const next = fields[fields.indexOf(el) + 1];
+    if (next) {
+      window.setTimeout(() => focusAssessmentField(next), 180);
+      setStatus(`${label}: ${value}. Próximo campo: ${assessmentLabel(next)} — pode falar.`);
+    } else {
+      setStatus(`${label}: ${value}. Último campo — confira e diga “salvar”.`);
+    }
+  }
+
+  function onFinal(raw: string) {
+    const plain = normalizeSpoken(raw);
+    if (pendingSave) {
+      if (/^(confirma|confirmar|confirma salvar|pode salvar|sim)$/.test(plain)) {
+        setPendingSave(false);
+        const saveButton = root()?.querySelector<HTMLButtonElement>("[data-assessment-save]");
+        if (saveButton && !saveButton.disabled) {
+          saveButton.click();
+          setStatus("Confirmado — salvando a avaliação.");
+        } else setStatus("Não achei o botão Salvar avaliação nesta tela.");
+      } else if (/^(cancela|cancelar|nao|volta)$/.test(plain)) {
+        setPendingSave(false);
+        setStatus("Salvamento cancelado. Continue falando campo a campo.");
+      } else {
+        setStatus("Para salvar, diga “confirma”. Para continuar preenchendo, diga “cancela”.");
+      }
+      return;
+    }
+    if (/^(pode )?(salvar|salva|gravar)$/.test(plain)) {
+      setPendingSave(true);
+      setStatus("Confira a avaliação na tela. Diga “confirma” para salvar, ou “cancela” para continuar.");
+      return;
+    }
+    if (/^(proximo|proxima|seguinte|avanca|passa)( campo)?$/.test(plain)) { move(1); return; }
+    if (/^(volta|voltar|anterior|campo anterior)$/.test(plain)) { move(-1); return; }
+    const container = root(); if (!container) return;
+    const fields = assessmentFields(container);
+    if (/^(apague|apaga|limpa|limpar)( esse| este)?( campo)?$/.test(plain)) {
+      const current = fields.find((f) => f === document.activeElement);
+      if (current && current.tagName !== "SELECT") {
+        setAssessmentValue(current, "");
+        setStatus(`${assessmentLabel(current)} apagado — pode falar o valor.`);
+      }
+      return;
+    }
+    // Nome do campo + valor: "tricipital primeira medida cinco",
+    // "peso sessenta e cinco virgula quarenta", "cintura oitenta".
+    const spoken = plain.replace(/^(agora|preenche|preencher|coloca|colocar|campo)\s+/, "");
+    const matches = fields
+      .map((field) => {
+        const label = normalizeSpoken(assessmentLabel(field))
+          .replace(/\b(kg|cm|mm|anos)\b/g, " ").replace(/\s+/g, " ").trim();
+        const variants = [label, label.replace(/ (dir|esq)$/, (m) => m === " dir" ? " direita" : " esquerda")];
+        const variant = variants.find((v) => v && (spoken === v || spoken.startsWith(`${v} `)));
+        return variant ? { field, consumed: variant.length } : null;
+      })
+      .filter((m): m is { field: AssessmentField; consumed: number } => !!m)
+      .sort((a, b) => b.consumed - a.consumed);
+    if (matches[0]) {
+      const rest = spoken.slice(matches[0].consumed).trim();
+      focusAssessmentField(matches[0].field);
+      if (rest) fill(matches[0].field, rest);
+      else setStatus(`Campo ${assessmentLabel(matches[0].field)} — pode falar o valor.`);
+      return;
+    }
+    const current = fields.find((f) => f === document.activeElement);
+    if (current) { fill(current, raw); return; }
+    move(1);
+  }
+
+  return (
+    <span ref={anchorRef} className="flex flex-wrap items-center gap-2">
+      <VoiceAgentButton label="Preencher avaliação por voz" onFinal={onFinal}
+        hint="Fale campo a campo. “Próximo” avança, “volta” retorna, “salvar” pede confirmação."
+        heardClassName={variant === "dark" ? "text-xs text-zinc-400" : "text-xs text-muted-foreground"} />
+      <span className={variant === "dark" ? "text-xs text-zinc-400" : "text-xs text-muted-foreground"}>{status}</span>
+    </span>
+  );
+}
 
 /** Antropometria extra + padrão anatômico + dobras cutâneas 1ª/2ª/3ª
  * medida com mediana, igual às telas do BodyMove. Usado no cadastro do

@@ -25,7 +25,7 @@ import { GymMusicRemote } from "@/components/app/GymMusic";
 import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
 import { registerAppServiceWorker } from "@/lib/service-worker";
 import { BODYMOVE_SKINFOLDS, ageFromBirthDate, bodyComposition, bodyFatParameter, bodyMoveMarker, idealWeightRange, parseBodyMoveNote, parseNeckCm, parsePollockNote, pollock7, pollockFromMedians, skinfoldMedians, waistHipLabel, waistHipRatio, type PollockSex, type SkinfoldMeasures } from "@/lib/pollock";
-import { BodyCompositionPanel, BodyMoveFields } from "@/components/app/BodyMoveFields";
+import { AssessmentVoiceButton, BodyCompositionPanel, BodyMoveFields, handleAssessmentEnter } from "@/components/app/BodyMoveFields";
 import { bmi, bmiLabel } from "@/lib/bmi";
 import {
   WORKOUT_TEMPLATE_LOG_TITLE, cloneWorkoutTemplatePlan, newWorkoutTemplateId,
@@ -1945,7 +1945,8 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
           {students.map((s: Student) => <option key={s.id} value={s.id}>{s.matricula} — {s.name}</option>)}
         </select>
         {selected && (
-          <>
+          <div data-assessment-form onKeyDown={handleAssessmentEnter}>
+            <div className="mt-3"><AssessmentVoiceButton variant="dark" /></div>
             <div className="mt-3 grid grid-cols-2 gap-2">
               {fields.map(([key, label]) => (
                 <label key={key} className="text-xs text-zinc-400">{label}
@@ -2023,11 +2024,11 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
               <input type="file" accept="image/*" className="hidden" disabled={saving}
                 onChange={(e) => { const f = e.target.files?.[0] ?? null; void save(f); e.target.value = ""; }} />
             </label>
-            <button onClick={() => void save(null)} disabled={saving}
+            <button onClick={() => void save(null)} disabled={saving} data-assessment-save
               className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#facc15] p-4 font-black text-black disabled:opacity-50">
               {saving ? <Loader2 className="animate-spin" /> : <Save />} Salvar avaliação
             </button>
-          </>
+          </div>
         )}
       </Card>
       {selected && history.length > 0 && (
