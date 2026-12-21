@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Copy, Megaphone, MessageCircle, Upload, Wallet } from "lucide-react";
+import { Check, ChevronDown, Copy, Megaphone, MessageCircle, Upload, Wallet } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase-app";
@@ -8,6 +8,7 @@ import { buildPixPayload } from "@/lib/pix";
 import { announcementVisibleToStudent, parseAltMessage } from "@/lib/professor";
 import { absenceMessageStillValid, billingAlert } from "@/lib/student-alerts";
 import { resolvePixKey } from "@/lib/pix-key";
+import { billingAlertReadKey, parseReadKeys, studentReadsStorageKey, unreadMessages } from "@/lib/student-message-reads";
 
 type Bill = { id: string; description: string; amount: number; due_date: string; paid_at: string | null };
 
@@ -46,15 +47,40 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
   // Caixa de mensagens fechada para não ocupar a Home: só a faixa com o
   // alerta e a quantidade; tocando, abre os recados.
   const [messagesOpen, setMessagesOpen] = useState(false);
+  // "Li, fechar": lidas guardadas neste aparelho por aluno (e no banco
+  // quando der), para a caixa zerar sem acumular recado já visto.
+  const [localReadKeys, setLocalReadKeys] = useState<string[]>([]);
+  useEffect(() => {
+    try { setLocalReadKeys(parseReadKeys(window.localStorage.getItem(studentReadsStorageKey(studentId)))); }
+    catch { setLocalReadKeys([]); }
+  }, [studentId]);
+  function rememberRead(keys: string[]) {
+    setLocalReadKeys((current) => {
+      const next = [...new Set([...current, ...keys])];
+      try { window.localStorage.setItem(studentReadsStorageKey(studentId), JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }
+  async function markMessagesRead(ids: string[]) {
+    if (!ids.length) return;
+    rememberRead(ids);
+    try {
+      await supabase.from("announcement_reads").upsert(
+        ids.map((announcement_id) => ({ announcement_id, student_id: studentId })),
+        { onConflict: "announcement_id,student_id" },
+      );
+      await qc.invalidateQueries({ queryKey: ["student-announcement-reads"] });
+    } catch { /* guardado neste aparelho já zera a caixa dele */ }
+    toast.success(ids.length === 1 ? "Mensagem marcada como lida." : "Mensagens marcadas como lidas.");
+  }
   function toggleExpanded(announcementId: string) {
     setExpandedIds((current) => current.includes(announcementId)
       ? current.filter((id) => id !== announcementId)
       : [...current, announcementId]);
   }
-  // Promoção e mensagens são fixas na Home (pedido do Ademar): o aluno
-  // não tira nem o player/descrição nem os recados — mensagem ele só
-  // abre e fecha a caixa. Por isso não há X e fechamento antigo guardado
-  // neste aparelho não esconde mais nada.
+  // Promoção/player é fixo na Home (pedido do Ademar): aluno não apaga.
+  // Recado ele abre, toca "Li, fechar" e some da caixa dele, zerando o
+  // contador; mensagem nova volta a aparecer.
   const { data: pix } = useQuery({
     queryKey: ["student-pix-details"],
     enabled: showPayments || showMessages,
@@ -164,7 +190,7 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
   });
   // Mensagem do professor direcionada: só aparece para o aluno/turma dela,
   // sem expor contato pessoal de ninguém.
-  const readIds = new Set(reads.map((r) => r.announcement_id));
+  const readIds = new Set([...reads.map((r) => r.announcement_id), ...localReadKeys]);
   const visibleAnnouncements = announcements
     .filter((a) => (!a.ends_at || new Date(a.ends_at) > new Date()) && announcementVisibleToStudent(a.body, studentId, myClassIds)
       // Ausência de 7 dias: voltou e passou na catraca, some sozinha.
@@ -222,12 +248,19 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
       // A promoção mora num bloco só: cópia dela sem mídia (mesmo título)
       // não se repete no meio dos recados.
       const promotionTitles = new Set(withMedia.map((a) => a.title?.trim().toLowerCase()));
-      const messages = visibleAnnouncements.filter((a) => !a.media_url && !promotionTitles.has(a.title?.trim().toLowerCase()));
+      const messages = unreadMessages(
+        visibleAnnouncements.filter((a) => !a.media_url && !promotionTitles.has(a.title?.trim().toLowerCase())),
+        readIds,
+      );
       // Alerta automático de mensalidade (3, 2, 1 dia, hoje, atraso),
       // calculado das mensalidades em aberto: pagou, some sozinho.
-      const dueAlert = showMessages ? billingAlert(bills) : null;
+      const rawDueAlert = showMessages ? billingAlert(bills) : null;
+      // Cobrança ativa marcada como lida some só nesta etapa; amanhã,
+      // se não pagou, volta. Pagou, some de vez.
+      const dueAlert = rawDueAlert && !readIds.has(billingAlertReadKey(rawDueAlert.bill.id, rawDueAlert.days))
+        ? rawDueAlert : null;
       const totalMessages = messages.length + (dueAlert ? 1 : 0);
-      const newMessages = messages.filter((a) => !readIds.has(a.id)).length + (dueAlert ? 1 : 0);
+      const newMessages = totalMessages;
       const titleRow = (a: (typeof visibleAnnouncements)[number], big = false) => (
         <div className="flex flex-wrap items-center gap-2">
           <h3 className={"min-w-0 flex-1 break-words font-black leading-snug " + (big ? "text-lg" : "text-sm font-bold")}>{a.title}</h3>
@@ -250,9 +283,13 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
         </>;
       };
       const messageArticle = (a: (typeof visibleAnnouncements)[number]) => (
-        <article key={a.id} className={"py-2.5 " + (readIds.has(a.id) ? "" : "rounded-lg bg-[#facc15]/5 px-2 ring-1 ring-[#facc15]/40")}>
+        <article key={a.id} className="rounded-lg bg-[#facc15]/5 px-2 py-2.5 ring-1 ring-[#facc15]/40">
           {titleRow(a)}
           {bodyBlock(a, "Ler o aviso completo")}
+          <button type="button" onClick={() => void markMessagesRead([a.id])}
+            className="mt-2 inline-flex items-center gap-1.5 rounded bg-emerald-500 px-3 py-2 text-sm font-black text-black">
+            <Check size={16} /> Li, fechar
+          </button>
         </article>
       );
       return <>
@@ -270,7 +307,7 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
         })}
         {showMessages && totalMessages > 0 && <section className="overflow-hidden rounded-lg border border-red-500 bg-[#151515]">
           {/* Caixa acima do player, botão inteiro vermelho piscando com a
-              quantidade, para o aluno abrir — ele só abre e fecha, não tira. */}
+              quantidade não lida; leu e fechou, zera e a caixa some. */}
           <button type="button" onClick={() => setMessagesOpen((v) => !v)} aria-expanded={messagesOpen}
             className={"flex w-full items-center gap-2 bg-red-600 px-3 py-2.5 text-left text-[15px] font-black leading-tight text-white " + (messagesOpen ? "" : "animate-[alt-alert_0.9s_ease-in-out_infinite]")}>
             <Megaphone size={19} className="shrink-0" />
@@ -297,8 +334,21 @@ export function StudentFinanceAnnouncements({ studentId, bills, mode = "all" }: 
                   </button>
                   <p className="mt-1.5 text-[11px] text-zinc-500">Confira o nome do recebedor no aplicativo do banco. Na aba Pagamentos tem o QR com o valor exato e o envio do comprovante.</p>
                 </div> : <p className="mt-1 text-xs text-zinc-400">A chave Pix ainda não foi configurada pela academia; fale na recepção.</p>}
+                <button type="button" onClick={() => { rememberRead([billingAlertReadKey(dueAlert.bill.id, dueAlert.days)]); toast.success("Aviso lido. Se não pagar, ele volta amanhã."); }}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded bg-emerald-500 px-3 py-2 text-sm font-black text-black">
+                  <Check size={16} /> Li, fechar
+                </button>
               </article>}
               {messages.map(messageArticle)}
+              {totalMessages > 1 && <button type="button"
+                onClick={() => {
+                  if (dueAlert) rememberRead([billingAlertReadKey(dueAlert.bill.id, dueAlert.days)]);
+                  void markMessagesRead(messages.map((a) => a.id));
+                  if (!messages.length) toast.success("Avisos marcados como lidos.");
+                }}
+                className="my-2 inline-flex w-full items-center justify-center gap-1.5 rounded bg-emerald-500 px-3 py-2.5 text-sm font-black text-black">
+                <Check size={16} /> Li todas as mensagens
+              </button>}
             </div>
           )}
         </section>}
