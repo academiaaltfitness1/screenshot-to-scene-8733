@@ -1,3 +1,6 @@
+// Avaliação física no padrão Body Move usado na academia, dentro do ALT:
+// coleta pela equipe (cadastro/professor) e demonstrativo de evolução para
+// o aluno, sem integração/API externa inventada.
 // Protocolo Pollock (Jackson & Pollock) de 7 dobras cutâneas:
 // peitoral, axilar média, tríceps, subescapular, abdominal, suprailíaca e coxa.
 // Densidade corporal pela equação de Jackson-Pollock e percentual de
@@ -119,4 +122,23 @@ export function ageFromBirthDate(birthDate: string | null | undefined, today = n
   const monthDiff = today.getMonth() - born.getMonth();
   if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < born.getDate())) age--;
   return age > 0 ? age : null;
+}
+
+
+// Indicadores do demonstrativo Body Move calculados dos dados coletados:
+// IMC, relação cintura/quadril (RCQ) e faixa de peso ideal pelo IMC.
+export function waistHipRatio(cintura?: number | null, quadril?: number | null): number | null {
+  if (!cintura || !quadril || cintura <= 0 || quadril <= 0) return null;
+  return round(cintura / quadril, 2);
+}
+
+export function waistHipLabel(rcq: number, sexo: PollockSex): string {
+  const limite = sexo === "masculino" ? 0.9 : 0.85;
+  return rcq <= limite ? "Dentro do ideal" : "Acima do ideal";
+}
+
+export function idealWeightRange(altura?: number | null): { min: number; max: number } | null {
+  if (!altura || altura <= 0) return null;
+  const h = altura > 3 ? altura / 100 : altura;
+  return { min: round(18.5 * h * h), max: round(24.9 * h * h) };
 }

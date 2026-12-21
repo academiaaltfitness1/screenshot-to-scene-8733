@@ -24,7 +24,8 @@ import { ExerciseIllustration } from "@/components/aluno/StudentWorkoutExecution
 import { GymMusicRemote } from "@/components/app/GymMusic";
 import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
 import { registerAppServiceWorker } from "@/lib/service-worker";
-import { POLLOCK7_SITES, ageFromBirthDate, bodyFatParameter, parseNeckCm, pollock7, type PollockSex } from "@/lib/pollock";
+import { POLLOCK7_SITES, ageFromBirthDate, bodyFatParameter, idealWeightRange, parseNeckCm, parsePollockNote, pollock7, waistHipLabel, waistHipRatio, type PollockSex } from "@/lib/pollock";
+import { bmi, bmiLabel } from "@/lib/bmi";
 import {
   WORKOUT_TEMPLATE_LOG_TITLE, cloneWorkoutTemplatePlan, newWorkoutTemplateId,
   parseWorkoutTemplateOp, reconstructWorkoutTemplates, workoutTemplateOpBody,
@@ -1804,7 +1805,7 @@ function MaisTab({ me, students, selected, onSelect, avisos, recados }: any) {
   if (section === "mensagens") return <RecadosSection recados={recados} onBack={() => setSection("menu")} />;
 
   const items = [
-    { id: "avaliacao" as const, label: "Avaliação física", hint: "Pollock 7 dobras, medidas, fotos e evolução", icon: Ruler },
+    { id: "avaliacao" as const, label: "Avaliação física", hint: "Body Move · Pollock 7 dobras, medidas, fotos e evolução", icon: Ruler },
     { id: "mensagens" as const, label: "Recados da academia", hint: "Recados recebidos da recepção", icon: MessageCircle },
   ];
   return (
@@ -1944,8 +1945,8 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
               ))}
             </div>
             <div className="mt-4 rounded-xl border border-[#facc15]/30 bg-black p-3">
-              <p className="font-extrabold">Protocolo Pollock — 7 dobras</p>
-              <p className="mt-0.5 text-xs text-zinc-400">Meça as 7 dobras em milímetros. O percentual de gordura calcula na hora e é o que fica salvo na avaliação.</p>
+              <p className="font-extrabold">Body Move · Protocolo Pollock — 7 dobras cutâneas</p>
+              <p className="mt-0.5 text-xs text-zinc-400">Coleta no padrão Body Move: meça as 7 dobras em milímetros. Percentual, massa magra/gorda, IMC e cintura/quadril calculam na hora e o demonstrativo de evolução aparece para o aluno.</p>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <label className="text-xs text-zinc-400">Sexo
                   <select value={sexo} onChange={(e) => setSexo(e.target.value as PollockSex)}
@@ -1985,6 +1986,20 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
                   {par.dentroDoAtletico ? " — já está nessa faixa." : par.faltam > 0 ? ` — faltam ${par.faltam} pontos.` : "."}
                   {" "}O aluno só visualiza o resultado no aplicativo dele.
                 </p>); })()}
+              {(() => {
+                const n = (k: string) => form[k] ? Number(form[k].replace(",", ".")) : null;
+                const imc = bmi(n("weight"), n("height"));
+                const rcq = waistHipRatio(n("waist"), n("hip"));
+                const ideal = idealWeightRange(n("height"));
+                if (imc == null && rcq == null && !ideal) return null;
+                return (
+                  <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-lg bg-[#151515] p-2.5"><p className="text-xl font-black text-[#facc15]">{imc != null ? imc : "—"}</p><p className="text-[11px] text-zinc-400">IMC{imc != null ? ` · ${bmiLabel(imc)}` : ""}</p></div>
+                    <div className="rounded-lg bg-[#151515] p-2.5"><p className="text-xl font-black text-[#facc15]">{rcq != null ? rcq.toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : "—"}</p><p className="text-[11px] text-zinc-400">cintura/quadril{rcq != null ? ` · ${waistHipLabel(rcq, sexo)}` : ""}</p></div>
+                    <div className="rounded-lg bg-[#151515] p-2.5"><p className="text-xl font-black text-[#facc15]">{ideal ? `${ideal.min}–${ideal.max} kg` : "—"}</p><p className="text-[11px] text-zinc-400">peso ideal (IMC)</p></div>
+                  </div>
+                );
+              })()}
               {!pollock && (
                 <p className="mt-3 text-sm text-zinc-400">Preencha as 7 dobras e a idade para ver o cálculo{pollock === null && !form.weight ? " (informe o peso acima para massa magra/gorda)" : ""}.</p>
               )}
@@ -2016,6 +2031,29 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
               ))}
             </div>
           )}
+          {history.length > 1 && (() => {
+            const atual: any = history[0]; const anterior: any = history[1];
+            const d = (k: string) => atual[k] != null && anterior[k] != null ? Number(atual[k]) - Number(anterior[k]) : null;
+            const somaAtual = parsePollockNote(atual.notes)?.soma; const somaAnterior = parsePollockNote(anterior.notes)?.soma;
+            const linhas: [string, number | null, string, boolean][] = [
+              ["Peso corporal", d("weight"), "kg", false], ["% de gordura", d("body_fat"), "pontos", true],
+              ["Massa magra", d("muscle_mass"), "kg", false], ["Cintura", d("waist"), "cm", true],
+              ["Abdômen", d("abdomen"), "cm", true], ["Quadril", d("hip"), "cm", true],
+              ["Soma das 7 dobras", somaAtual != null && somaAnterior != null ? somaAtual - somaAnterior : null, "mm", true],
+            ];
+            if (!linhas.some(([, v]) => v != null)) return null;
+            return (
+              <div className="mb-3 rounded-lg bg-black p-3">
+                <p className="text-sm font-bold">Comparativo Body Move — última × anterior ({fmtDate(anterior.assessed_at)} → {fmtDate(atual.assessed_at)})</p>
+                <ul className="mt-1.5 space-y-1 text-sm">
+                  {linhas.map(([label, v, unit, menorMelhor]) => v == null ? null : (
+                    <li key={label} className="flex justify-between"><span className="text-zinc-300">{label}</span>
+                      <strong className={v === 0 ? "text-zinc-400" : (v < 0) === menorMelhor ? "text-emerald-400" : "text-amber-300"}>{v > 0 ? "+" : ""}{v.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} {unit}</strong></li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })()}
           <div className="space-y-1 text-sm">
             {history.map((h: any) => (
               <p key={h.id} className="rounded bg-black p-2">

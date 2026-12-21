@@ -10,9 +10,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { fmtDate, errMsg } from "@/lib/format";
 import { todayISO } from "@/lib/access";
 import {
-  POLLOCK7_SITES, ageFromBirthDate, bodyFatParameter, parseNeckCm, parsePollockNote,
-  pollock7, type PollockSex,
+  POLLOCK7_SITES, ageFromBirthDate, bodyFatParameter, idealWeightRange, parseNeckCm,
+  parsePollockNote, pollock7, waistHipLabel, waistHipRatio, type PollockSex,
 } from "@/lib/pollock";
+import { bmi, bmiLabel } from "@/lib/bmi";
 
 const num = (v?: string) => (v?.trim() ? Number(v.replace(",", ".")) : null);
 const fmt = (v: number | null | undefined, casas = 1) =>
@@ -62,6 +63,9 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
   );
   const percentual = pollock?.percentualGordura ?? num(form.body_fat);
   const parametro = percentual != null ? bodyFatParameter(percentual, sexo) : null;
+  const imc = bmi(peso, num(form.height));
+  const rcq = waistHipRatio(num(form.waist), num(form.hip));
+  const pesoIdeal = idealWeightRange(num(form.height));
 
   const save = useMutation({
     mutationFn: async () => {
@@ -104,6 +108,11 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
     ["Massa magra", delta(latest, previous, "muscle_mass"), "kg", false],
     ["Cintura", delta(latest, previous, "waist"), "cm", true],
     ["Abdômen", delta(latest, previous, "abdomen"), "cm", true],
+    ["Quadril", delta(latest, previous, "hip"), "cm", true],
+    ["Braço dir.", delta(latest, previous, "arm_right"), "cm", false],
+    ["Coxa dir.", delta(latest, previous, "thigh_right"), "cm", false],
+    ["Panturrilha", delta(latest, previous, "calf"), "cm", false],
+    ["Soma das 7 dobras", (() => { const a = parsePollockNote(latest.notes)?.soma; const b = parsePollockNote(previous.notes)?.soma; return a != null && b != null ? a - b : null; })(), "mm", true],
   ] : [];
 
   const input = (key: string, label: string, value: string, onChange: (v: string) => void) => (
@@ -115,9 +124,9 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
   return (
     <div className="space-y-4">
       <div className="rounded-md border border-border bg-card/60 p-3">
-        <p className="text-sm font-semibold">Nova avaliação física — Pollock 7 dobras</p>
+        <p className="text-sm font-semibold">Nova avaliação física — Body Move · Pollock 7 dobras cutâneas</p>
         <p className="text-xs text-muted-foreground">
-          A equipe lança aqui; o aluno só visualiza o resultado, o parâmetro do corpo atlético e a evolução no ALT Aluno.
+          Coleta no padrão Body Move: a equipe lança aqui peso, altura, as 7 dobras e circunferências; o aluno só visualiza o demonstrativo, o parâmetro do corpo atlético e a evolução/comparativo no ALT Aluno.
         </p>
         <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           <Field label="Data">
@@ -166,6 +175,14 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
             Onde deveria estar (corpo atlético): <strong>{parametro.atletico.min}% a {parametro.atletico.max}%</strong>
             {parametro.dentroDoAtletico ? " — já está nessa faixa." : parametro.faltam > 0 ? ` — faltam ${fmt(parametro.faltam)} pontos.` : "."}
           </p>
+        )}
+
+        {(imc != null || rcq != null || pesoIdeal) && (
+          <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-md bg-secondary p-2.5"><p className="text-xl font-black">{imc != null ? fmt(imc) : "—"}</p><p className="text-[11px] text-muted-foreground">IMC{imc != null ? ` · ${bmiLabel(imc)}` : ""}</p></div>
+            <div className="rounded-md bg-secondary p-2.5"><p className="text-xl font-black">{rcq != null ? fmt(rcq, 2) : "—"}</p><p className="text-[11px] text-muted-foreground">cintura/quadril{rcq != null ? ` · ${waistHipLabel(rcq, sexo)}` : ""}</p></div>
+            <div className="rounded-md bg-secondary p-2.5"><p className="text-xl font-black">{pesoIdeal ? `${fmt(pesoIdeal.min)}–${fmt(pesoIdeal.max)} kg` : "—"}</p><p className="text-[11px] text-muted-foreground">peso ideal (IMC)</p></div>
+          </div>
         )}
 
         <p className="mt-4 text-sm font-semibold">Circunferências</p>

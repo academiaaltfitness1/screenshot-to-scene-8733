@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ClipboardList, Ruler } from "lucide-react";
 import { supabase } from "@/lib/supabase-app";
-import { POLLOCK7_SITES, bodyFatParameter, cleanAssessmentNotes, parseNeckCm, parsePollockNote } from "@/lib/pollock";
+import { POLLOCK7_SITES, bodyFatParameter, cleanAssessmentNotes, idealWeightRange, parseNeckCm, parsePollockNote, waistHipLabel, waistHipRatio } from "@/lib/pollock";
+import { bmi, bmiLabel } from "@/lib/bmi";
 
 const fmt = (v: number | null | undefined, casas = 1) =>
   v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
@@ -35,13 +36,16 @@ export function StudentPhysicalAssessment({ studentId }: { studentId: string }) 
     ["Coxa dir.", latest.thigh_right], ["Coxa esq.", latest.thigh_left], ["Panturrilha", latest.calf],
   ].filter(([, v]) => v != null) as [string, any][] : [];
   const observacao = latest ? cleanAssessmentNotes(latest.notes) : "";
+  const imc = latest ? bmi(peso, latest.height != null ? Number(latest.height) : null) : null;
+  const rcq = latest ? waistHipRatio(latest.waist != null ? Number(latest.waist) : null, latest.hip != null ? Number(latest.hip) : null) : null;
+  const pesoIdeal = latest ? idealWeightRange(latest.height != null ? Number(latest.height) : null) : null;
 
   return (
     <section className="rounded-xl border border-[#facc15]/30 bg-[#151515] p-4">
       <h2 className="flex items-center gap-2 text-lg font-extrabold">
         <Ruler className="text-[#facc15]" /> Avaliação física
       </h2>
-      <p className="mt-0.5 text-xs text-zinc-400">Protocolo Pollock — 7 dobras cutâneas, medido pelo professor.</p>
+      <p className="mt-0.5 text-xs text-zinc-400">Body Move · Protocolo Pollock — 7 dobras cutâneas, medido pelo professor. Seu demonstrativo e sua evolução ficam aqui.</p>
 
       {isLoading ? <p className="mt-3 text-sm text-zinc-400">Carregando sua avaliação…</p>
       : !latest ? (
@@ -68,6 +72,14 @@ export function StudentPhysicalAssessment({ studentId }: { studentId: string }) 
             </div>
           ))}
         </div>
+
+        {(imc != null || rcq != null || pesoIdeal) && (
+          <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-lg bg-black p-3"><p className="text-xl font-black text-[#facc15]">{imc != null ? fmt(imc) : "—"}</p><p className="text-[11px] text-zinc-400">IMC{imc != null ? ` · ${bmiLabel(imc)}` : ""}</p></div>
+            <div className="rounded-lg bg-black p-3"><p className="text-xl font-black text-[#facc15]">{rcq != null ? fmt(rcq, 2) : "—"}</p><p className="text-[11px] text-zinc-400">cintura/quadril{rcq != null && pollock ? ` · ${waistHipLabel(rcq, pollock.sexo)}` : ""}</p></div>
+            <div className="rounded-lg bg-black p-3"><p className="text-xl font-black text-[#facc15]">{pesoIdeal ? `${fmt(pesoIdeal.min)}–${fmt(pesoIdeal.max)} kg` : "—"}</p><p className="text-[11px] text-zinc-400">peso ideal (IMC)</p></div>
+          </div>
+        )}
 
         {parametro && percentual != null && (
           <div className="mt-3 rounded-lg bg-black p-3">
@@ -139,6 +151,11 @@ export function StudentPhysicalAssessment({ studentId }: { studentId: string }) 
             ["Massa magra", latest.muscle_mass != null && anterior.muscle_mass != null ? Number(latest.muscle_mass) - Number(anterior.muscle_mass) : null, "kg", false],
             ["Cintura", latest.waist != null && anterior.waist != null ? Number(latest.waist) - Number(anterior.waist) : null, "cm", true],
             ["Abdômen", latest.abdomen != null && anterior.abdomen != null ? Number(latest.abdomen) - Number(anterior.abdomen) : null, "cm", true],
+            ["Quadril", latest.hip != null && anterior.hip != null ? Number(latest.hip) - Number(anterior.hip) : null, "cm", true],
+            ["Braço dir.", latest.arm_right != null && anterior.arm_right != null ? Number(latest.arm_right) - Number(anterior.arm_right) : null, "cm", false],
+            ["Coxa dir.", latest.thigh_right != null && anterior.thigh_right != null ? Number(latest.thigh_right) - Number(anterior.thigh_right) : null, "cm", false],
+            ["Panturrilha", latest.calf != null && anterior.calf != null ? Number(latest.calf) - Number(anterior.calf) : null, "cm", false],
+            ["Soma das 7 dobras", (() => { const a = parsePollockNote(latest.notes)?.soma; const b = parsePollockNote(anterior.notes)?.soma; return a != null && b != null ? a - b : null; })(), "mm", true],
           ];
           if (!linhas.some(([, d]) => d != null)) return null;
           return (
@@ -169,6 +186,8 @@ export function StudentPhysicalAssessment({ studentId }: { studentId: string }) 
                   <span className="text-zinc-400">
                     {a.weight != null ? `${fmt(Number(a.weight))} kg` : ""}
                     {a.body_fat != null ? ` · ${fmt(Number(a.body_fat))}% gordura` : ""}
+                    {a.muscle_mass != null ? ` · massa magra ${fmt(Number(a.muscle_mass))} kg` : ""}
+                    {parsePollockNote(a.notes)?.soma ? ` · soma dobras ${fmt(parsePollockNote(a.notes)!.soma)} mm` : ""}
                     {a.waist != null ? ` · cintura ${fmt(Number(a.waist))} cm` : ""}
                   </span>
                 </li>

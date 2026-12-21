@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageFromBirthDate, bodyFatParameter, cleanAssessmentNotes, parsePollockNote, pollock7 } from "./pollock";
+import { ageFromBirthDate, bodyFatParameter, cleanAssessmentNotes, idealWeightRange, parsePollockNote, pollock7, waistHipLabel, waistHipRatio } from "./pollock";
 import { sessionMatchesApp } from "./app-session";
 
 const dobras = { peitoral: 10, axilar: 10, triceps: 10, subescapular: 10, abdominal: 10, suprailiaca: 10, coxa: 10 };
@@ -43,6 +43,15 @@ describe("Pollock 7 dobras", () => {
     expect(parsed.dobras.peitoral).toBe("10");
     expect(cleanAssessmentNotes(notes)).toBe("Boa evolução.");
     expect(parsePollockNote("sem marcador")).toBeNull();
+  });
+  it("demonstrativo Body Move: RCQ e peso ideal", () => {
+    expect(waistHipRatio(90, 100)).toBe(0.9);
+    expect(waistHipLabel(0.9, "masculino")).toBe("Dentro do ideal");
+    expect(waistHipLabel(0.9, "feminino")).toBe("Acima do ideal");
+    expect(waistHipRatio(90, null)).toBeNull();
+    expect(idealWeightRange(175)).toEqual({ min: 56.7, max: 76.3 });
+    expect(idealWeightRange(1.75)).toEqual({ min: 56.7, max: 76.3 });
+    expect(idealWeightRange(null)).toBeNull();
   });
   it("idade pela data de nascimento", () => {
     expect(ageFromBirthDate("1996-12-19", new Date("2026-12-18T12:00:00"))).toBe(29);
