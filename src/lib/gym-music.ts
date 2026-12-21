@@ -62,16 +62,39 @@ export interface MusicState {
  * O YouTube embutido aceita no máximo 100 e o áudio de outro site não
  * passa pelo amplificador do navegador: acima de 100 não existe ganho
  * de verdade dentro do ALT (para mais alto que o máximo, só o volume do
- * Windows/amplificador da recepção). O que dá para fazer de verdade é
- * a curva: nas posições reduzidas o som sai bem mais alto que antes
- * (50 na tela = 68 no player, 70 = 82), então dá para trabalhar com o
- * controle reduzido e ainda ter folga para aumentar até o máximo real.
- * Durante a mensagem falada, abaixa para um quarto e volta ao mesmo ponto.
+ * Windows/amplificador da recepção).
+ *
+ * Calibragem com as mensagens faladas (2026-12-21): a voz dele fica em
+ * 370% e está boa — não mexer nela. A música em 34% na tela saía a 55
+ * no player e ficava muito baixa perto da voz; subir o controle para
+ * compensar estourava a mensagem. A curva abaixo sincroniza os dois:
+ * 34 na tela = 85 no player, 50 = 92, 70 = 97, 100 = 100 (máximo
+ * real). A mensagem continua um pouco acima da música e, ao falar,
+ * a música abaixa para um quarto (ducking) e volta ao mesmo ponto.
  */
+const VOLUME_CURVE: Array<[number, number]> = [
+  [0, 0],
+  [5, 25],
+  [10, 45],
+  [20, 65],
+  [34, 85],
+  [50, 92],
+  [70, 97],
+  [85, 99],
+  [100, 100],
+];
 export function playerVolumeFor(displayVolume: number, ducked = false): number {
   const display = Math.min(100, Math.max(0, Number.isFinite(displayVolume) ? displayVolume : 0));
   if (display <= 0) return 0;
-  const real = Math.round(100 * Math.pow(display / 100, 0.55));
+  let real = 100;
+  for (let i = 1; i < VOLUME_CURVE.length; i++) {
+    const [x1, y1] = VOLUME_CURVE[i];
+    if (display <= x1) {
+      const [x0, y0] = VOLUME_CURVE[i - 1];
+      real = Math.round(y0 + ((y1 - y0) * (display - x0)) / (x1 - x0));
+      break;
+    }
+  }
   return ducked ? Math.round(real * 0.25) : real;
 }
 

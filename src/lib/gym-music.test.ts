@@ -61,11 +61,23 @@ describe("barra de progresso do player minimizado", () => {
   });
 });
 
-describe("volume da música mais alto com folga", () => {
-  it("nas posições reduzidas sai bem mais alto que o número da tela", () => {
-    expect(playerVolumeFor(50)).toBe(68);
-    expect(playerVolumeFor(70)).toBe(82);
-    expect(playerVolumeFor(85)).toBe(91);
+describe("volume da música sincronizado com as mensagens", () => {
+  it("34% na tela (onde ele usa) já toca alto, perto da voz a 370%", () => {
+    expect(playerVolumeFor(34)).toBe(85);
+    expect(playerVolumeFor(50)).toBe(92);
+    expect(playerVolumeFor(70)).toBe(97);
+    expect(playerVolumeFor(85)).toBe(99);
+  });
+  it("posições baixas continuam ajustáveis, sem pular de mudo para alto", () => {
+    expect(playerVolumeFor(5)).toBe(25);
+    expect(playerVolumeFor(10)).toBe(45);
+    expect(playerVolumeFor(20)).toBe(65);
+    let previous = 0;
+    for (let display = 0; display <= 100; display += 2) {
+      const real = playerVolumeFor(display);
+      expect(real).toBeGreaterThanOrEqual(previous);
+      previous = real;
+    }
   });
   it("100 é o máximo real do player do YouTube, sem passar disso", () => {
     expect(playerVolumeFor(100)).toBe(100);
@@ -74,7 +86,8 @@ describe("volume da música mais alto com folga", () => {
   });
   it("durante a mensagem falada abaixa para um quarto e volta ao mesmo ponto", () => {
     expect(playerVolumeFor(100, true)).toBe(25);
-    expect(playerVolumeFor(70, true)).toBe(21);
+    expect(playerVolumeFor(34, true)).toBe(21);
+    expect(playerVolumeFor(70, true)).toBe(24);
   });
 });
 

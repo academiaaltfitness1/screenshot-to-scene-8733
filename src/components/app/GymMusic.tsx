@@ -76,7 +76,7 @@ const PLAYLIST_OPS_APPLIED_KEY = "alt-playlist-ops-applied";
 
 const EMPTY_STATE: MusicState = ensurePlaylists({
   enabled: false, queue: [], index: 0, playing: false, shuffle: false, baseQueue: [],
-  volume: 85, updatedBy: "", at: 0,
+  volume: 40, updatedBy: "", at: 0,
   playlists: [], activePlaylistId: "", playlistsInitialized: false,
 });
 
@@ -1085,14 +1085,14 @@ export function GymMusicRemote({ byName }: { byName: string }) {
   const [localPlaying, setLocalPlaying] = useState(false);
   const [localName, setLocalName] = useState("");
   const [localShuffle, setLocalShuffle] = useState(false);
-  const [localVolume, setLocalVolume] = useState(85);
+  const [localVolume, setLocalVolume] = useState(40);
   const localPlayerRef = useRef<any>(null);
   const localReadyRef = useRef(false);
   const localHostRef = useRef<HTMLDivElement | null>(null);
   const localRef = useRef<{
     queue: MusicTrack[]; index: number; playing: boolean; name: string; volume: number;
     shuffle: boolean; baseQueue: MusicTrack[];
-  }>({ queue: [], index: 0, playing: false, name: "", volume: 85, shuffle: false, baseQueue: [] });
+  }>({ queue: [], index: 0, playing: false, name: "", volume: 40, shuffle: false, baseQueue: [] });
   // Alterações de playlist guardadas no banco do ALT (diário) e as desta
   // tela ainda não refletidas na lista base.
   const [dbOps, setDbOps] = useState<PlaylistOp[] | null>(null);
@@ -1993,13 +1993,13 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             <button aria-label="Diminuir volume"
               onClick={() => destino === "celular"
                 ? changeLocalVolume(Math.max(0, localVolume - 10))
-                : volumeAcademia((state?.volume ?? 70) - 10)}
+                : volumeAcademia((state?.volume ?? 40) - 10)}
               className="rounded-lg border border-white/20 p-2.5">
               <Minus size={16} />
             </button>
             <input aria-label={destino === "celular" ? "Volume da música neste celular" : "Volume da música na academia"}
               type="range" min={0} max={100}
-              value={destino === "celular" ? localVolume : (state?.volume ?? 70)}
+              value={destino === "celular" ? localVolume : (state?.volume ?? 40)}
               onChange={(e) => destino === "celular"
                 ? changeLocalVolume(Number(e.target.value))
                 : volumeAcademia(Number(e.target.value))}
@@ -2007,14 +2007,21 @@ export function GymMusicRemote({ byName }: { byName: string }) {
             <button aria-label="Aumentar volume"
               onClick={() => destino === "celular"
                 ? changeLocalVolume(Math.min(100, localVolume + 10))
-                : volumeAcademia((state?.volume ?? 70) + 10)}
+                : volumeAcademia((state?.volume ?? 40) + 10)}
               className="rounded-lg border border-white/20 p-2.5">
               <Plus size={16} />
             </button>
             <span className="w-10 text-right text-sm font-black text-[#facc15]">
-              {destino === "celular" ? localVolume : (state?.volume ?? 70)}%
+              {destino === "celular" ? localVolume : (state?.volume ?? 40)}%
             </span>
           </div>
+
+          <p className="text-[11px] font-semibold leading-snug text-zinc-400">
+            Volume calibrado com as mensagens: 34% já toca alto e a mensagem
+            continua um pouco acima, abaixando a música ao falar. 100% é o
+            máximo do player; mais alto que isso, só no volume do
+            computador/amplificador da academia.
+          </p>
 
           {destino === "academia" && isReception && !state?.enabled && (
             <button onClick={() => void enableHere()}
