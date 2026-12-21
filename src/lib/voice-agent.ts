@@ -33,7 +33,7 @@ export interface VoiceStudentDraft {
 
 const DIGIT_WORDS: Record<string, string> = {
   zero: "0", um: "1", uma: "1", dois: "2", duas: "2", tres: "3", quatro: "4",
-  cinco: "5", seis: "6", sete: "7", oito: "8", nove: "9",
+  cinco: "5", seis: "6", meia: "6", sete: "7", oito: "8", nove: "9",
   // DDD e grupos falados como número inteiro: "onze" -> 11, "noventa" -> 90.
   dez: "10", onze: "11", doze: "12", treze: "13", quatorze: "14", catorze: "14",
   quinze: "15", dezesseis: "16", dezessete: "17", dezoito: "18", dezenove: "19",
@@ -117,8 +117,18 @@ export function spokenDigits(text: string): string {
 
 const EMAIL_SYMBOLS: Record<string, string> = {
   underline: "_", underscore: "_", anderline: "_", under: "_",
-  arroba: "@", ponto: ".", hifen: "-", traco: "-", barra: "/",
-  mais: "+", cerquilha: "#",
+  sublinhado: "_", arroba: "@", arrouba: "@", ponto: ".", hifen: "-",
+  traco: "-", barra: "/", mais: "+", cerquilha: "#",
+};
+
+// Nome das letras quando ele soletra: "gê u i agá..." pode vir transcrito
+// assim, não só "g u i h". Só vira letra em sequência soletrada (3+),
+// para palavra normal do e-mail não ser trocada.
+const LETTER_NAMES: Record<string, string> = {
+  a: "a", be: "b", ce: "c", de: "d", e: "e", efe: "f", ge: "g",
+  aga: "h", agah: "h", i: "i", jota: "j", ka: "k", capa: "k", ele: "l",
+  eme: "m", ene: "n", o: "o", pe: "p", que: "q", erre: "r", esse: "s",
+  te: "t", u: "u", ve: "v", xis: "x", ipsilon: "y", ze: "z",
 };
 
 /** E-mail ditado: "guitar underline vinte e dois arroba hotmail ponto com"
@@ -127,10 +137,19 @@ const EMAIL_SYMBOLS: Record<string, string> = {
  *  barra = /. Número por extenso entra como número ("vinte e dois" = 22,
  *  "dois dois" = 22), e o resto junta sem espaço, como e-mail é. */
 export function spokenEmail(raw: string): string {
-  const tokens = stripAccents(raw.toLowerCase())
+  const rawTokens = stripAccents(raw.toLowerCase())
     .replace(/@/g, " arroba ")
+    .replace(/\bunder\s+line\b/g, "underline")
+    .replace(/\btraco\s+baixo\b/g, "underline")
+    .replace(/\ba\s+roba\b/g, "arroba")
     .split(/[^a-z0-9._\-+/]+/)
     .filter(Boolean);
+  const tokens = rawTokens.map((token, index) => {
+    if (token.length === 1 || LETTER_NAMES[token] == null) return token;
+    const around = rawTokens.slice(Math.max(0, index - 2), index + 3);
+    const spelled = around.filter((t) => t.length === 1 || LETTER_NAMES[t] != null).length;
+    return spelled >= 3 ? LETTER_NAMES[token] : token;
+  });
   let out = "";
   let i = 0;
   const isNumberWord = (t: string | undefined) =>
@@ -303,7 +322,7 @@ export type VoiceFormCommand =
   | { kind: "excluir" }
   | { kind: "clicar-botao"; label: string }
   | { kind: "corrigir"; draft: VoiceStudentDraft }
-  | { kind: "apagar-campo"; field: "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference" | "birth_date" };
+  | { kind: "apagar-campo"; field: "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference" | "birth_date"; part?: "street" | "number" | "district" | "city" | "state" | "zip" };
 
 export function parseVoiceFormCommand(raw: string): VoiceFormCommand | null {
   const text = raw.trim();
@@ -333,13 +352,20 @@ export function parseVoiceFormCommand(raw: string): VoiceFormCommand | null {
     if (label) return { kind: "clicar-botao", label };
   }
 
-  const clear = plain.match(/^(?:apague|apaga|apagar|limpa|limpar|remove|remover) (?:o |a )?(nome|whatsapp|telefone|celular|cpf|rg|e-?mail|endereco|rua|numero|bairro|cidade|cep|referencia|nascimento|data de nascimento)$/);
+  const clear = plain.match(/^(?:apague|apaga|apagar|limpa|limpar|remove|remover) (?:o |a )?(nome|whatsapp|telefone|celular|cpf|rg|e-?mail|endereco|rua|numero|bairro|cidade|uf|estado|cep|referencia|ponto de referencia|nascimento|data de nascimento)$/);
   if (clear) {
-    const map: Record<string, "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference" | "birth_date"> = {
-      nome: "name", whatsapp: "whatsapp", telefone: "whatsapp", celular: "whatsapp", nascimento: "birth_date", "data de nascimento": "birth_date",
-      cpf: "cpf", rg: "rg", email: "email", "e-mail": "email", endereco: "address", rua: "address", numero: "address", bairro: "address", cidade: "address", cep: "address", referencia: "reference",
+    const map: Record<string, { field: "name" | "whatsapp" | "cpf" | "rg" | "email" | "address" | "reference" | "birth_date"; part?: "street" | "number" | "district" | "city" | "state" | "zip" }> = {
+      nome: { field: "name" }, whatsapp: { field: "whatsapp" }, telefone: { field: "whatsapp" },
+      celular: { field: "whatsapp" }, nascimento: { field: "birth_date" },
+      "data de nascimento": { field: "birth_date" }, cpf: { field: "cpf" }, rg: { field: "rg" },
+      email: { field: "email" }, "e-mail": { field: "email" }, endereco: { field: "address" },
+      rua: { field: "address", part: "street" }, numero: { field: "address", part: "number" },
+      bairro: { field: "address", part: "district" }, cidade: { field: "address", part: "city" },
+      uf: { field: "address", part: "state" }, estado: { field: "address", part: "state" },
+      cep: { field: "address", part: "zip" }, referencia: { field: "reference" },
+      "ponto de referencia": { field: "reference" },
     };
-    return { kind: "apagar-campo", field: map[clear[1]] };
+    return { kind: "apagar-campo", ...map[clear[1]] };
   }
 
   const correction = text.match(
@@ -359,6 +385,29 @@ export function parseVoiceFormCommand(raw: string): VoiceFormCommand | null {
     if (Object.keys(draft).length) return { kind: "corrigir", draft };
   }
   return null;
+}
+
+const STATE_UF: Record<string, string> = {
+  acre: "AC", alagoas: "AL", amapa: "AP", amazonas: "AM", bahia: "BA",
+  ceara: "CE", "distrito federal": "DF", "espirito santo": "ES", goias: "GO",
+  maranhao: "MA", "mato grosso": "MT", "mato grosso do sul": "MS",
+  "minas gerais": "MG", para: "PA", paraiba: "PB", parana: "PR",
+  pernambuco: "PE", piaui: "PI", "rio de janeiro": "RJ",
+  "rio grande do norte": "RN", "rio grande do sul": "RS", rondonia: "RO",
+  roraima: "RR", "santa catarina": "SC", "sao paulo": "SP", sergipe: "SE",
+  tocantins: "TO",
+};
+
+/** UF falada: "São Paulo" -> SP, "esse pê"/"s p" -> SP, "SP" -> SP. */
+export function spokenState(raw: string): string | undefined {
+  const plain = stripAccents(raw.toLowerCase()).replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!plain) return undefined;
+  if (STATE_UF[plain]) return STATE_UF[plain];
+  const letters = plain.split(" ").map((t) => LETTER_NAMES[t] ?? (t.length === 1 ? t : "")).join("").toUpperCase();
+  if (/^[A-Z]{2}$/.test(letters) && Object.values(STATE_UF).includes(letters)) return letters;
+  const compact = plain.replace(/ /g, "").toUpperCase();
+  if (/^[A-Z]{2}$/.test(compact) && Object.values(STATE_UF).includes(compact)) return compact;
+  return undefined;
 }
 
 /** Monta o endereço no formato da tela: "Rua X, 123 - Bairro, Cidade - UF". */
@@ -476,7 +525,7 @@ export function parseVoiceStudentRegistration(raw: string): VoiceStudentDraft {
   }
   if (district) draft.district = titleCase(district);
   if (city) draft.city = titleCase(city);
-  if (state) draft.state = state.trim().toUpperCase().slice(0, 2);
+  if (state) draft.state = spokenState(state);
   if (zip) draft.zip = spokenDigits(zip).replace(/\D/g, "").slice(0, 8);
   const address = composeVoiceAddress(draft);
   if (address) draft.address = address;
@@ -798,10 +847,10 @@ const FIELD_FOCUS_LABELS: { field: VoiceStudentField; part?: VoiceAddressPart; p
   { field: "whatsapp", phrases: ["whatsapp", "whats app", "telefone", "celular"] },
   { field: "address", phrases: ["endereco completo", "endereco"] },
   { field: "address", part: "street", phrases: ["rua", "avenida", "travessa", "alameda", "estrada"] },
-  { field: "address", part: "number", phrases: ["numero da casa", "numero"] },
+  { field: "address", part: "number", phrases: ["numero do endereco", "numero da casa", "numero"] },
   { field: "address", part: "district", phrases: ["bairro"] },
   { field: "address", part: "city", phrases: ["cidade"] },
-  { field: "address", part: "state", phrases: ["estado", "uf"] },
+  { field: "address", part: "state", phrases: ["uf", "estado"] },
   { field: "address", part: "zip", phrases: ["cep"] },
   { field: "email", phrases: ["e-mail", "e mail", "email", "imeio", "correio eletronico"] },
   { field: "gender", phrases: ["sexo"] },
@@ -867,7 +916,7 @@ export interface VoiceFieldSegment {
 // novo caía no campo antigo.
 const SEGMENT_LABELS: { field: VoiceStudentField; part?: VoiceAddressPart; re: RegExp }[] = [
   { field: "birth_date", re: /\bdata de nascimento\b|\bnascimento\b/gi },
-  { field: "reference", re: /\bponto de refer[êe]ncia\b/gi },
+  { field: "reference", re: /\bponto de refer[êe]ncia\b|\brefer[êe]ncia\b/gi },
   { field: "medical_notes", re: /\bobserva[çc][õo]es m[ée]dicas\b/gi },
   { field: "notes", re: /\bobserva[çc][õo]es(?: gerais)?\b/gi },
   { field: "whatsapp", re: /\bwhats\s?app\b|\btelefone\b|\bcelular\b/gi },
@@ -919,6 +968,58 @@ export function parseVoiceFieldSegments(raw: string): VoiceFieldSegment[] {
     value: cleanValue(text.slice(hit.end, i + 1 < kept.length ? kept[i + 1].start : text.length)),
     ...(i === 0 && prefix ? { prefix } : {}),
   }));
+}
+
+/** Junta pedaço ditado depois de pausa sem apagar o prefixo. A prévia da
+ *  fala parcial é substituída pelo pedaço fechado; fala cumulativa do
+ *  reconhecimento (que já traz o começo) não duplica; o mesmo pedaço
+ *  final repetido por dois ouvintes não entra duas vezes. Só `restart`
+ *  (depois de "apaga o campo") começa do zero. */
+export function joinVoiceChunk(
+  current: string,
+  chunk: string,
+  preview: string,
+  restart: boolean,
+  interim: boolean,
+  lastFinal: string,
+): { value: string; preview: string; duplicate: boolean } {
+  if (!chunk) return { value: current, preview, duplicate: true };
+  if (!interim && !restart && chunk === lastFinal && current.endsWith(chunk)) {
+    return { value: current, preview: "", duplicate: true };
+  }
+  let base = current;
+  if (preview && base.endsWith(preview)) base = base.slice(0, base.length - preview.length);
+  if (restart) base = "";
+  if (base && chunk.startsWith(base)) {
+    return { value: chunk, preview: interim ? chunk.slice(base.length) : "", duplicate: false };
+  }
+  const value = base + chunk;
+  return { value, preview: interim ? chunk : "", duplicate: false };
+}
+
+/** Sequência do "próximo" na ficha, sem Status: status é só
+ *  ativo/inativo/bloqueado, já nasce ativo e não precisa entrar no
+ *  ditado campo a campo (continua na tela e falando "status" foca). */
+export const VOICE_STUDENT_FIELD_ORDER: { field: VoiceStudentField; part?: VoiceAddressPart }[] = [
+  { field: "name" }, { field: "rg" }, { field: "cpf" }, { field: "birth_date" },
+  { field: "gender" }, { field: "whatsapp" }, { field: "email" },
+  { field: "address", part: "street" }, { field: "address", part: "number" },
+  { field: "address", part: "district" }, { field: "address", part: "city" },
+  { field: "address", part: "state" }, { field: "address", part: "zip" },
+  { field: "reference" }, { field: "medical_notes" }, { field: "notes" },
+];
+
+export function nextVoiceStudentField(
+  current: { field: VoiceStudentField; part?: VoiceAddressPart },
+  direction: 1 | -1,
+): { field: VoiceStudentField; part?: VoiceAddressPart } {
+  let idx = VOICE_STUDENT_FIELD_ORDER.findIndex(
+    (e) => e.field === current.field && e.part === current.part,
+  );
+  if (idx < 0) idx = VOICE_STUDENT_FIELD_ORDER.findIndex((e) => e.field === current.field);
+  if (idx < 0) idx = direction === 1 ? -1 : 0;
+  const len = VOICE_STUDENT_FIELD_ORDER.length;
+  return VOICE_STUDENT_FIELD_ORDER[(idx + direction + len) % len];
 }
 
 /** Valor falado para o campo atual, já formatado como a tela espera. */

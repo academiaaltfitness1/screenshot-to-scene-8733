@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseVoiceFieldFocus, parseVoiceFieldSegments, parseVoiceIntent, parseVoiceStudentRegistration, spokenDigits, spokenEmail, voiceValueForField } from "./voice-agent";
+import { joinVoiceChunk, nextVoiceStudentField, parseVoiceFieldFocus, parseVoiceFieldSegments, parseVoiceIntent, parseVoiceStudentRegistration, spokenDigits, spokenEmail, spokenState, voiceValueForField } from "./voice-agent";
 
 describe("cadastro de aluno por voz", () => {
   it("preenche nome, endereço, referência, WhatsApp, CPF e RG ditados", () => {
@@ -289,5 +289,78 @@ describe("menu e tela pelo nome falado, com ou sem abre", () => {
     expect(parseVoiceFieldFocus("e-mail")?.field).toBe("email");
     expect(parseVoiceFieldFocus("e mail theo arroba gmail ponto com")?.field).toBe("email");
     expect(parseVoiceFieldFocus("email")?.field).toBe("email");
+  });
+});
+
+describe("e-mail soletrado em pedaços e endereço campo a campo", () => {
+  it("soletrar, pausar e falar underline continua sem apagar o prefixo", () => {
+    let value = "";
+    let preview = "";
+    let lastFinal = "";
+    const feed = (text: string, interim = false, restart = false) => {
+      const joined = joinVoiceChunk(value, spokenEmail(text), preview, restart, interim, lastFinal);
+      value = joined.value;
+      preview = joined.preview;
+      if (!interim) lastFinal = spokenEmail(text);
+    };
+    feed("a b c d e f", true);
+    feed("a b c d e f");
+    feed("underline", true);
+    feed("underline vinte e dois");
+    feed("arroba exemplo ponto com");
+    expect(value).toBe("abcdef_22@exemplo.com");
+    // Mesmo pedaço final repetido não duplica nem apaga.
+    feed("arroba exemplo ponto com");
+    expect(value).toBe("abcdef_22@exemplo.com");
+    // Só depois de apagar o campo o pedaço novo começa do zero.
+    value = ""; preview = ""; lastFinal = "";
+    feed("x y z", false, true);
+    expect(value).toBe("xyz");
+  });
+
+  it("letras pelo nome e símbolos falados", () => {
+    expect(spokenEmail("ge u i aga underline vinte e dois")).toBe("guih_22");
+    expect(spokenEmail("anderline dois dois a roba exemplo ponto com")).toBe("_22@exemplo.com");
+  });
+
+  it("apaga só o campo falado, inclusive parte do endereço", async () => {
+    const { parseVoiceFormCommand } = await import("./voice-agent");
+    expect(parseVoiceFormCommand("apaga o e-mail")).toEqual({ kind: "apagar-campo", field: "email" });
+    expect(parseVoiceFormCommand("apague o número")).toEqual({
+      kind: "apagar-campo", field: "address", part: "number",
+    });
+    expect(parseVoiceFormCommand("apaga o bairro")).toEqual({
+      kind: "apagar-campo", field: "address", part: "district",
+    });
+  });
+
+  it("próximo anda rua, número, bairro, cidade, UF, CEP e referência sem Status", () => {
+    let current: { field: any; part?: any } = { field: "address", part: "street" };
+    const seen: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      current = nextVoiceStudentField(current, 1);
+      seen.push(current.part ?? current.field);
+    }
+    expect(seen).toEqual(["number", "district", "city", "state", "zip", "reference"]);
+    expect(nextVoiceStudentField({ field: "reference" }, 1).field).toBe("medical_notes");
+  });
+
+  it("nome do campo de endereço foca direto e UF São Paulo vira SP", () => {
+    expect(parseVoiceFieldFocus("número")).toMatchObject({ field: "address", part: "number" });
+    expect(parseVoiceFieldFocus("bairro")).toMatchObject({ field: "address", part: "district" });
+    expect(parseVoiceFieldFocus("cidade")).toMatchObject({ field: "address", part: "city" });
+    expect(parseVoiceFieldFocus("UF São Paulo")).toMatchObject({ field: "address", part: "state" });
+    expect(voiceValueForField("address", "São Paulo", "state").state).toBe("SP");
+    expect(spokenState("esse pê")).toBe("SP");
+    expect(parseVoiceFieldFocus("CEP")).toMatchObject({ field: "address", part: "zip" });
+    expect(parseVoiceFieldFocus("ponto de referência")).toMatchObject({ field: "reference" });
+  });
+
+  it("CEP pausado com meia junta os pedaços", () => {
+    expect(spokenDigits("zero oitocentos")).toBe("0800");
+    expect(spokenDigits("zero oito meia sete")).toBe("0867");
+    const first = joinVoiceChunk("", spokenDigits("zero oitocentos"), "", false, false, "");
+    const second = joinVoiceChunk(first.value, spokenDigits("zero oito meia sete"), "", false, false, "0800");
+    expect(second.value).toBe("08000867");
   });
 });

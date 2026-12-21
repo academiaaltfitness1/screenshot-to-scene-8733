@@ -173,6 +173,7 @@ const DISTINCTIVE_FIRST_WORDS = new Set([
   "rg", "whatsapp", "telefone", "celular", "email", "endereco", "bairro",
   "cidade", "vencimento", "inicio", "quantidade", "desconto", "mensalidade",
   "procurar", "buscar", "pesquisar", "historico", "descricao", "observacoes",
+  "numero", "cidade", "uf", "cep", "referencia", "status",
 ]);
 
 function labelVariants(label: string): string[] {
@@ -190,6 +191,10 @@ function labelVariants(label: string): string[] {
   if (joined.includes("pagamento")) variants.add("pagamento");
   if (joined.includes("forma de pagamento")) variants.add("forma");
   if (joined.includes("modalidade")) variants.add("modalidade");
+  if (joined === "e mail" || joined.includes("mail")) { variants.add("email"); variants.add("e mail"); variants.add("imeio"); }
+  if (joined.startsWith("numero")) variants.add("numero");
+  if (joined === "uf") { variants.add("uf"); variants.add("estado"); }
+  if (joined.includes("referencia")) { variants.add("referencia"); variants.add("ponto de referencia"); }
   if (joined.includes("plano")) variants.add("plano");
   if (joined.startsWith("procurar") || joined.startsWith("buscar")) {
     variants.add("procurar"); variants.add("buscar"); variants.add("pesquisar");
@@ -343,7 +348,9 @@ function currentField(fields: VoiceScreenField[]): VoiceScreenField | null {
 
 /** "próximo" / "volta": anda pelos campos visíveis na ordem da tela. */
 export function focusNextVoiceField(direction: 1 | -1): string | null {
-  const fields = collectVoiceFields().filter((f) => f.focusable);
+  const fields = collectVoiceFields().filter(
+    (f) => f.focusable && normalizeVoiceLabel(f.label) !== "status ativo inativo ou bloqueado",
+  );
   if (!fields.length) return null;
   const current = currentField(fields);
   const idx = current ? fields.indexOf(current) : direction === 1 ? -1 : 0;
@@ -473,11 +480,26 @@ async function setFieldValue(field: VoiceScreenField, valueText: string): Promis
     value = numeric ? numeric[0] : spoken != null ? String(spoken) : null;
     if (!value) return { ok: false, status: `Não entendi o número “${valueText}” para ${field.label}.` };
   } else if (type === "tel" || /\b(whatsapp|telefone|celular)\b/.test(labelNorm)) {
-    value = spokenDigits(valueText);
+    const chunk = spokenDigits(valueText);
+    const current = (input.value ?? "").replace(/\D/g, "");
+    value = current && !chunk.startsWith(current) && current.length < 11 ? current + chunk : chunk;
   } else if (labelNorm === "cpf") {
-    value = formatCpfDigits(spokenDigits(valueText));
+    const chunk = spokenDigits(valueText);
+    const current = (input.value ?? "").replace(/\D/g, "");
+    value = formatCpfDigits(current && !chunk.startsWith(current) && current.length < 11 ? current + chunk : chunk);
+  } else if (labelNorm === "cep") {
+    const chunk = spokenDigits(valueText);
+    const current = (input.value ?? "").replace(/\D/g, "");
+    value = (current && !chunk.startsWith(current) && current.length < 8 ? current + chunk : chunk).slice(0, 8);
   } else if (type === "email" || labelNorm.includes("mail")) {
-    value = spokenEmail(valueText);
+    const chunk = spokenEmail(valueText);
+    const current = (input.value ?? "").trim();
+    // Pedaço depois da pausa ("underline...") continua o e-mail escrito,
+    // sem apagar o prefixo soletrado. E-mail completo novo substitui.
+    value = current && !chunk.startsWith(current) && !current.endsWith(chunk) &&
+      (!current.includes("@") || /^[._@\-+\d]/.test(chunk))
+      ? current + chunk
+      : chunk;
   } else {
     value = valueText.trim();
   }
