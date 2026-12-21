@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ClipboardList, Ruler } from "lucide-react";
 import { supabase } from "@/lib/supabase-app";
-import { POLLOCK7_SITES, bodyFatParameter, cleanAssessmentNotes, idealWeightRange, parseNeckCm, parsePollockNote, waistHipLabel, waistHipRatio } from "@/lib/pollock";
+import { BODYMOVE_SKINFOLDS, POLLOCK7_SITES, bodyFatParameter, cleanAssessmentNotes, idealWeightRange, parseBodyMoveNote, parseNeckCm, parsePollockNote, waistHipLabel, waistHipRatio } from "@/lib/pollock";
+import { BodyCompositionPanel } from "@/components/app/BodyMoveFields";
 import { bmi, bmiLabel } from "@/lib/bmi";
 
 const fmt = (v: number | null | undefined, casas = 1) =>
@@ -30,10 +31,14 @@ export function StudentPhysicalAssessment({ studentId }: { studentId: string }) 
   const massaMagra = latest?.muscle_mass != null ? Number(latest.muscle_mass)
     : peso != null && massaGorda != null ? peso - massaGorda : null;
   const parametro = percentual != null && pollock ? bodyFatParameter(percentual, pollock.sexo) : null;
+  const bodyMove = latest ? parseBodyMoveNote(latest.notes) : null;
   const medidas: [string, any][] = latest ? [
-    ["Pescoço", parseNeckCm(latest.notes)], ["Tórax", latest.chest], ["Cintura", latest.waist], ["Abdômen", latest.abdomen],
-    ["Quadril", latest.hip], ["Braço dir.", latest.arm_right], ["Braço esq.", latest.arm_left],
-    ["Coxa dir.", latest.thigh_right], ["Coxa esq.", latest.thigh_left], ["Panturrilha", latest.calf],
+    ["Pescoço", parseNeckCm(latest.notes)], ["Ombro", bodyMove?.ombro], ["Tórax", latest.chest],
+    ["Cintura", latest.waist], ["Abdômen", latest.abdomen], ["Quadril", latest.hip],
+    ["Braço dir.", latest.arm_right], ["Braço esq.", latest.arm_left],
+    ["Antebraço dir.", bodyMove?.antebracoDireito], ["Antebraço esq.", bodyMove?.antebracoEsquerdo],
+    ["Coxa dir.", latest.thigh_right], ["Coxa esq.", latest.thigh_left],
+    ["Panturrilha dir.", bodyMove?.panturrilhaDireita ?? latest.calf], ["Panturrilha esq.", bodyMove?.panturrilhaEsquerda],
   ].filter(([, v]) => v != null) as [string, any][] : [];
   const observacao = latest ? cleanAssessmentNotes(latest.notes) : "";
   const imc = latest ? bmi(peso, latest.height != null ? Number(latest.height) : null) : null;
@@ -117,17 +122,29 @@ export function StudentPhysicalAssessment({ studentId }: { studentId: string }) 
         )}
 
         {pollock && (
+          <div className="mt-3">
+            <BodyCompositionPanel variant="dark" peso={peso} percentual={percentual} sexo={pollock.sexo} />
+          </div>
+        )}
+
+        {(pollock || bodyMove) && (
           <details className="mt-3 rounded-lg bg-black p-3">
             <summary className="cursor-pointer text-sm font-bold text-zinc-200">
-              As 7 dobras medidas{pollock.soma ? ` · soma ${fmt(pollock.soma)} mm` : ""}
+              Dobras cutâneas medidas{pollock?.soma ? ` · soma das 7 do Pollock ${fmt(pollock.soma)} mm` : ""}{bodyMove ? ` · padrão ${bodyMove.padrao}` : ""}
             </summary>
             <div className="mt-2 grid grid-cols-2 gap-1.5 text-sm sm:grid-cols-3">
-              {POLLOCK7_SITES.map(([key, label]) => (
-                <p key={key} className="rounded bg-[#151515] px-2 py-1.5">
-                  {label.replace(" (mm)", "")}: <strong className="text-[#facc15]">{pollock.dobras[key] ?? "—"} mm</strong>
-                </p>
-              ))}
-              {pollock.densidade != null && (
+              {BODYMOVE_SKINFOLDS.map(([key, label]) => {
+                const mediana = bodyMove?.medianas[key]
+                  ?? (key === "tricipital" ? pollock?.dobras.triceps : pollock?.dobras[key]);
+                const amostras = (bodyMove?.medidas[key] ?? []).filter((v) => v != null);
+                return (
+                  <p key={key} className="rounded bg-[#151515] px-2 py-1.5">
+                    {label}: <strong className="text-[#facc15]">{mediana != null ? `${fmt(Number(mediana))} mm` : "—"}</strong>
+                    {amostras.length > 1 && <span className="block text-[11px] text-zinc-400">medidas {amostras.map((v) => fmt(Number(v))).join(" · ")} → mediana</span>}
+                  </p>
+                );
+              })}
+              {pollock?.densidade != null && (
                 <p className="rounded bg-[#151515] px-2 py-1.5">Densidade: <strong className="text-[#facc15]">{fmt(pollock.densidade, 4)}</strong></p>
               )}
             </div>
@@ -156,6 +173,18 @@ export function StudentPhysicalAssessment({ studentId }: { studentId: string }) 
             ["Coxa dir.", latest.thigh_right != null && anterior.thigh_right != null ? Number(latest.thigh_right) - Number(anterior.thigh_right) : null, "cm", false],
             ["Panturrilha", latest.calf != null && anterior.calf != null ? Number(latest.calf) - Number(anterior.calf) : null, "cm", false],
             ["Soma das 7 dobras", (() => { const a = parsePollockNote(latest.notes)?.soma; const b = parsePollockNote(anterior.notes)?.soma; return a != null && b != null ? a - b : null; })(), "mm", true],
+            ...((): [string, number | null, string, boolean][] => {
+              const a = parseBodyMoveNote(latest.notes); const b = parseBodyMoveNote(anterior.notes);
+              const d = (x?: number | null, y?: number | null) => x != null && y != null ? x - y : null;
+              return [
+                ["Massa gorda", d(a?.composicao?.pesoGordo, b?.composicao?.pesoGordo), "kg", true],
+                ["Ombro", d(a?.ombro, b?.ombro), "cm", false],
+                ["Antebraço dir.", d(a?.antebracoDireito, b?.antebracoDireito), "cm", false],
+                ["Antebraço esq.", d(a?.antebracoEsquerdo, b?.antebracoEsquerdo), "cm", false],
+                ["Panturrilha dir.", d(a?.panturrilhaDireita, b?.panturrilhaDireita), "cm", false],
+                ["Panturrilha esq.", d(a?.panturrilhaEsquerda, b?.panturrilhaEsquerda), "cm", false],
+              ];
+            })(),
           ];
           if (!linhas.some(([, d]) => d != null)) return null;
           return (

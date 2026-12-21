@@ -107,6 +107,7 @@ export function parseNeckCm(notes: string | null | undefined): number | null {
 
 export function cleanAssessmentNotes(notes: string | null | undefined): string {
   return (notes ?? "")
+    .replace(/\[\[ALT_BODYMOVE:[^\]]+\]\]/g, "")
     .replace(/\[\[ALT_POLLOCK7:\{.*?\}\]\]/g, "")
     .replace(/\[\[ALT_NECK:[\d.,]+\]\]/g, "")
     .replace(/\[\[ALT_FOTO:[^\]]+\]\]/g, "")
@@ -141,4 +142,97 @@ export function idealWeightRange(altura?: number | null): { min: number; max: nu
   if (!altura || altura <= 0) return null;
   const h = altura > 3 ? altura / 100 : altura;
   return { min: round(18.5 * h * h), max: round(24.9 * h * h) };
+}
+
+// ---- BodyMove completo (fotos do programa usado na academia) ----
+// Dobras cutâneas coletadas em 1ª/2ª/3ª medida, valor pela mediana
+// (pelo menos duas amostras, como no BodyMove). São 9 dobras; o Pollock
+// de 7 usa tricipital (= tríceps), peitoral, subescapular, axilar-média,
+// suprailíaca, abdominal e coxa. Bicipital e panturrilha ficam registradas
+// e entram no comparativo.
+export const BODYMOVE_SKINFOLDS = [
+  ["tricipital", "Tricipital"], ["bicipital", "Bicipital"], ["peitoral", "Peitoral"],
+  ["subescapular", "Subescapular"], ["axilar", "Axilar-média"], ["suprailiaca", "Suprailíaca"],
+  ["abdominal", "Abdominal"], ["coxa", "Coxa"], ["panturrilha", "Panturrilha"],
+] as const;
+
+export function skinfoldMedian(values: (number | null | undefined)[]): number | null {
+  const v = values.filter((x): x is number => x != null && Number.isFinite(x) && x > 0).sort((a, b) => a - b);
+  if (v.length === 0) return null;
+  if (v.length === 1) return v[0];
+  const mid = Math.floor(v.length / 2);
+  return round(v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2, 2);
+}
+
+export type SkinfoldMeasures = Record<string, (string | number | null | undefined)[]>;
+
+export function skinfoldMedians(measures: SkinfoldMeasures): Record<string, number | null> {
+  return Object.fromEntries(BODYMOVE_SKINFOLDS.map(([key]) => [
+    key,
+    skinfoldMedian((measures[key] ?? []).map((x) => (x === "" || x == null ? null : Number(String(x).replace(",", "."))))),
+  ]));
+}
+
+// Medianas das 9 dobras -> entrada do Pollock 7 (tricipital é o tríceps).
+export function pollockFromMedians(medians: Record<string, number | null>) {
+  return {
+    peitoral: medians.peitoral, axilar: medians.axilar, triceps: medians.tricipital,
+    subescapular: medians.subescapular, abdominal: medians.abdominal,
+    suprailiaca: medians.suprailiaca, coxa: medians.coxa,
+  };
+}
+
+// Composição corporal como na tela do BodyMove: gordura atual, ideal
+// mínimo/máximo, peso atual/ideal mínimo/máximo, peso gordo/magro e
+// resultado. Faixa ideal = "Em forma" do parâmetro; peso ideal calculado
+// mantendo a massa magra nessa faixa de gordura.
+export interface BodyComposition {
+  gorduraAtual: number; idealMin: number; idealMax: number;
+  pesoAtual: number; pesoIdealMin: number; pesoIdealMax: number;
+  pesoGordo: number; pesoMagro: number; resultado: string;
+}
+export function bodyComposition(peso: number | null | undefined, percentual: number | null | undefined, sexo: PollockSex): BodyComposition | null {
+  if (!peso || !percentual || peso <= 0 || percentual <= 0 || percentual >= 100) return null;
+  const pesoGordo = (peso * percentual) / 100;
+  const pesoMagro = peso - pesoGordo;
+  const ideal = BODY_FAT_BANDS[sexo][2]; // Em forma
+  const atual = bodyFatParameter(percentual, sexo).atual;
+  return {
+    gorduraAtual: round(percentual, 2), idealMin: ideal.min, idealMax: ideal.max,
+    pesoAtual: round(peso, 2),
+    pesoIdealMin: round(pesoMagro / (1 - ideal.min / 100), 2),
+    pesoIdealMax: round(pesoMagro / (1 - ideal.max / 100), 2),
+    pesoGordo: round(pesoGordo, 2), pesoMagro: round(pesoMagro, 2),
+    resultado: atual.label === "Aceitável" ? "Na Média" : atual.label,
+  };
+}
+
+// Antropometria/perimetria sem coluna própria (ombro, antebraço e
+// panturrilha direita/esquerda), padrão de pontos anatômicos, medidas
+// 1ª/2ª/3ª + medianas das 9 dobras e composição: marcador na observação,
+// sem migração de banco. Avaliação salva assim compara com as próximas.
+export interface BodyMoveExtra {
+  ombro: number | null; antebracoDireito: number | null; antebracoEsquerdo: number | null;
+  panturrilhaDireita: number | null; panturrilhaEsquerda: number | null;
+  padrao: string; medidas: Record<string, (number | null)[]>;
+  medianas: Record<string, number | null>; composicao: BodyComposition | null;
+}
+export function bodyMoveMarker(extra: BodyMoveExtra): string {
+  return `[[ALT_BODYMOVE:${encodeURIComponent(JSON.stringify(extra))}]]`;
+}
+export function parseBodyMoveNote(notes: string | null | undefined): BodyMoveExtra | null {
+  const m = notes?.match(/\[\[ALT_BODYMOVE:([^\]]+)\]\]/);
+  if (!m) return null;
+  try {
+    const p = JSON.parse(decodeURIComponent(m[1]));
+    const n = (v: unknown) => (Number(v) > 0 ? Number(v) : null);
+    return {
+      ombro: n(p.ombro), antebracoDireito: n(p.antebracoDireito), antebracoEsquerdo: n(p.antebracoEsquerdo),
+      panturrilhaDireita: n(p.panturrilhaDireita), panturrilhaEsquerda: n(p.panturrilhaEsquerda),
+      padrao: String(p.padrao ?? "Pollock"),
+      medidas: (p.medidas ?? {}) as Record<string, (number | null)[]>,
+      medianas: (p.medianas ?? {}) as Record<string, number | null>,
+      composicao: (p.composicao ?? null) as BodyComposition | null,
+    };
+  } catch { return null; }
 }

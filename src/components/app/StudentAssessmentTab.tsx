@@ -10,9 +10,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { fmtDate, errMsg } from "@/lib/format";
 import { todayISO } from "@/lib/access";
 import {
-  POLLOCK7_SITES, ageFromBirthDate, bodyFatParameter, idealWeightRange, parseNeckCm,
-  parsePollockNote, pollock7, waistHipLabel, waistHipRatio, type PollockSex,
+  BODYMOVE_SKINFOLDS, ageFromBirthDate, bodyComposition, bodyFatParameter, bodyMoveMarker,
+  idealWeightRange, parseBodyMoveNote, parseNeckCm, parsePollockNote, pollock7, pollockFromMedians,
+  skinfoldMedians, waistHipLabel, waistHipRatio, type PollockSex, type SkinfoldMeasures,
 } from "@/lib/pollock";
+import { BodyCompositionPanel, BodyMoveFields } from "@/components/app/BodyMoveFields";
 import { bmi, bmiLabel } from "@/lib/bmi";
 
 const num = (v?: string) => (v?.trim() ? Number(v.replace(",", ".")) : null);
@@ -37,7 +39,7 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
   const [form, setForm] = useState<Record<string, string>>({ assessed_at: todayISO() });
   const [sexo, setSexo] = useState<PollockSex>("masculino");
   const [idade, setIdade] = useState("");
-  const [dobras, setDobras] = useState<Record<string, string>>({});
+  const [medidas, setMedidas] = useState<SkinfoldMeasures>({});
   useEffect(() => {
     setSexo(/^(f|fem|mulher)/i.test(gender ?? "") ? "feminino" : "masculino");
     const age = ageFromBirthDate(birthDate);
@@ -57,10 +59,8 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
   const previous: any = rows[1] ?? null;
 
   const peso = num(form.weight);
-  const pollock = pollock7(
-    Object.fromEntries(POLLOCK7_SITES.map(([key]) => [key, num(dobras[key])])),
-    sexo, Number(idade) || 0, peso,
-  );
+  const medianas = skinfoldMedians(medidas);
+  const pollock = pollock7(pollockFromMedians(medianas), sexo, Number(idade) || 0, peso);
   const percentual = pollock?.percentualGordura ?? num(form.body_fat);
   const parametro = percentual != null ? bodyFatParameter(percentual, sexo) : null;
   const imc = bmi(peso, num(form.height));
@@ -70,9 +70,17 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
   const save = useMutation({
     mutationFn: async () => {
       const pescoco = num(form.pescoco);
+      const dobras7 = Object.fromEntries(Object.entries(pollockFromMedians(medianas)).map(([k, v]) => [k, v ?? ""]));
       const pollockNote = pollock
-        ? `Pollock 7 dobras (${sexo}, ${idade} anos): ${POLLOCK7_SITES.map(([key, label]) => `${label.replace(" (mm)", "")} ${dobras[key]}mm`).join(", ")} · soma ${pollock.soma}mm · densidade ${pollock.densidade} · ${pollock.percentualGordura}% de gordura${pollock.massaMagra ? ` · massa magra ${pollock.massaMagra}kg` : ""}. [[ALT_POLLOCK7:${JSON.stringify({ sexo, idade: Number(idade), dobras, soma: pollock.soma, densidade: pollock.densidade, percentualGordura: pollock.percentualGordura, pescoco })}]]`
+        ? `Pollock 7 dobras (${sexo}, ${idade} anos): ${BODYMOVE_SKINFOLDS.map(([key, label]) => `${label} ${medianas[key] ?? "—"}mm`).join(", ")} · soma ${pollock.soma}mm · densidade ${pollock.densidade} · ${pollock.percentualGordura}% de gordura${pollock.massaMagra ? ` · massa magra ${pollock.massaMagra}kg` : ""}. [[ALT_POLLOCK7:${JSON.stringify({ sexo, idade: Number(idade), dobras: dobras7, soma: pollock.soma, densidade: pollock.densidade, percentualGordura: pollock.percentualGordura, pescoco })}]]`
         : pescoco ? `[[ALT_NECK:${pescoco}]]` : "";
+      const bodyMoveNote = bodyMoveMarker({
+        ombro: num(form.ombro), antebracoDireito: num(form.forearm_right), antebracoEsquerdo: num(form.forearm_left),
+        panturrilhaDireita: num(form.calf_right), panturrilhaEsquerda: num(form.calf_left),
+        padrao: (form.padrao ?? "Pollock") === "Outro" ? (form.padrao_outro?.trim() || "Outro") : (form.padrao ?? "Pollock"),
+        medidas: Object.fromEntries(BODYMOVE_SKINFOLDS.map(([key]) => [key, [0, 1, 2].map((i) => num(String(medidas[key]?.[i] ?? "")))])),
+        medianas, composicao: bodyComposition(peso, percentual, sexo),
+      });
       const payload: Record<string, unknown> = {
         student_id: studentId,
         assessed_at: form.assessed_at || todayISO(),
@@ -80,11 +88,12 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
         height: num(form.height),
         body_fat: percentual,
         muscle_mass: num(form.muscle_mass) ?? pollock?.massaMagra ?? null,
-        notes: `${form.notes ?? ""}${pollockNote ? ` ${pollockNote}` : ""}`.trim() || null,
+        notes: `${form.notes ?? ""}${pollockNote ? ` ${pollockNote}` : ""} ${bodyMoveNote}`.trim() || null,
       };
       for (const [key] of CIRCUNFERENCIAS) {
         if (key !== "pescoco") payload[key] = num(form[key]);
       }
+      if (payload.calf == null) payload.calf = num(form.calf_right) ?? num(form.calf_left);
       const { data: u } = await supabase.auth.getUser();
       const { error } = await supabase.from("assessments")
         .insert({ ...payload, created_by: u.user?.id ?? null } as never);
@@ -92,7 +101,7 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
     },
     onSuccess: () => {
       toast.success("Avaliação salva. O aluno já visualiza no aplicativo dele.");
-      setForm({ assessed_at: todayISO() }); setDobras({});
+      setForm({ assessed_at: todayISO() }); setMedidas({});
       qc.invalidateQueries({ queryKey: ["assessments", studentId] });
       qc.invalidateQueries({ queryKey: ["professor-assessments", studentId] });
       qc.invalidateQueries({ queryKey: ["professor-assessments-meta"] });
@@ -113,6 +122,18 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
     ["Coxa dir.", delta(latest, previous, "thigh_right"), "cm", false],
     ["Panturrilha", delta(latest, previous, "calf"), "cm", false],
     ["Soma das 7 dobras", (() => { const a = parsePollockNote(latest.notes)?.soma; const b = parsePollockNote(previous.notes)?.soma; return a != null && b != null ? a - b : null; })(), "mm", true],
+    ...((): [string, number | null, string, boolean][] => {
+      const a = parseBodyMoveNote(latest.notes); const b = parseBodyMoveNote(previous.notes);
+      const d = (x?: number | null, y?: number | null) => x != null && y != null ? x - y : null;
+      return [
+        ["Massa gorda", d(a?.composicao?.pesoGordo, b?.composicao?.pesoGordo), "kg", true],
+        ["Ombro", d(a?.ombro, b?.ombro), "cm", false],
+        ["Antebraço dir.", d(a?.antebracoDireito, b?.antebracoDireito), "cm", false],
+        ["Antebraço esq.", d(a?.antebracoEsquerdo, b?.antebracoEsquerdo), "cm", false],
+        ["Panturrilha dir.", d(a?.panturrilhaDireita, b?.panturrilhaDireita), "cm", false],
+        ["Panturrilha esq.", d(a?.panturrilhaEsquerda, b?.panturrilhaEsquerda), "cm", false],
+      ];
+    })(),
   ] : [];
 
   const input = (key: string, label: string, value: string, onChange: (v: string) => void) => (
@@ -150,8 +171,6 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
           <Field label="Idade (anos)">
             <Input inputMode="numeric" value={idade} onChange={(e) => setIdade(e.target.value.replace(/\D/g, ""))} />
           </Field>
-          {POLLOCK7_SITES.map(([key, label]) =>
-            input(key, label, dobras[key] ?? "", (v) => setDobras({ ...dobras, [key]: v })))}
           {input("body_fat", "% Gordura (sem Pollock)", form.body_fat ?? "", (v) => setForm({ ...form, body_fat: v }))}
         </div>
 
@@ -167,7 +186,7 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
             ))}
           </div>
         ) : (
-          <p className="mt-3 text-sm text-muted-foreground">Preencha as 7 dobras, a idade e o peso para ver o cálculo na hora.</p>
+          <p className="mt-3 text-sm text-muted-foreground">Preencha as dobras (pelo menos duas medidas de cada), a idade e o peso para ver o cálculo na hora.</p>
         )}
         {parametro && percentual != null && (
           <p className="mt-2 rounded-md bg-secondary p-2.5 text-sm">
@@ -184,6 +203,14 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
             <div className="rounded-md bg-secondary p-2.5"><p className="text-xl font-black">{pesoIdeal ? `${fmt(pesoIdeal.min)}–${fmt(pesoIdeal.max)} kg` : "—"}</p><p className="text-[11px] text-muted-foreground">peso ideal (IMC)</p></div>
           </div>
         )}
+
+        <div className="mt-4">
+          <BodyMoveFields variant="light" extra={form} measures={medidas} onMeasures={setMedidas}
+            onExtra={(key, v) => setForm({ ...form, [key]: v })} />
+        </div>
+        <div className="mt-3">
+          <BodyCompositionPanel variant="light" peso={peso} percentual={percentual} sexo={sexo} />
+        </div>
 
         <p className="mt-4 text-sm font-semibold">Circunferências</p>
         <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
@@ -238,6 +265,15 @@ export function StudentAssessmentTab({ studentId, gender, birthDate }: {
                       r.hip ? `quadril ${fmt(Number(r.hip))}` : null,
                       r.thigh_right ? `coxa ${fmt(Number(r.thigh_right))}` : null,
                       r.calf ? `panturrilha ${fmt(Number(r.calf))}` : null,
+                      ...(() => { const bm = parseBodyMoveNote(r.notes); return [
+                        bm?.ombro ? `ombro ${fmt(bm.ombro)}` : null,
+                        bm?.antebracoDireito ? `antebraço dir. ${fmt(bm.antebracoDireito)}` : null,
+                        bm?.antebracoEsquerdo ? `antebraço esq. ${fmt(bm.antebracoEsquerdo)}` : null,
+                        bm?.panturrilhaDireita ? `panturrilha dir. ${fmt(bm.panturrilhaDireita)}` : null,
+                        bm?.panturrilhaEsquerda ? `panturrilha esq. ${fmt(bm.panturrilhaEsquerda)}` : null,
+                        bm ? `padrão ${bm.padrao}` : null,
+                        bm?.composicao ? `resultado ${bm.composicao.resultado}` : null,
+                      ]; })(),
                     ].filter(Boolean).join(" · ") || "sem circunferências"}
                   </span>
                 </li>

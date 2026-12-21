@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageFromBirthDate, bodyFatParameter, cleanAssessmentNotes, idealWeightRange, parsePollockNote, pollock7, waistHipLabel, waistHipRatio } from "./pollock";
+import { ageFromBirthDate, bodyComposition, bodyFatParameter, bodyMoveMarker, cleanAssessmentNotes, idealWeightRange, parseBodyMoveNote, parsePollockNote, pollock7, pollockFromMedians, skinfoldMedian, skinfoldMedians, waistHipLabel, waistHipRatio } from "./pollock";
 import { sessionMatchesApp } from "./app-session";
 
 const dobras = { peitoral: 10, axilar: 10, triceps: 10, subescapular: 10, abdominal: 10, suprailiaca: 10, coxa: 10 };
@@ -52,6 +52,33 @@ describe("Pollock 7 dobras", () => {
     expect(idealWeightRange(175)).toEqual({ min: 56.7, max: 76.3 });
     expect(idealWeightRange(1.75)).toEqual({ min: 56.7, max: 76.3 });
     expect(idealWeightRange(null)).toBeNull();
+  });
+  it("BodyMove: mediana das dobras em 1ª/2ª/3ª medida", () => {
+    expect(skinfoldMedian([20, 22, 21])).toBe(21);
+    expect(skinfoldMedian([20, 22])).toBe(21);
+    expect(skinfoldMedian([20])).toBe(20);
+    expect(skinfoldMedian([null, "", 0] as never)).toBeNull();
+    const m = skinfoldMedians({ tricipital: ["20", "22", "21"], peitoral: ["10", "12"] });
+    expect(m.tricipital).toBe(21);
+    expect(pollockFromMedians(m).triceps).toBe(21);
+    expect(m.bicipital).toBeNull();
+  });
+  it("BodyMove: composição corporal com ideal mínimo/máximo e resultado", () => {
+    const c = bodyComposition(80, 20, "masculino")!;
+    expect(c.pesoGordo).toBe(16); expect(c.pesoMagro).toBe(64);
+    expect(c.idealMin).toBe(14); expect(c.idealMax).toBe(17);
+    expect(c.pesoIdealMin).toBeCloseTo(74.42, 2); expect(c.pesoIdealMax).toBeCloseTo(77.11, 2);
+    expect(c.resultado).toBe("Na Média");
+    expect(bodyComposition(null, 20, "masculino")).toBeNull();
+  });
+  it("BodyMove: marcador salva antropometria/medidas e limpa da observação", () => {
+    const marker = bodyMoveMarker({ ombro: 104, antebracoDireito: 24, antebracoEsquerdo: 24,
+      panturrilhaDireita: 36, panturrilhaEsquerda: 36, padrao: "Pollock",
+      medidas: { tricipital: [20, 22, 21] }, medianas: { tricipital: 21 }, composicao: null });
+    const parsed = parseBodyMoveNote(`Boa. ${marker}`)!;
+    expect(parsed.ombro).toBe(104); expect(parsed.medianas.tricipital).toBe(21);
+    expect(cleanAssessmentNotes(`Boa. ${marker}`)).toBe("Boa.");
+    expect(parseBodyMoveNote("sem marcador")).toBeNull();
   });
   it("idade pela data de nascimento", () => {
     expect(ageFromBirthDate("1996-12-19", new Date("2026-12-18T12:00:00"))).toBe(29);

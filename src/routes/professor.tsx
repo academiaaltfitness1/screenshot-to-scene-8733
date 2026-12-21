@@ -24,7 +24,8 @@ import { ExerciseIllustration } from "@/components/aluno/StudentWorkoutExecution
 import { GymMusicRemote } from "@/components/app/GymMusic";
 import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
 import { registerAppServiceWorker } from "@/lib/service-worker";
-import { POLLOCK7_SITES, ageFromBirthDate, bodyFatParameter, idealWeightRange, parseNeckCm, parsePollockNote, pollock7, waistHipLabel, waistHipRatio, type PollockSex } from "@/lib/pollock";
+import { BODYMOVE_SKINFOLDS, ageFromBirthDate, bodyComposition, bodyFatParameter, bodyMoveMarker, idealWeightRange, parseBodyMoveNote, parseNeckCm, parsePollockNote, pollock7, pollockFromMedians, skinfoldMedians, waistHipLabel, waistHipRatio, type PollockSex, type SkinfoldMeasures } from "@/lib/pollock";
+import { BodyCompositionPanel, BodyMoveFields } from "@/components/app/BodyMoveFields";
 import { bmi, bmiLabel } from "@/lib/bmi";
 import {
   WORKOUT_TEMPLATE_LOG_TITLE, cloneWorkoutTemplatePlan, newWorkoutTemplateId,
@@ -1856,19 +1857,17 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
   // calculado é o que salva em % de gordura.
   const [sexo, setSexo] = useState<PollockSex>("masculino");
   const [idade, setIdade] = useState("");
-  const [dobras, setDobras] = useState<Record<string, string>>({});
+  const [medidas, setMedidas] = useState<SkinfoldMeasures>({});
   useEffect(() => {
     if (!selected) return;
     setSexo(/fem|mulher/i.test(selected.gender ?? "") ? "feminino" : "masculino");
     const age = ageFromBirthDate(selected.birth_date);
     setIdade(age ? String(age) : "");
-    setDobras({});
+    setMedidas({});
   }, [selected?.id]);
-  const pollock = pollock7(
-    Object.fromEntries(POLLOCK7_SITES.map(([key]) => [key, dobras[key] ? Number(dobras[key].replace(",", ".")) : null])),
-    sexo, Number(idade) || 0,
-    form.weight ? Number(form.weight.replace(",", ".")) : null,
-  );
+  const medianas = skinfoldMedians(medidas);
+  const pollock = pollock7(pollockFromMedians(medianas), sexo, Number(idade) || 0,
+    form.weight ? Number(form.weight.replace(",", ".")) : null);
   const { data: history = [] } = useQuery({
     queryKey: ["professor-assessments", selected?.id],
     enabled: !!selected?.id,
@@ -1898,13 +1897,23 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
         if (uploadError) throw uploadError;
         photoNote = ` [[ALT_FOTO:${path}]]`;
       }
-      const pescoco = form.pescoco ? Number(form.pescoco.replace(",", ".")) : null;
+      const n = (k: string) => form[k] ? Number(form[k].replace(",", ".")) : null;
+      const pescoco = n("pescoco");
+      const dobras7 = Object.fromEntries(Object.entries(pollockFromMedians(medianas)).map(([k, v]) => [k, v ?? ""]));
       const pollockNote = pollock
-        ? `Pollock 7 dobras (${sexo}, ${idade} anos): ${POLLOCK7_SITES.map(([key, label]) => `${label.replace(" (mm)", "")} ${dobras[key]}mm`).join(", ")} · soma ${pollock.soma}mm · densidade ${pollock.densidade} · ${pollock.percentualGordura}% de gordura${pollock.massaMagra ? ` · massa magra ${pollock.massaMagra}kg` : ""}. [[ALT_POLLOCK7:${JSON.stringify({ sexo, idade: Number(idade), dobras, soma: pollock.soma, densidade: pollock.densidade, percentualGordura: pollock.percentualGordura, pescoco })}]]`
+        ? `Pollock 7 dobras (${sexo}, ${idade} anos): ${BODYMOVE_SKINFOLDS.map(([key, label]) => `${label} ${medianas[key] ?? "—"}mm`).join(", ")} · soma ${pollock.soma}mm · densidade ${pollock.densidade} · ${pollock.percentualGordura}% de gordura${pollock.massaMagra ? ` · massa magra ${pollock.massaMagra}kg` : ""}. [[ALT_POLLOCK7:${JSON.stringify({ sexo, idade: Number(idade), dobras: dobras7, soma: pollock.soma, densidade: pollock.densidade, percentualGordura: pollock.percentualGordura, pescoco })}]]`
         : pescoco ? `[[ALT_NECK:${pescoco}]]` : "";
+      const percentualSalvar = pollock?.percentualGordura ?? n("body_fat");
+      const bodyMoveNote = bodyMoveMarker({
+        ombro: n("ombro"), antebracoDireito: n("forearm_right"), antebracoEsquerdo: n("forearm_left"),
+        panturrilhaDireita: n("calf_right"), panturrilhaEsquerda: n("calf_left"),
+        padrao: (form.padrao ?? "Pollock") === "Outro" ? (form.padrao_outro?.trim() || "Outro") : (form.padrao ?? "Pollock"),
+        medidas: Object.fromEntries(BODYMOVE_SKINFOLDS.map(([key]) => [key, [0, 1, 2].map((i) => { const v = medidas[key]?.[i]; return v === "" || v == null ? null : Number(String(v).replace(",", ".")); })])),
+        medianas, composicao: bodyComposition(n("weight"), percentualSalvar, sexo),
+      });
       const payload: Record<string, unknown> = {
         student_id: selected.id, assessed_at: todayISO(), created_by: me.id,
-        notes: `${form.notes ?? ""}${pollockNote ? ` ${pollockNote}` : ""}${photoNote}`.trim() || null,
+        notes: `${form.notes ?? ""}${pollockNote ? ` ${pollockNote}` : ""} ${bodyMoveNote}${photoNote}`.trim() || null,
       };
       for (const [key] of fields) {
         if (key === "pescoco") continue; // sem coluna: vai no marcador da observação
@@ -1915,10 +1924,11 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
         payload.body_fat = pollock.percentualGordura;
         if (pollock.massaMagra && !payload.muscle_mass) payload.muscle_mass = pollock.massaMagra;
       }
+      if (payload.calf == null) payload.calf = n("calf_right") ?? n("calf_left");
       const { error } = await supabase.from("assessments").insert(payload as never);
       if (error) throw error;
       toast.success("Avaliação salva. Próxima em 90 dias — o aviso aparece na tela Hoje.");
-      setForm({}); setDobras({});
+      setForm({}); setMedidas({});
       qc.invalidateQueries({ queryKey: ["professor-assessments", selected.id] });
       qc.invalidateQueries({ queryKey: ["professor-assessments-meta"] });
     } catch (e) { toast.error(errMsg(e)); } finally { setSaving(false); }
@@ -1946,7 +1956,7 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
             </div>
             <div className="mt-4 rounded-xl border border-[#facc15]/30 bg-black p-3">
               <p className="font-extrabold">Body Move · Protocolo Pollock — 7 dobras cutâneas</p>
-              <p className="mt-0.5 text-xs text-zinc-400">Coleta no padrão Body Move: meça as 7 dobras em milímetros. Percentual, massa magra/gorda, IMC e cintura/quadril calculam na hora e o demonstrativo de evolução aparece para o aluno.</p>
+              <p className="mt-0.5 text-xs text-zinc-400">Coleta no padrão Body Move: antropometria completa e dobras cutâneas em 1ª/2ª/3ª medida com mediana, abaixo. Percentual, massa magra/gorda, IMC e cintura/quadril calculam na hora e o demonstrativo de evolução aparece para o aluno.</p>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <label className="text-xs text-zinc-400">Sexo
                   <select value={sexo} onChange={(e) => setSexo(e.target.value as PollockSex)}
@@ -1959,13 +1969,6 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
                   <input inputMode="numeric" value={idade} onChange={(e) => setIdade(e.target.value.replace(/\D/g, ""))}
                     placeholder="Idade" className="mt-1 w-full rounded-lg border border-white/15 bg-[#151515] p-2.5 text-white" />
                 </label>
-                {POLLOCK7_SITES.map(([key, label]) => (
-                  <label key={key} className="text-xs text-zinc-400">{label}
-                    <input inputMode="decimal" value={dobras[key] ?? ""}
-                      onChange={(e) => setDobras({ ...dobras, [key]: e.target.value })}
-                      className="mt-1 w-full rounded-lg border border-white/15 bg-[#151515] p-2.5 text-white" />
-                  </label>
-                ))}
               </div>
               {pollock ? (
                 <div className="mt-3 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
@@ -2001,8 +2004,17 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
                 );
               })()}
               {!pollock && (
-                <p className="mt-3 text-sm text-zinc-400">Preencha as 7 dobras e a idade para ver o cálculo{pollock === null && !form.weight ? " (informe o peso acima para massa magra/gorda)" : ""}.</p>
+                <p className="mt-3 text-sm text-zinc-400">Preencha as dobras (pelo menos duas medidas de cada) e a idade para ver o cálculo{pollock === null && !form.weight ? " (informe o peso acima para massa magra/gorda)" : ""}.</p>
               )}
+            </div>
+            <div className="mt-3">
+              <BodyMoveFields variant="dark" extra={form} measures={medidas} onMeasures={setMedidas}
+                onExtra={(key, v) => setForm({ ...form, [key]: v })} />
+            </div>
+            <div className="mt-3">
+              <BodyCompositionPanel variant="dark" sexo={sexo}
+                peso={form.weight ? Number(form.weight.replace(",", ".")) : null}
+                percentual={pollock?.percentualGordura ?? (form.body_fat ? Number(form.body_fat.replace(",", ".")) : null)} />
             </div>
             <textarea value={form.notes ?? ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} rows={2}
               placeholder="Observações da avaliação" className="mt-3 w-full rounded-lg border border-white/15 bg-black p-3" />
@@ -2040,6 +2052,18 @@ function AvaliacaoSection({ me, students, selected, onSelect, onBack }: any) {
               ["Massa magra", d("muscle_mass"), "kg", false], ["Cintura", d("waist"), "cm", true],
               ["Abdômen", d("abdomen"), "cm", true], ["Quadril", d("hip"), "cm", true],
               ["Soma das 7 dobras", somaAtual != null && somaAnterior != null ? somaAtual - somaAnterior : null, "mm", true],
+              ...((): [string, number | null, string, boolean][] => {
+                const a = parseBodyMoveNote(atual.notes); const b = parseBodyMoveNote(anterior.notes);
+                const dd = (x?: number | null, y?: number | null) => x != null && y != null ? x - y : null;
+                return [
+                  ["Massa gorda", dd(a?.composicao?.pesoGordo, b?.composicao?.pesoGordo), "kg", true],
+                  ["Ombro", dd(a?.ombro, b?.ombro), "cm", false],
+                  ["Antebraço dir.", dd(a?.antebracoDireito, b?.antebracoDireito), "cm", false],
+                  ["Antebraço esq.", dd(a?.antebracoEsquerdo, b?.antebracoEsquerdo), "cm", false],
+                  ["Panturrilha dir.", dd(a?.panturrilhaDireita, b?.panturrilhaDireita), "cm", false],
+                  ["Panturrilha esq.", dd(a?.panturrilhaEsquerda, b?.panturrilhaEsquerda), "cm", false],
+                ];
+              })(),
             ];
             if (!linhas.some(([, v]) => v != null)) return null;
             return (
