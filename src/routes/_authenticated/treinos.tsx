@@ -234,8 +234,15 @@ function TreinosPage() {
   const [templateKey, setTemplateKey] = useState("");
   const [copySource, setCopySource] = useState<string | null>(null);
   const [loadingCopy, setLoadingCopy] = useState(false);
-  const [windowTop, setWindowTop] = useState(8);
-  const [windowLeft, setWindowLeft] = useState(8);
+  // Janela grande centralizada (nao tela toda), arrastavel pelo titulo.
+  const [windowTop, setWindowTop] = useState(() =>
+    typeof window === "undefined" ? 8 : Math.max(8, Math.round(window.innerHeight * 0.04)),
+  );
+  const [windowLeft, setWindowLeft] = useState(() =>
+    typeof window === "undefined"
+      ? 8
+      : Math.max(8, Math.round((window.innerWidth - Math.min(1180, window.innerWidth - 16)) / 2)),
+  );
   const dragRef = useRef<{ startX: number; startY: number; startLeft: number; startTop: number } | null>(null);
 
   useEffect(() => {
@@ -545,11 +552,13 @@ function TreinosPage() {
   const onDragEnd = () => { dragRef.current = null; };
 
   return (
+    <>
+    {/* Fundo visivel em volta da janela; clicar nele fecha e volta ao painel. */}
+    <div className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] print:hidden" onMouseDown={() => navigate({ to: "/painel" })} />
     <div className="fixed z-50" style={{ top: windowTop, left: windowLeft, width: "min(1180px, calc(100vw - 16px))", height: `min(88dvh, calc(100dvh - ${windowTop + 8}px))` }} onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
     <ModuleWindow
       module="treinos"
-      overlay
-      className="h-full w-full [&_header]:cursor-move [&_header]:select-none [&_header]:touch-none"
+      className="h-full w-full shadow-2xl ring-1 ring-black/30 [&_header]:cursor-move [&_header]:select-none [&_header]:touch-none"
       actions={
         student && (
           <>
@@ -759,5 +768,6 @@ function TreinosPage() {
       )}
     </ModuleWindow>
     </div>
+    </>
   );
 }

@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 import { X, Lock } from "lucide-react";
 import { MODULES, type ModuleKey } from "@/lib/modules";
+import { MODULE_WINDOW_BACKDROP_CLASS, MODULE_WINDOW_OVERLAY_CLASS } from "@/lib/window-layout";
 import { useStaff } from "@/hooks/use-staff";
 import { cn } from "@/lib/utils";
 
@@ -11,8 +12,9 @@ interface Props {
   actions?: ReactNode;
   className?: string;
   adminOnly?: boolean;
-  /** Janela ampla sobre o fundo (cobre cabecalho/menu/barra de atalhos),
-   *  para telas de trabalho que precisam de espaco, como Alunos. */
+  /** Janela grande centralizada sobre o fundo visivel (nao tela toda),
+   *  para telas de trabalho que precisam de espaco, como Alunos.
+   *  No celular continua tela cheia. */
   overlay?: boolean;
 }
 
@@ -33,12 +35,19 @@ export function ModuleWindow({ module, children, actions, className, adminOnly, 
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate]);
 
+  const close = () => navigate({ to: "/painel" });
+
   return (
-    <div className={overlay ? "fixed inset-2 z-40" : "h-full p-1.5"}>
+    <div
+      className={overlay ? MODULE_WINDOW_BACKDROP_CLASS : "h-full p-1.5"}
+      // Clicar no fundo visivel em volta fecha a janela e volta ao painel,
+      // igual ao X e ao Esc. Clique dentro da janela nao fecha.
+      onMouseDown={overlay ? (e) => { if (e.target === e.currentTarget) close(); } : undefined}
+    >
       <section
         className={cn(
           "flex h-full w-full flex-col overflow-hidden rounded-lg border border-primary-deep/30 bg-card shadow-window",
-          overlay && "shadow-2xl ring-1 ring-black/20",
+          overlay && cn(MODULE_WINDOW_OVERLAY_CLASS, "shadow-2xl ring-1 ring-black/30"),
           className,
         )}
       >
@@ -52,10 +61,11 @@ export function ModuleWindow({ module, children, actions, className, adminOnly, 
           <button
             type="button"
             aria-label="Fechar janela"
-            onClick={() => navigate({ to: "/painel" })}
-            className="ml-2 flex h-6 w-6 items-center justify-center rounded bg-destructive/90 text-destructive-foreground hover:bg-destructive"
+            title="Fechar janela (Esc)"
+            onClick={close}
+            className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded bg-destructive/90 text-destructive-foreground hover:bg-destructive"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-5 w-5" />
           </button>
         </header>
         <div className="min-h-0 flex-1 overflow-auto">
