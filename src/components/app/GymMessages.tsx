@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Cake, Headphones, Megaphone, Minus, Play, Plus, Trash2, Volume2 } from "lucide-react";
+import { Cake, Clock3, Headphones, Megaphone, Minus, Moon, Play, Plus, Repeat2, Sun, Trash2, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase-app";
 import { synthesizeSpeech } from "@/lib/tts.functions";
@@ -9,6 +9,7 @@ import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDev
 import { isPhoneLike } from "@/lib/device";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio, encerramentoSemanaAudio, encerramentoSabadoAudio, natalAudio } from "@/assets/vozes";
 import { DIAS_SEMANA, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
+import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentGain: GainNode | null = null;
@@ -465,6 +466,11 @@ async function agentRespondsHere(): Promise<boolean> {
     return response.ok;
   } catch { return false; }
 }
+const ESTILO_GRUPO: Record<GrupoMensagem, { caixa: string; selo: string; icone: typeof Sun }> = {
+  abertura: { caixa: "border-amber-400/50 bg-amber-400/5", selo: "bg-amber-400 text-black", icone: Sun },
+  fechamento: { caixa: "border-indigo-400/50 bg-indigo-400/5", selo: "bg-indigo-500 text-white", icone: Moon },
+  informativos: { caixa: "border-emerald-400/50 bg-emerald-400/5", selo: "bg-emerald-500 text-white", icone: Megaphone },
+};
 type VoiceCommand = {
   commandId: string;
   kind: "preset" | "text" | "recorded";
@@ -901,103 +907,91 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       )}
 
       {open && (
-        <div className="grid gap-4">
-          <p className="text-xs font-semibold text-muted-foreground">
-            Toque em "Ouvir antes no celular" para escutar como ficou com a voz só neste aparelho, sem soltar na academia. Gostou? Aí toque em "Falar agora" para enviar ao alto-falante. Pode minimizar esta tela: a voz continua falando.
-          </p>
-          <div className="flex flex-wrap items-center gap-3 rounded border border-primary/40 p-2 text-sm">
-            <span className="font-bold">
-              {speakerHere
-                ? "🔊 Este aparelho é o alto-falante da academia (recepção)."
-                : speakerOnline
-                  ? "🔊 Recepção conectada: mensagem clicada aqui toca no alto-falante da academia."
-                  : "🔊 Recepção não localizada: confira o ALT aberto no computador da recepção."}
-            </span>
-            {!isPhoneLike() && (
-            <label className="flex items-center gap-1 text-xs font-semibold">
-              <input
-                type="checkbox"
-                checked={manualSpeaker}
-                onChange={(e) => {
-                  const value = e.target.checked;
-                  setManualSpeaker(value);
-                  manualSpeakerRef.current = value;
-                  try { localStorage.setItem(SPEAKER_MANUAL_KEY, value ? "1" : "0"); } catch { /* ignore */ }
-                  if (!value) {
-                    speakerHereRef.current = false;
-                    setSpeakerHere(false);
-                  }
-                }}
-              />
-              Este aparelho é o alto-falante da academia (recepção)
+        <div className="grid gap-3">
+          <div className="grid gap-2 lg:grid-cols-2">
+            <div className="grid content-start gap-1 rounded-lg border border-primary/40 bg-primary/5 p-2.5 text-sm">
+              <p className="font-bold">
+                {speakerHere
+                  ? "🔊 Este aparelho é o alto-falante da academia (recepção)."
+                  : speakerOnline
+                    ? "🔊 Recepção conectada: mensagem clicada aqui toca no alto-falante da academia."
+                    : "🔊 Recepção não localizada: confira o ALT aberto no computador da recepção."}
+              </p>
+              <p className="text-xs text-muted-foreground">“Ouvir antes” toca só neste aparelho. “Falar agora” envia para a academia. Clicar fora desta janela fecha, com tudo salvo.</p>
+              {!isPhoneLike() && (
+              <label className="flex items-center gap-1 text-xs font-semibold">
+                <input
+                  type="checkbox"
+                  checked={manualSpeaker}
+                  onChange={(e) => {
+                    const value = e.target.checked;
+                    setManualSpeaker(value);
+                    manualSpeakerRef.current = value;
+                    try { localStorage.setItem(SPEAKER_MANUAL_KEY, value ? "1" : "0"); } catch { /* ignore */ }
+                    if (!value) {
+                      speakerHereRef.current = false;
+                      setSpeakerHere(false);
+                    }
+                  }}
+                />
+                Este aparelho é o alto-falante da academia (recepção)
+              </label>
+              )}
+            </div>
+            <div className="grid content-start gap-2 rounded-lg border border-yellow-400/50 bg-yellow-400/5 p-2.5 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>
+                <input type="range" min={0} max={600} step={10} value={config.volume} className="min-w-36 flex-1 accent-yellow-400"
+                  onChange={(e) => { const volume = Number(e.target.value); setGymVoiceVolume(volume); setConfig((c) => ({ ...c, volume })); }} />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => speakRecordedVoice1("teste", previewVolume, { preview: true })}>
+                  <Headphones /> Ouvir teste no celular
+                </Button>
+                <Button size="sm" variant="accent" onClick={() => speakRouted({ kind: "recorded", recordedKey: "teste" })}>
+                  <Play /> Testar volume na academia
+                </Button>
+                <Button size="sm" variant="destructive" onClick={stopRouted}>
+                  ⏹ Parar voz
+                </Button>
+              </div>
+              <span className="text-xs text-muted-foreground">400% é a altura aprovada. Arraste para baixar ou aumentar; muda na hora, mesmo durante a fala.</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-violet-400/50 bg-violet-400/5 p-2.5 text-sm">
+            <span className="flex items-center gap-1.5 font-bold"><Repeat2 className="h-4 w-4 text-violet-400" /> Anúncio automático geral</span>
+            <label className="flex items-center gap-1 font-semibold">
+              <input type="checkbox" checked={config.autoEnabled} onChange={(e) => { lastAutoAt.current = Date.now(); localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
+              Ligado, a cada
             </label>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-3 rounded border border-primary/40 p-2 text-sm">
-            <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>
-            <input type="range" min={0} max={600} step={10} value={config.volume} className="w-56 accent-yellow-400"
-              onChange={(e) => { const volume = Number(e.target.value); setGymVoiceVolume(volume); setConfig((c) => ({ ...c, volume })); }} />
-            <Button size="sm" variant="outline" onClick={() => speakRecordedVoice1("teste", previewVolume, { preview: true })}>
-              <Headphones /> Ouvir teste no celular
-            </Button>
-            <Button size="sm" variant="accent" onClick={() => speakRouted({ kind: "recorded", recordedKey: "teste" })}>
-              <Play /> Testar volume na academia
-            </Button>
-            <Button size="sm" variant="destructive" onClick={stopRouted}>
-              ⏹ Parar voz
-            </Button>
-            <span className="text-xs text-muted-foreground">400% é a altura aprovada. Arraste para baixar ou aumentar; muda na hora, mesmo durante a fala.</span>
+            <Input type="number" min={5} step={5} className="h-8 w-20" value={config.intervalMinutes} onChange={(e) => setConfig((c) => ({ ...c, intervalMinutes: Number(e.target.value) || 60 }))} />
+            <span>minutos</span>
+            <label className="flex items-center gap-1 font-semibold">
+              <input type="checkbox" checked={config.randomMode} onChange={(e) => setConfig((c) => ({ ...c, randomMode: e.target.checked }))} />
+              Mensagens aleatórias
+            </label>
+            <span className="w-full text-xs text-muted-foreground">De {config.intervalMinutes} em {config.intervalMinutes} minutos, fala as mensagens marcadas “No anúncio automático”. Aleatórias sorteia uma delas; desmarcado, fala na ordem. É separado do “Repetir esta sozinha” de cada mensagem (ex.: o Natal, marcado de 20 em 20). Deixe o ALT aberto no computador da recepção.</span>
           </div>
 
-          <p className="text-xs text-muted-foreground">
-            São dois intervalos diferentes: o <b>anúncio automático</b> (embaixo, no intervalo que você escolheu — ex.: de 15 em 15 minutos) fala as mensagens marcadas “No anúncio automático”. Já o <b>“Repetir esta sozinha”</b> de cada mensagem é separado: só vale para aquela mensagem e, <b>desmarcado, não repete nada</b> — o número apagado é só o valor pronto caso você marque.
-          </p>
-
-          <div className="grid gap-2">
-            {config.presets.map((preset) => (
-              <div key={preset.id} className="grid gap-1 rounded border border-border p-2">
+          {agruparMensagens(config.presets).map((grupo) => {
+            const estilo = ESTILO_GRUPO[grupo.id];
+            const IconeGrupo = estilo.icone;
+            return (
+            <section key={grupo.id} className={`grid gap-2 rounded-xl border p-2.5 ${estilo.caixa}`}>
+              <header className="flex flex-wrap items-center gap-2">
+                <span className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm font-black ${estilo.selo}`}><IconeGrupo className="h-4 w-4" /> {grupo.titulo}</span>
+                <span className="text-xs font-semibold text-muted-foreground">{grupo.descricao} · {grupo.presets.length} {grupo.presets.length === 1 ? "mensagem" : "mensagens"}</span>
+              </header>
+              {grupo.presets.map((preset) => (
+              <article key={preset.id} className="grid gap-2 rounded-lg border border-border bg-card/80 p-2.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Input className="h-8 max-w-56 font-bold" value={preset.title} onChange={(e) => updatePreset(preset.id, { title: e.target.value })} />
-                  <Button size="sm" variant="outline" disabled={!preset.text.trim()} onClick={() => previewPreset(preset)}><Headphones /> Ouvir antes no celular</Button>
-                  <Button size="sm" variant="accent" onClick={() => speakPresetRouted(preset)}><Play /> Falar agora na academia</Button>
-                  <label className="flex items-center gap-1 text-xs font-semibold">
-                    <input type="checkbox" checked={preset.daily} onChange={(e) => updatePreset(preset.id, { daily: e.target.checked })} />
-                    Horário fixo às
-                  </label>
-                  <label className="flex items-center gap-1 text-xs font-semibold">
-                    <input type="checkbox" checked={preset.auto ?? preset.id !== "fechamento"} onChange={(e) => updatePreset(preset.id, { auto: e.target.checked })} />
-                    No anúncio automático
-                  </label>
-                  <label className="flex items-center gap-1 text-xs font-semibold">
-                    <input
-                      type="checkbox"
-                      checked={(preset.repeatAfterMinutes ?? []).includes(5) && (preset.repeatAfterMinutes ?? []).includes(10)}
-                      onChange={(e) => updatePreset(preset.id, { repeatAfterMinutes: e.target.checked ? [5, 10] : [] })}
-                    />
-                    Repetir de 5 em 5 minutos (2 vezes)
-                  </label>
-                  <label className="flex items-center gap-1 text-xs font-semibold">
-                    <input
-                      type="checkbox"
-                      checked={(Number(preset.repeatEveryMinutes) || 0) > 0}
-                      onChange={(e) => {
-                        // Ligar de novo recomeça a contagem daqui a X minutos.
-                        try { localStorage.setItem(`alt-gym-messages-repeat-${preset.id}`, String(Date.now())); } catch { /* ignore */ }
-                        updatePreset(preset.id, { repeatEveryMinutes: e.target.checked ? (Number(preset.repeatEveryMinutes) || 20) : 0 });
-                      }}
-                    />
-                    Repetir esta sozinha a cada
-                  </label>
-                  <Input
-                    type="number" min={1} step={1} className="h-8 w-16 disabled:opacity-40"
-                    disabled={(Number(preset.repeatEveryMinutes) || 0) <= 0}
-                    value={Number(preset.repeatEveryMinutes) || 20}
-                    onChange={(e) => updatePreset(preset.id, { repeatEveryMinutes: Math.max(0, Number(e.target.value) || 0) })}
-                  />
-                  <span className={(Number(preset.repeatEveryMinutes) || 0) > 0 ? "text-xs font-semibold" : "text-xs font-semibold text-muted-foreground opacity-60"}>
-                    minutos{(Number(preset.repeatEveryMinutes) || 0) > 0 ? " (só esta, separada do anúncio automático)" : " (desmarcado: não repete)"}
-                  </span>
-                  <Input type="time" className="h-8 w-28" value={preset.time} onChange={(e) => updatePreset(preset.id, { time: e.target.value, daily: true })} />
+                  <Input className="h-8 min-w-52 flex-1 font-bold" value={preset.title} onChange={(e) => updatePreset(preset.id, { title: e.target.value })} />
+                  {preset.daily && preset.time && <span className="rounded-full bg-sky-500/15 px-2 py-1 text-xs font-bold text-sky-400"><Clock3 className="mr-1 inline h-3.5 w-3.5" />{rotuloDias(preset)} · {horariosDoPreset(preset).join(" · ")}</span>}
+                  {(preset.auto ?? preset.id !== "fechamento") && <span className="rounded-full bg-violet-500/15 px-2 py-1 text-xs font-bold text-violet-400">Anúncio automático</span>}
+                  {(Number(preset.repeatEveryMinutes) || 0) > 0 && <span className="rounded-full bg-emerald-500/15 px-2 py-1 text-xs font-bold text-emerald-400">Repete sozinha · {preset.repeatEveryMinutes} min</span>}
+                  <Button size="sm" variant="outline" disabled={!preset.text.trim()} onClick={() => previewPreset(preset)}><Headphones /> Ouvir antes</Button>
+                  <Button size="sm" variant="accent" onClick={() => speakPresetRouted(preset)}><Play /> Falar agora</Button>
                   <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfig((c) => ({
                       ...c,
                       presets: c.presets.filter((p) => p.id !== preset.id),
@@ -1009,59 +1003,98 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                     <Trash2 /> Apagar
                   </Button>
                 </div>
-                <div className="flex flex-wrap items-center gap-1 text-xs font-semibold">
-                  <span className="text-muted-foreground">Dias:</span>
-                  {DIAS_SEMANA.map(({ dia, curto }) => {
-                    const marcado = tocaNoDia(preset, dia);
-                    return (
-                      <button
-                        key={dia}
-                        type="button"
-                        aria-pressed={marcado}
-                        className={marcado
-                          ? "rounded-full bg-primary px-2 py-0.5 font-bold text-primary-foreground"
-                          : "rounded-full border border-border px-2 py-0.5 text-muted-foreground"}
-                        onClick={() => {
-                          const atuais = Array.isArray(preset.days) ? preset.days : [0, 1, 2, 3, 4, 5, 6];
-                          const days = marcado ? atuais.filter((d) => d !== dia) : [...atuais, dia].sort();
-                          updatePreset(preset.id, { days });
-                        }}
-                      >
-                        {curto}
-                      </button>
-                    );
-                  })}
-                  <span className="text-muted-foreground">
-                    {preset.daily && preset.time
-                      ? horariosDoPreset(preset).length > 1
-                        ? `Toca ${rotuloDias(preset)} às ${horariosDoPreset(preset)[0]} e repete às ${horariosDoPreset(preset).slice(1).join(" e ")}.`
-                        : `Toca ${rotuloDias(preset)} às ${preset.time}.`
-                      : `Dias marcados: ${rotuloDias(preset)}.`}
-                  </span>
+                <div className="grid gap-2 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,1fr)]">
+                  <label className="grid content-start gap-1 text-xs font-bold text-muted-foreground">
+                    Frase que a voz fala
+                    <textarea className="min-h-20 rounded border border-border bg-background p-2 text-sm font-normal text-foreground" value={preset.text} onChange={(e) => updatePreset(preset.id, { text: e.target.value })} />
+                  </label>
+                  <div className="grid content-start gap-2 rounded-lg border border-border/70 bg-background/50 p-2">
+                    <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">Programação</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="flex items-center gap-1 text-xs font-semibold">
+                        <input type="checkbox" checked={preset.daily} onChange={(e) => updatePreset(preset.id, { daily: e.target.checked })} />
+                        Horário fixo às
+                      </label>
+                      <Input type="time" className="h-8 w-28" value={preset.time} onChange={(e) => updatePreset(preset.id, { time: e.target.value, daily: true })} />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 text-xs font-semibold">
+                      <span className="text-muted-foreground">Dias:</span>
+                      {DIAS_SEMANA.map(({ dia, curto }) => {
+                        const marcado = tocaNoDia(preset, dia);
+                        return (
+                          <button
+                            key={dia}
+                            type="button"
+                            aria-pressed={marcado}
+                            className={marcado
+                              ? "rounded-full bg-primary px-2 py-0.5 font-bold text-primary-foreground"
+                              : "rounded-full border border-border px-2 py-0.5 text-muted-foreground"}
+                            onClick={() => {
+                              const atuais = Array.isArray(preset.days) ? preset.days : [0, 1, 2, 3, 4, 5, 6];
+                              const days = marcado ? atuais.filter((d) => d !== dia) : [...atuais, dia].sort();
+                              updatePreset(preset.id, { days });
+                            }}
+                          >
+                            {curto}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-xs font-semibold text-muted-foreground">
+                      {preset.daily && preset.time
+                        ? horariosDoPreset(preset).length > 1
+                          ? `Toca ${rotuloDias(preset)} às ${horariosDoPreset(preset)[0]} e repete às ${horariosDoPreset(preset).slice(1).join(" e ")}.`
+                          : `Toca ${rotuloDias(preset)} às ${preset.time}.`
+                        : `Sem horário fixo ligado. Dias marcados: ${rotuloDias(preset)}.`}
+                    </p>
+                    <label className="flex items-center gap-1 text-xs font-semibold">
+                      <input type="checkbox" checked={preset.auto ?? preset.id !== "fechamento"} onChange={(e) => updatePreset(preset.id, { auto: e.target.checked })} />
+                      No anúncio automático geral
+                    </label>
+                    <label className="flex items-center gap-1 text-xs font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={(preset.repeatAfterMinutes ?? []).includes(5) && (preset.repeatAfterMinutes ?? []).includes(10)}
+                        onChange={(e) => updatePreset(preset.id, { repeatAfterMinutes: e.target.checked ? [5, 10] : [] })}
+                      />
+                      Repetir de 5 em 5 minutos (2 vezes)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="flex items-center gap-1 text-xs font-semibold">
+                        <input
+                          type="checkbox"
+                          checked={(Number(preset.repeatEveryMinutes) || 0) > 0}
+                          onChange={(e) => {
+                            // Ligar de novo recomeça a contagem daqui a X minutos.
+                            try { localStorage.setItem(`alt-gym-messages-repeat-${preset.id}`, String(Date.now())); } catch { /* ignore */ }
+                            updatePreset(preset.id, { repeatEveryMinutes: e.target.checked ? (Number(preset.repeatEveryMinutes) || 20) : 0 });
+                          }}
+                        />
+                        Repetir esta sozinha a cada
+                      </label>
+                      <Input
+                        type="number" min={1} step={1} className="h-8 w-16 disabled:opacity-40"
+                        disabled={(Number(preset.repeatEveryMinutes) || 0) <= 0}
+                        value={Number(preset.repeatEveryMinutes) || 20}
+                        onChange={(e) => updatePreset(preset.id, { repeatEveryMinutes: Math.max(0, Number(e.target.value) || 0) })}
+                      />
+                      <span className={(Number(preset.repeatEveryMinutes) || 0) > 0 ? "text-xs font-semibold" : "text-xs font-semibold text-muted-foreground opacity-60"}>
+                        minutos{(Number(preset.repeatEveryMinutes) || 0) > 0 ? " (só esta)" : " (desmarcado: não repete)"}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <textarea className="min-h-16 rounded border border-border bg-background p-2 text-sm" value={preset.text} onChange={(e) => updatePreset(preset.id, { text: e.target.value })} />
-              </div>
-            ))}
-            <Button size="sm" variant="outline" className="w-fit" onClick={() => setConfig((c) => ({ ...c, presets: [...c.presets, { id: String(Date.now()), title: "Nova mensagem", text: "", time: "", daily: false }] }))}>
-              <Plus /> Nova mensagem pronta
-            </Button>
-          </div>
+              </article>
+              ))}
+            </section>
+            );
+          })}
+          <Button size="sm" variant="outline" className="w-fit" onClick={() => setConfig((c) => ({ ...c, presets: [...c.presets, { id: String(Date.now()), title: "Nova mensagem", text: "", time: "", daily: false }] }))}>
+            <Plus /> Nova mensagem pronta
+          </Button>
 
-          <div className="flex flex-wrap items-center gap-3 rounded border border-border p-2 text-sm">
-            <label className="flex items-center gap-1 font-semibold">
-              <input type="checkbox" checked={config.autoEnabled} onChange={(e) => { lastAutoAt.current = Date.now(); localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
-              Anúncio automático a cada
-            </label>
-            <Input type="number" min={5} step={5} className="h-8 w-20" value={config.intervalMinutes} onChange={(e) => setConfig((c) => ({ ...c, intervalMinutes: Number(e.target.value) || 60 }))} />
-            <span>minutos</span>
-            <label className="flex items-center gap-1 font-semibold">
-              <input type="checkbox" checked={config.randomMode} onChange={(e) => setConfig((c) => ({ ...c, randomMode: e.target.checked }))} />
-              Mensagens aleatórias
-            </label>
-            <span className="text-xs text-muted-foreground">Este é o intervalo do anúncio automático: de {config.intervalMinutes} em {config.intervalMinutes} minutos, fala as mensagens marcadas “No anúncio automático” aqui em cima. É separado do “Repetir esta sozinha” de cada mensagem (ex.: o Natal, marcado de 20 em 20). Aleatórias sorteia uma delas; desmarcado, fala na ordem. Deixe o ALT aberto no computador da recepção.</span>
-          </div>
-
-          <div className="grid gap-1 rounded border border-border p-2">
+          <div className="grid gap-2 lg:grid-cols-2">
+          <div className="grid content-start gap-1 rounded-lg border border-sky-400/50 bg-sky-400/5 p-2.5">
             <p className="text-sm font-bold">Mensagem avulsa agora</p>
             <textarea className="min-h-14 rounded border border-border bg-background p-2 text-sm" value={customText} onChange={(e) => setCustomText(e.target.value)} placeholder="Escreva o aviso que a voz vai falar para todos..." />
             <div className="flex flex-wrap gap-2">
@@ -1074,7 +1107,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             </div>
           </div>
 
-          <div className="grid gap-1 rounded border border-primary/40 p-2">
+          <div className="grid content-start gap-1 rounded-lg border border-pink-400/50 bg-pink-400/5 p-2.5">
             <p className="flex items-center gap-2 text-sm font-bold"><Cake className="h-4 w-4 text-primary" /> Feliz aniversário</p>
             {birthdays.length ? (
               <div className="flex flex-wrap gap-2">
@@ -1098,6 +1131,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                 <Play /> Falar feliz aniversário na academia
               </Button>
             </div>
+          </div>
           </div>
         </div>
       )}

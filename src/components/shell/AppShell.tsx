@@ -234,7 +234,7 @@ export function AppShell() {
 
       {/* Sempre montado (oculto quando fechado) para os horários fixos e o
           anúncio automático continuarem funcionando com o painel fechado. */}
-      <div className={showMessages ? "fixed inset-0 z-50 overflow-auto bg-black/60 p-4" : "hidden"}>
+      <div className={showMessages ? "fixed inset-0 z-50 overflow-auto bg-black/60 p-4" : "hidden"} onClick={(e) => { if (e.target === e.currentTarget) setShowMessages(false); }}>
         <div className="mx-auto max-w-4xl">
           <GymMessages defaultOpen onClose={() => setShowMessages(false)} />
         </div>
