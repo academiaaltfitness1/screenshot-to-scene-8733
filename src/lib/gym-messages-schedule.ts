@@ -24,6 +24,8 @@ export type ScheduledPreset = {
   days?: number[];
   /** Repete a mesma mensagem estes minutos depois do horário (ex.: [5, 10]). */
   repeatAfterMinutes?: number[];
+  /** Repete sozinha a cada X minutos (ex.: Natal a cada 20). 0/ausente = desligado. */
+  repeatEveryMinutes?: number;
 };
 
 export const DIAS_SEMANA = [
@@ -92,4 +94,14 @@ export function rotuloDias(preset: ScheduledPreset): string {
   const nomes = DIAS_SEMANA.filter((d) => preset.days!.includes(d.dia)).map((d) => d.nome);
   if (nomes.join(",") === "segunda,terça,quarta,quinta,sexta") return "segunda a sexta";
   return nomes.join(", ");
+}
+
+/** Repetição própria da mensagem (ex.: Natal a cada 20 minutos, separado
+ *  do anúncio automático de 15 em 15 das outras): devida quando já passou
+ *  o intervalo desde a última vez que ela falou. Sem registro anterior,
+ *  não fala na abertura — a contagem começa quando o ALT abre. */
+export function repeticaoDevida(preset: ScheduledPreset, ultimaVezMs: number, agoraMs: number): boolean {
+  const minutos = Number(preset.repeatEveryMinutes) || 0;
+  if (minutos <= 0 || !ultimaVezMs) return false;
+  return agoraMs - ultimaVezMs >= Math.max(1, minutos) * 60_000;
 }

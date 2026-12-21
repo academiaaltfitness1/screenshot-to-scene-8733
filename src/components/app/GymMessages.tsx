@@ -7,8 +7,8 @@ import { synthesizeSpeech } from "@/lib/tts.functions";
 import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
-import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio, encerramentoSemanaAudio, encerramentoSabadoAudio } from "@/assets/vozes";
-import { DIAS_SEMANA, estaNaHora, horariosDoPreset, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
+import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio, encerramentoSemanaAudio, encerramentoSabadoAudio, natalAudio } from "@/assets/vozes";
+import { DIAS_SEMANA, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentGain: GainNode | null = null;
@@ -111,6 +111,8 @@ const VOZ1_GRAVADA: Record<string, string> = {
   // Crianças na sala de musculação: gravação da voz 1, igual às outras.
   "criancas-musculacao": criancasAudio,
   // Encerramento do expediente: gravação da voz 1, igual às outras prontas.
+  // Natal 2026: gravação da voz 1, igual às outras prontas.
+  "natal-2026": natalAudio,
   encerramento: encerramentoSemanaAudio,
   "encerramento-sabado": encerramentoSabadoAudio,
 };
@@ -168,6 +170,9 @@ type Preset = {
   days?: number[];
   /** Repete a mesma mensagem estes minutos depois do horário (fechamento: [5, 10]). */
   repeatAfterMinutes?: number[];
+  /** Repete sozinha a cada X minutos (Natal: 20). 0/ausente = desligado;
+   *  Ademar desmarca ou muda os minutos na tela e fica guardado. */
+  repeatEveryMinutes?: number;
 };
 type Config = {
   presets: Preset[];
@@ -175,6 +180,8 @@ type Config = {
   intervalMinutes: number;
   randomMode: boolean;
   birthdayText: string;
+  /** Mensagens padrão que Ademar apagou: não voltam sozinhas ao reabrir. */
+  removedPresetIds?: string[];
   volume: number;
   customText?: string;
 };
@@ -274,11 +281,24 @@ const DEFAULTS: Config = {
       // automático se ele marcar a caixinha.
       auto: false,
     },
+    {
+      id: "natal-2026",
+      title: "Natal — dias e horários",
+      text: "Atenção alunos aos dias e horários da semana do Natal. A ALT FITNESS nos dias 21, 22 e 23 de dezembro aberto normalmente. Dias 24, 25 e 26 de dezembro fechado. A semana é curta, bora treinar!",
+      time: "",
+      daily: false,
+      // Fora do anúncio automático das outras (15 em 15): repete sozinha
+      // a cada 20 minutos, como Ademar pediu. Desmarcar "Repetir a cada"
+      // desconfigura e Apagar tira de vez, sem voltar sozinha.
+      auto: false,
+      repeatEveryMinutes: 20,
+    },
   ],
   autoEnabled: false,
   volume: 400,
   intervalMinutes: 60,
   randomMode: true,
+  removedPresetIds: [],
   birthdayText:
     "Hoje é um dia especial aqui na álti fitness! Parabéns, {nome}! Que o seu novo ano venha com muita saúde, força e conquistas. A equipe álti fitness deseja um feliz aniversário!",
 };
@@ -295,7 +315,10 @@ const STORAGE_KEY = "alt-gym-messages-v1";
  */
 function mergeConfig(parsed: Partial<Config> | null | undefined): Config {
   if (!parsed || !Array.isArray(parsed.presets)) return DEFAULTS;
-  const presets = parsed.presets.map((preset) => {
+  const removedPresetIds = Array.isArray(parsed.removedPresetIds)
+    ? parsed.removedPresetIds.filter((id) => typeof id === "string")
+    : [];
+  const presets = parsed.presets.filter((preset) => !removedPresetIds.includes(preset.id)).map((preset) => {
     // Fechamento que já estava salvo ganha as repetições de 5 em 5
     // minutos sem perder texto, horário, dias nem marcações. Se Ademar
     // desmarcar a caixinha, fica [] guardado e não volta sozinho.
@@ -313,8 +336,15 @@ function mergeConfig(parsed: Partial<Config> | null | undefined): Config {
       auto: comRepeticao.auto ?? false,
     };
   });
-  for (const d of DEFAULTS.presets) if (!presets.some((x) => x.id === d.id)) presets.push(d);
-  return { ...DEFAULTS, ...parsed, presets: presets.length ? presets : DEFAULTS.presets };
+  for (const d of DEFAULTS.presets) {
+    if (!removedPresetIds.includes(d.id) && !presets.some((x) => x.id === d.id)) presets.push(d);
+  }
+  return {
+    ...DEFAULTS,
+    ...parsed,
+    removedPresetIds,
+    presets: presets.length ? presets : DEFAULTS.presets.filter((d) => !removedPresetIds.includes(d.id)),
+  };
 }
 
 function loadConfig(): Config {
@@ -753,6 +783,27 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         speakPreset(due);
         return;
       }
+      // Repetição própria (Natal a cada 20 minutos): separada do anúncio
+      // automático das outras mensagens. A contagem de cada uma fica no
+      // navegador da recepção; sem registro, começa a contar agora e a
+      // primeira fala sai depois do intervalo. Desmarcar na tela desliga.
+      for (const preset of config.presets) {
+        const minutos = Number(preset.repeatEveryMinutes) || 0;
+        if (minutos <= 0 || !preset.text.trim()) continue;
+        const chave = `alt-gym-messages-repeat-${preset.id}`;
+        const ultima = Number(localStorage.getItem(chave) || 0);
+        if (!ultima) {
+          try { localStorage.setItem(chave, String(Date.now())); } catch { /* ignore */ }
+          continue;
+        }
+        if (repeticaoDevida(preset, ultima, Date.now())) {
+          try { localStorage.setItem(chave, String(Date.now())); } catch { /* ignore */ }
+          lastAutoAt.current = Date.now();
+          try { localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); } catch { /* ignore */ }
+          speakPreset(preset);
+          return;
+        }
+      }
       // Sem duplicadas: mesma mensagem cadastrada duas vezes (mesmo id ou
       // mesmo texto) entra uma vez só no sorteio/ordem.
       const seen = new Set<string>();
@@ -921,8 +972,33 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                     />
                     Repetir de 5 em 5 minutos (2 vezes)
                   </label>
+                  <label className="flex items-center gap-1 text-xs font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={(Number(preset.repeatEveryMinutes) || 0) > 0}
+                      onChange={(e) => {
+                        // Ligar de novo recomeça a contagem daqui a X minutos.
+                        try { localStorage.setItem(`alt-gym-messages-repeat-${preset.id}`, String(Date.now())); } catch { /* ignore */ }
+                        updatePreset(preset.id, { repeatEveryMinutes: e.target.checked ? (Number(preset.repeatEveryMinutes) || 20) : 0 });
+                      }}
+                    />
+                    Repetir a cada
+                  </label>
+                  <Input
+                    type="number" min={1} step={1} className="h-8 w-16"
+                    value={Number(preset.repeatEveryMinutes) || 20}
+                    onChange={(e) => updatePreset(preset.id, { repeatEveryMinutes: Math.max(0, Number(e.target.value) || 0) })}
+                  />
+                  <span className="text-xs font-semibold">minutos</span>
                   <Input type="time" className="h-8 w-28" value={preset.time} onChange={(e) => updatePreset(preset.id, { time: e.target.value, daily: true })} />
-                  <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfig((c) => ({ ...c, presets: c.presets.filter((p) => p.id !== preset.id) }))}>
+                  <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfig((c) => ({
+                      ...c,
+                      presets: c.presets.filter((p) => p.id !== preset.id),
+                      // Apagou uma pronta padrão: fica apagada, não volta sozinha.
+                      removedPresetIds: DEFAULTS.presets.some((d) => d.id === preset.id)
+                        ? [...new Set([...(c.removedPresetIds ?? []), preset.id])]
+                        : c.removedPresetIds,
+                    }))}>
                     <Trash2 /> Apagar
                   </Button>
                 </div>

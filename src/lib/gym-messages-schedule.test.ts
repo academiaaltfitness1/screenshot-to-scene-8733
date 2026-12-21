@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { estaNaHora, horariosDoPreset, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
+import { estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
 
 // 19/12/2026 é sábado, 20/12 domingo, 21/12 segunda (conferido no calendário).
 const bomDiaSemana = { daily: true, time: "06:30", days: [1, 2, 3, 4, 5] };
@@ -70,5 +70,14 @@ describe("mensagens por dia da semana", () => {
     expect(rotuloDias(bomDiaSemana)).toBe("segunda a sexta");
     expect(rotuloDias(fechamentoSabado)).toBe("sábado");
     expect(rotuloDias({ daily: true, time: "10:00" })).toBe("todo dia");
+  });
+
+  test("Natal a cada 20 minutos, separado do automático de 15", () => {
+    const natal = { daily: false, time: "", repeatEveryMinutes: 20 };
+    const t0 = new Date(2026, 11, 21, 9, 0).getTime();
+    expect(repeticaoDevida(natal, 0, t0)).toBe(false);
+    expect(repeticaoDevida(natal, t0, t0 + 15 * 60_000)).toBe(false);
+    expect(repeticaoDevida(natal, t0, t0 + 20 * 60_000)).toBe(true);
+    expect(repeticaoDevida({ ...natal, repeatEveryMinutes: 0 }, t0, t0 + 60 * 60_000)).toBe(false);
   });
 });
