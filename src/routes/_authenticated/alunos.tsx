@@ -743,6 +743,26 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
     return filled;
   }
 
+  // Endereço ditado lendo a ficha: fechou a frase do bairro, o campo
+  // atual já vira Cidade (depois UF, CEP, referência). Sem isso, ele
+  // falava a cidade sem repetir o rótulo e ela caía dentro do bairro,
+  // perdendo a sequência. Só na frase final (a parcial repetida não
+  // avança duas vezes) e só nas partes de texto: CEP continua no CEP
+  // para os pedaços pausados juntarem, e falar o nome de qualquer
+  // campo continua indo direto nele.
+  const effectiveAddressPart = (draft: VoiceStudentDraft): VoiceAddressPart | undefined =>
+    (["zip", "state", "city", "district", "number", "street"] as VoiceAddressPart[])
+      .find((part) => draft[part]);
+
+  function advanceVoiceAddress(part?: VoiceAddressPart) {
+    if (!part || part === "zip") return;
+    const next = nextVoiceStudentField({ field: "address", part }, 1);
+    focusVoiceField(next.field, next.part, false);
+    voiceStatus(
+      `${voiceFieldLabel("address", part)} escrito. Campo ${voiceFieldLabel(next.field, next.part)} — pode falar.`,
+    );
+  }
+
   function clearVoiceField(field: VoiceStudentField, part?: VoiceAddressPart) {
     // Apaga SÓ o campo falado ("apaga o e-mail" não toca em mais nada;
     // "apaga o número" não apaga o endereço inteiro), já nas refs, para
@@ -1008,7 +1028,12 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       // Depois da troca de campo, pausa e pedaço novo continuam a sequência.
       restartChunkRef.current = null;
       interimChunkRef.current = null;
-      if (!interim) {
+      if (!interim && last.field === "address" && last.value) {
+        // Bairro fechado já cai na Cidade; cidade fechada cai na UF.
+        advanceVoiceAddress(
+          effectiveAddressPart(voiceValueForField(last.field, last.value, last.part)) ?? last.part,
+        );
+      } else if (!interim) {
         voiceStatus(`${voiceFieldLabel(last.field, last.part)}${last.value ? " escrito" : ""}. Fale o próximo campo, ou diga “salva”.`);
       }
       return;
@@ -1041,7 +1066,9 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
       } else if (Object.keys(draft).length) {
         applyVoiceDraft(draft);
       }
-      if (!interim) {
+      if (!interim && focus.field === "address" && Object.keys(draft).length) {
+        advanceVoiceAddress(effectiveAddressPart(draft) ?? focus.part);
+      } else if (!interim) {
         voiceStatus(`${voiceFieldLabel(focus.field, focus.part)} escrito. Continue falando ou chame o próximo campo.`);
         if (focus.field === "name") explicitFieldRef.current = false;
       }
@@ -1104,8 +1131,11 @@ function StudentDialog({ student, onClose, onEnroll, onWorkout }: { student: Par
     if (field === "email" && applyVoiceEmailChunk(text, interim)) return;
     const valueDraft = voiceValueForField(field, text, voicePartRef.current);
     if (Object.keys(valueDraft).length) {
+      const partBefore = voicePartRef.current;
       applyVoiceDraft(valueDraft);
-      if (!interim) {
+      if (!interim && field === "address") {
+        advanceVoiceAddress(effectiveAddressPart(valueDraft) ?? partBefore);
+      } else if (!interim) {
         voiceStatus(`${voiceFieldLabel(field, voicePartRef.current)} escrito. Fale o próximo campo, ou diga “salva”.`);
         if (field === "name") explicitFieldRef.current = false;
       }

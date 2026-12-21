@@ -35,6 +35,8 @@ export function VoiceAgentButton({
   const [heard, setHeard] = useState("");
   const recognitionRef = useRef<any>(null);
   const wantListeningRef = useRef(false);
+  const restartAttemptsRef = useRef(0);
+  const restartTimerRef = useRef<number | null>(null);
   const onFinalRef = useRef(onFinal);
   onFinalRef.current = onFinal;
   const onInterimRef = useRef(onInterim);
@@ -62,12 +64,17 @@ export function VoiceAgentButton({
     rec.continuous = true;
     rec.interimResults = true;
     rec.onresult = (event: any) => {
+      restartAttemptsRef.current = 0;
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
         const text = result[0]?.transcript ?? "";
         setHeard(text);
-        if (result.isFinal && text.trim()) onFinalRef.current(text.trim());
-        else if (text.trim()) onInterimRef.current?.(text.trim());
+        // Erro ao tratar uma frase não pode matar o ouvinte: a próxima
+        // fala continua entrando normalmente.
+        try {
+          if (result.isFinal && text.trim()) onFinalRef.current(text.trim());
+          else if (text.trim()) onInterimRef.current?.(text.trim());
+        } catch { /* segue ouvindo */ }
       }
     };
     rec.onerror = (event: any) => {
@@ -86,16 +93,37 @@ export function VoiceAgentButton({
       }
       // "no-speech"/"aborted"/"network" numa pausa: o onend religa sozinho.
     };
+    rec.onstart = () => {
+      restartAttemptsRef.current = 0;
+      setListening(true);
+    };
     rec.onend = () => {
-      if (wantListeningRef.current) {
-        // Pausa na fala não encerra o ditado: religa e continua ouvindo.
-        window.setTimeout(() => {
-          if (!wantListeningRef.current) return;
-          try { rec.start(); } catch { /* já ouvindo */ }
-        }, 250);
-      } else {
+      if (!wantListeningRef.current) {
         setListening(false);
+        return;
       }
+      // Pausa na fala não encerra o ditado: religa e continua ouvindo.
+      // Se o Chrome recusar religar na primeira tentativa (reconhecimento
+      // ainda fechando), tenta de novo algumas vezes em vez de morrer
+      // calado com o botão ainda vermelho — era o "não ativou mais".
+      const attempt = () => {
+        if (!wantListeningRef.current) return;
+        try {
+          rec.start();
+        } catch {
+          restartAttemptsRef.current += 1;
+          if (restartAttemptsRef.current <= 12) {
+            restartTimerRef.current = window.setTimeout(attempt, 300);
+          } else {
+            wantListeningRef.current = false;
+            setListening(false);
+            const message = "A voz parou de ouvir. Toque em Falar de novo para continuar.";
+            onErrorRef.current?.(message);
+            toast.error(message);
+          }
+        }
+      };
+      restartTimerRef.current = window.setTimeout(attempt, 250);
     };
     recognitionRef.current = rec;
     wantListeningRef.current = true;
@@ -115,6 +143,8 @@ export function VoiceAgentButton({
 
   function stop() {
     wantListeningRef.current = false;
+    if (restartTimerRef.current != null) window.clearTimeout(restartTimerRef.current);
+    restartTimerRef.current = null;
     try { recognitionRef.current?.stop(); } catch { /* já parado */ }
     setListening(false);
   }

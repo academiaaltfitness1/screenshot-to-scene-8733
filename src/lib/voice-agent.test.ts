@@ -356,6 +356,45 @@ describe("e-mail soletrado em pedaços e endereço campo a campo", () => {
     expect(parseVoiceFieldFocus("ponto de referência")).toMatchObject({ field: "reference" });
   });
 
+  it("número falado junto no fim da rua separa para o campo Número", () => {
+    // Ele lê a ficha e fala rua e número de uma vez, sem dizer "número".
+    const digitado = parseVoiceStudentRegistration("endereço rua das Flores dois três meia");
+    expect(digitado.street).toBe("Rua das Flores");
+    expect(digitado.number).toBe("236");
+    const extenso = parseVoiceStudentRegistration("rua das Flores duzentos e trinta e seis");
+    expect(extenso.street).toBe("Rua das Flores");
+    expect(extenso.number).toBe("236");
+    const algarismo = parseVoiceStudentRegistration("avenida Paulista 1000");
+    expect(algarismo.street).toBe("Avenida Paulista");
+    expect(algarismo.number).toBe("1000");
+    // Nome de rua com número no meio não é tocado.
+    const nomeComNumero = parseVoiceStudentRegistration("rua Quinze de Novembro");
+    expect(nomeComNumero.street).toBe("Rua Quinze de Novembro");
+    expect(nomeComNumero.number).toBeUndefined();
+    // Dizer "número" em seguida continua mandando.
+    const rotulado = parseVoiceStudentRegistration("rua das Flores, número cento e vinte e três");
+    expect(rotulado.street).toBe("Rua das Flores");
+    expect(rotulado.number).toBe("123");
+  });
+
+  it("sequência do endereço: bairro, cidade, UF, CEP e referência", () => {
+    expect(parseVoiceStudentRegistration("bairro Centro").district).toBe("Centro");
+    expect(parseVoiceStudentRegistration("cidade Mogi das Cruzes").city).toBe("Mogi das Cruzes");
+    expect(voiceValueForField("address", "Mogi das Cruzes", "city").city).toBe("Mogi das Cruzes");
+    expect(voiceValueForField("address", "São Paulo", "state").state).toBe("SP");
+    expect(voiceValueForField("address", "zero oito meia sete", "zip").zip).toBe("0867");
+    expect(parseVoiceStudentRegistration("ponto de referência perto do mercado").reference)
+      .toBe("Perto do Mercado");
+    // Depois do bairro fechado, o próximo da sequência é a cidade.
+    expect(nextVoiceStudentField({ field: "address", part: "district" }, 1))
+      .toEqual({ field: "address", part: "city" });
+    expect(nextVoiceStudentField({ field: "address", part: "city" }, 1))
+      .toEqual({ field: "address", part: "state" });
+    expect(nextVoiceStudentField({ field: "address", part: "state" }, 1))
+      .toEqual({ field: "address", part: "zip" });
+    expect(nextVoiceStudentField({ field: "address", part: "zip" }, 1).field).toBe("reference");
+  });
+
   it("CEP pausado com meia junta os pedaços", () => {
     expect(spokenDigits("zero oitocentos")).toBe("0800");
     expect(spokenDigits("zero oito meia sete")).toBe("0867");

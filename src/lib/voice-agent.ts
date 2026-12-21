@@ -433,6 +433,55 @@ export function composeVoiceAddress(parts: Pick<VoiceStudentDraft, "street" | "n
   return address;
 }
 
+/** Número falado junto no fim da rua, sem dizer "número": ele lê a ficha
+ *  e fala "rua ... dois três meia" de uma vez. O número sai da rua e vai
+ *  para o campo Número ("dois três meia" = 236, "duzentos e trinta e
+ *  seis" = 236, "123" = 123). Nome de rua com número no meio ("rua Quinze
+ *  de Novembro", "rua 7 de Setembro") não é tocado: só o fim separa, e
+ *  uma palavra só no fim ("rua Projetada Um") continua nome da rua. */
+export function splitStreetNumber(street: string): { street: string; number?: string } {
+  const words = street.trim().split(/\s+/).filter(Boolean);
+  if (words.length < 3) return { street };
+  const plain = words.map((w) => stripAccents(w.toLowerCase()).replace(/[^a-z0-9]/g, ""));
+  const numeric = plain[plain.length - 1].match(/^(\d+[a-z]?)$/);
+  if (numeric && /[a-z]/.test(plain.slice(0, -1).join(""))) {
+    return { street: words.slice(0, -1).join(" "), number: numeric[1] };
+  }
+  // Dígito a dígito no fim: "dois três meia", "um dois três".
+  let start = plain.length;
+  while (start > 0) {
+    const digit = DIGIT_WORDS[plain[start - 1]];
+    if (digit == null || digit.length !== 1) break;
+    start -= 1;
+  }
+  if (plain.length - start >= 2 && start >= 2) {
+    return {
+      street: words.slice(0, start).join(" "),
+      number: spokenDigits(plain.slice(start).join(" ")),
+    };
+  }
+  // Por extenso no fim: "duzentos e trinta e seis", "vinte e três", "mil e cem".
+  start = plain.length;
+  let numberWords = 0;
+  while (start > 0) {
+    const token = plain[start - 1];
+    if (CARDINALS[token] != null || token === "mil") {
+      numberWords += 1;
+      start -= 1;
+    } else if (token === "e" && numberWords > 0 && start >= 2 &&
+      (CARDINALS[plain[start - 2]] != null || plain[start - 2] === "mil")) {
+      start -= 1;
+    } else break;
+  }
+  if (numberWords >= 2 && start >= 2) {
+    const value = spokenNumber(plain.slice(start).join(" "));
+    if (value != null && value > 0) {
+      return { street: words.slice(0, start).join(" "), number: String(value) };
+    }
+  }
+  return { street };
+}
+
 export function parseVoiceStudentRegistration(raw: string): VoiceStudentDraft {
   const text = raw.replace(/\s+/g, " ").trim();
   if (!text) return {};
@@ -514,7 +563,14 @@ export function parseVoiceStudentRegistration(raw: string): VoiceStudentDraft {
   const reference = values.get("reference");
   if (reference) draft.reference = titleCase(reference);
 
-  if (street) draft.street = titleCase(street);
+  if (street) {
+    // "rua ... dois três meia" sem dizer "número": separa para o campo
+    // Número em vez de deixar os dígitos escritos dentro da rua. Se ele
+    // disser "número ..." em seguida, o rótulo manda e sobrescreve igual.
+    const split = number ? { street } : splitStreetNumber(street);
+    draft.street = titleCase(split.street);
+    if (split.number) draft.number = split.number;
+  }
   if (number) {
     // "número cento e vinte e três" é 123, "mil cento e setenta e um" é
     // 1171; dígito a dígito ("um dois três") continua 123 pelo outro caminho.
@@ -523,8 +579,8 @@ export function parseVoiceStudentRegistration(raw: string): VoiceStudentDraft {
       : null;
     draft.number = byExtenso != null ? String(byExtenso) : spokenDigits(number) || number;
   }
-  if (district) draft.district = titleCase(district);
-  if (city) draft.city = titleCase(city);
+  if (district) draft.district = titleCase(district.replace(/^(?:de|do|da)\s+/i, ""));
+  if (city) draft.city = titleCase(city.replace(/^(?:de|do|da)\s+/i, ""));
   if (state) draft.state = spokenState(state);
   if (zip) draft.zip = spokenDigits(zip).replace(/\D/g, "").slice(0, 8);
   const address = composeVoiceAddress(draft);
