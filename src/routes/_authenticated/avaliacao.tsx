@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Plus, Trash2 } from "lucide-react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -17,6 +17,12 @@ import { useStaff } from "@/hooks/use-staff";
 import { fmtDate, errMsg } from "@/lib/format";
 import { todayISO } from "@/lib/access";
 import { bmi, bmiLabel } from "@/lib/bmi";
+import {
+  BODYMOVE_SKINFOLDS, ageFromBirthDate, bodyComposition, bodyFatParameter, bodyMoveMarker,
+  cleanAssessmentNotes, parseBodyMoveNote, parseNeckCm, parsePollockNote, pollock7,
+  pollockFromMedians, skinfoldMedians, type PollockSex, type SkinfoldMeasures,
+} from "@/lib/pollock";
+import { AssessmentVoiceButton, BodyCompositionPanel, BodyMoveFields, handleAssessmentEnter } from "@/components/app/BodyMoveFields";
 
 export const Route = createFileRoute("/_authenticated/avaliacao")({
   head: () => ({
@@ -33,7 +39,7 @@ export const Route = createFileRoute("/_authenticated/avaliacao")({
 type Assessment = Tables<"assessments">;
 const MEASURES: [keyof Assessment, string][] = [
   ["weight", "Peso corporal (kg)"],
-  ["height", "Altura (m)"],
+  ["height", "Altura (cm)"],
   ["body_fat", "% Gordura"],
   ["muscle_mass", "Massa magra — ossos, músculos e vísceras (kg)"],
   ["chest", "Tórax (cm)"],
@@ -162,15 +168,75 @@ function AvaliacaoPage() {
 function AssessmentDialog({ a, onClose }: { a: Partial<Assessment>; onClose: () => void }) {
   const qc = useQueryClient();
   const { staff } = useStaff();
-  const [f, setF] = useState<Record<string, unknown>>(a);
-  const i = bmi(Number(f["weight"]) || null, Number(String(f["height"] ?? "").replace(",", ".")) || null);
+  // Mesma avaliação BodyMove da aba dentro do cadastro do aluno e do
+  // professor: antropometria, dobras 1ª/2ª/3ª com mediana, composição com
+  // gráfico, Enter campo a campo e botão de voz. Esta tela do menu tinha
+  // ficado com o formulário antigo (21/12/2026: publicado e Ctrl+F5, mas
+  // sem Enter e sem voz para o Ademar).
+  const bmInicial = parseBodyMoveNote(a.notes);
+  const pollockInicial = parsePollockNote(a.notes);
+  const [f, setF] = useState<Record<string, unknown>>({ ...a, notes: cleanAssessmentNotes(a.notes) });
+  const [extra, setExtra] = useState<Record<string, string>>({
+    pescoco: parseNeckCm(a.notes) ? String(parseNeckCm(a.notes)) : "",
+    ombro: bmInicial?.ombro ? String(bmInicial.ombro) : "",
+    forearm_right: bmInicial?.antebracoDireito ? String(bmInicial.antebracoDireito) : "",
+    forearm_left: bmInicial?.antebracoEsquerdo ? String(bmInicial.antebracoEsquerdo) : "",
+    calf_right: bmInicial?.panturrilhaDireita ? String(bmInicial.panturrilhaDireita) : "",
+    calf_left: bmInicial?.panturrilhaEsquerda ? String(bmInicial.panturrilhaEsquerda) : "",
+    padrao: ["Pollock", "McArdle", "Lohman"].includes(bmInicial?.padrao ?? "") ? (bmInicial!.padrao) : bmInicial ? "Outro" : "Pollock",
+    padrao_outro: bmInicial && !["Pollock", "McArdle", "Lohman", "Outro"].includes(bmInicial.padrao) ? bmInicial.padrao : "",
+  });
+  const [medidas, setMedidas] = useState<SkinfoldMeasures>(bmInicial?.medidas ?? {});
+  const [sexo, setSexo] = useState<PollockSex>(pollockInicial?.sexo ?? "masculino");
+  const [idade, setIdade] = useState(pollockInicial?.idade ? String(pollockInicial.idade) : "");
+  const { data: aluno } = useQuery({
+    queryKey: ["assessment-student", a.student_id],
+    enabled: !!a.student_id,
+    queryFn: async () => (await supabase.from("students").select("gender, birth_date").eq("id", a.student_id!).maybeSingle()).data,
+  });
+  useEffect(() => {
+    if (!aluno || pollockInicial) return;
+    setSexo(/^(f|fem|mulher)/i.test(aluno.gender ?? "") ? "feminino" : "masculino");
+    const age = ageFromBirthDate(aluno.birth_date);
+    if (age) setIdade(String(age));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aluno]);
+
+  const num = (v: unknown) => {
+    const t = String(v ?? "").trim().replace(",", ".");
+    return t === "" ? null : Number(t);
+  };
+  const peso = num(f["weight"]);
+  const medianas = skinfoldMedians(medidas);
+  const pollock = pollock7(pollockFromMedians(medianas), sexo, Number(idade) || 0, peso);
+  const percentual = pollock?.percentualGordura ?? num(f["body_fat"]);
+  const parametro = percentual != null ? bodyFatParameter(percentual, sexo) : null;
+  const i = bmi(peso, num(f["height"]));
+
   const save = useMutation({
     mutationFn: async () => {
-      const payload: Record<string, unknown> = { student_id: a.student_id, assessed_at: f["assessed_at"], notes: f["notes"] || null };
-      for (const [k] of MEASURES) {
-        const v = String(f[k] ?? "").replace(",", ".");
-        payload[k] = v === "" ? null : Number(v);
+      const pescoco = num(extra.pescoco);
+      const dobras7 = Object.fromEntries(Object.entries(pollockFromMedians(medianas)).map(([k, v]) => [k, v ?? ""]));
+      const pollockNote = pollock
+        ? `Pollock 7 dobras (${sexo}, ${idade} anos): ${BODYMOVE_SKINFOLDS.map(([key, label]) => `${label} ${medianas[key] ?? "—"}mm`).join(", ")} · soma ${pollock.soma}mm · densidade ${pollock.densidade} · ${pollock.percentualGordura}% de gordura${pollock.massaMagra ? ` · massa magra ${pollock.massaMagra}kg` : ""}. [[ALT_POLLOCK7:${JSON.stringify({ sexo, idade: Number(idade), dobras: dobras7, soma: pollock.soma, densidade: pollock.densidade, percentualGordura: pollock.percentualGordura, pescoco })}]]`
+        : pescoco ? `[[ALT_NECK:${pescoco}]]` : "";
+      const bodyMoveNote = bodyMoveMarker({
+        ombro: num(extra.ombro), antebracoDireito: num(extra.forearm_right), antebracoEsquerdo: num(extra.forearm_left),
+        panturrilhaDireita: num(extra.calf_right), panturrilhaEsquerda: num(extra.calf_left),
+        padrao: (extra.padrao ?? "Pollock") === "Outro" ? (extra.padrao_outro?.trim() || "Outro") : (extra.padrao ?? "Pollock"),
+        medidas: Object.fromEntries(BODYMOVE_SKINFOLDS.map(([key]) => [key, [0, 1, 2].map((idx) => num(medidas[key]?.[idx]))])),
+        medianas, composicao: bodyComposition(peso, percentual, sexo),
+      });
+      const payload: Record<string, unknown> = {
+        student_id: a.student_id, assessed_at: f["assessed_at"],
+        notes: `${cleanAssessmentNotes(String(f["notes"] ?? ""))}${pollockNote ? ` ${pollockNote}` : ""} ${bodyMoveNote}`.trim() || null,
+      };
+      for (const [k] of MEASURES) payload[k] = num(f[k]);
+      if (pollock) {
+        payload.body_fat = pollock.percentualGordura;
+        if (pollock.massaMagra && payload.muscle_mass == null) payload.muscle_mass = pollock.massaMagra;
       }
+      if (payload.calf == null) payload.calf = num(extra.calf_right) ?? num(extra.calf_left);
       const { data: u } = await supabase.auth.getUser();
       const { error } = a.id
         ? await supabase.from("assessments").update(payload as never).eq("id", a.id)
@@ -178,7 +244,7 @@ function AssessmentDialog({ a, onClose }: { a: Partial<Assessment>; onClose: () 
       if (error) throw error;
     },
     onSuccess: () => {
-      toast.success("Avaliação salva");
+      toast.success("Avaliação salva. O aluno já visualiza no aplicativo dele.");
       qc.invalidateQueries({ queryKey: ["assessments"] });
       onClose();
     },
@@ -192,23 +258,55 @@ function AssessmentDialog({ a, onClose }: { a: Partial<Assessment>; onClose: () 
   };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[92vh] max-w-2xl overflow-auto">
+      <DialogContent className="max-h-[92vh] max-w-4xl overflow-auto">
         <DialogHeader>
-          <DialogTitle>Avaliação física</DialogTitle>
+          <DialogTitle>Avaliação física — Body Move · Pollock 7 dobras cutâneas</DialogTitle>
         </DialogHeader>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Field label="Data">
-            <Input type="date" value={String(f["assessed_at"] ?? "")} onChange={(e) => setF({ ...f, assessed_at: e.target.value })} />
-          </Field>
-          {MEASURES.map(([k, label]) => (
-            <Field key={k} label={label}>
-              <Input inputMode="decimal" value={f[k] == null ? "" : String(f[k])} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+        <div data-assessment-form onKeyDown={handleAssessmentEnter} className="space-y-3">
+          <AssessmentVoiceButton variant="light" />
+          <p className="text-xs text-muted-foreground">
+            Digite e aperte Enter para ir ao próximo campo, ou toque em Preencher avaliação por voz.
+            Antropometria, dobras cutâneas com mediana e composição corporal iguais às telas do BodyMove.
+          </p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Field label="Data">
+              <Input type="date" value={String(f["assessed_at"] ?? "")} onChange={(e) => setF({ ...f, assessed_at: e.target.value })} />
             </Field>
-          ))}
-          <div className="col-span-2 flex items-end rounded-md bg-secondary p-2 text-sm sm:col-span-3">
-            IMC: <strong className="ml-1">{i ? `${i} — ${bmiLabel(i)}` : "informe peso e altura"}</strong>
+            {MEASURES.map(([k, label]) => (
+              <Field key={k} label={label}>
+                <Input inputMode="decimal" value={f[k] == null ? "" : String(f[k])} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+              </Field>
+            ))}
+            <Field label="Pescoço (cm)">
+              <Input inputMode="decimal" value={extra.pescoco ?? ""} onChange={(e) => setExtra({ ...extra, pescoco: e.target.value })} />
+            </Field>
+            <Field label="Sexo">
+              <select value={sexo} onChange={(e) => setSexo(e.target.value as PollockSex)}
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm">
+                <option value="masculino">Masculino</option>
+                <option value="feminino">Feminino</option>
+              </select>
+            </Field>
+            <Field label="Idade (anos)">
+              <Input inputMode="numeric" value={idade} onChange={(e) => setIdade(e.target.value.replace(/\D/g, ""))} />
+            </Field>
+            <div className="col-span-2 flex items-end rounded-md bg-secondary p-2 text-sm">
+              IMC: <strong className="ml-1">{i ? `${i} — ${bmiLabel(i)}` : "informe peso e altura"}</strong>
+            </div>
           </div>
-          <Field label="Observações" className="col-span-2 sm:col-span-4">
+          {pollock ? (
+            <p className="rounded-md bg-secondary p-2.5 text-sm">
+              Pollock 7 dobras: soma <strong>{pollock.soma} mm</strong> · gordura <strong>{pollock.percentualGordura}%</strong>
+              {pollock.massaMagra ? <> · massa magra <strong>{pollock.massaMagra} kg</strong></> : null}
+              {parametro && percentual != null ? <> · onde está: <strong>{parametro.atual.label}</strong>; corpo atlético: <strong>{parametro.atletico.min}% a {parametro.atletico.max}%</strong></> : null}
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">Preencha as dobras (pelo menos duas medidas de cada), a idade e o peso para ver o cálculo na hora.</p>
+          )}
+          <BodyMoveFields variant="light" extra={extra} measures={medidas} onMeasures={setMedidas}
+            onExtra={(key, v) => setExtra({ ...extra, [key]: v })} />
+          <BodyCompositionPanel variant="light" peso={peso} percentual={percentual} sexo={sexo} />
+          <Field label="Observações">
             <Textarea rows={2} value={String(f["notes"] ?? "")} onChange={(e) => setF({ ...f, notes: e.target.value })} />
           </Field>
         </div>
@@ -218,8 +316,8 @@ function AssessmentDialog({ a, onClose }: { a: Partial<Assessment>; onClose: () 
               <Trash2 /> Excluir
             </Button>
           )}
-          <Button variant="hero" onClick={() => save.mutate()}>
-            Salvar
+          <Button variant="hero" data-assessment-save disabled={save.isPending} onClick={() => save.mutate()}>
+            Salvar avaliação
           </Button>
         </DialogFooter>
       </DialogContent>
