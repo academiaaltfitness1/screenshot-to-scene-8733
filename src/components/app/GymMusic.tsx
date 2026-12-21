@@ -755,7 +755,7 @@ export function GymMusicHost() {
         width: "160",
         height: "90",
         videoId: track?.id ?? "",
-        playerVars: { autoplay: 1, controls: 0, rel: 0, playsinline: 1 },
+        playerVars: { autoplay: 0, controls: 0, rel: 0, playsinline: 1 },
         events: {
           onReady: (event: any) => {
             playerReadyRef.current = true;
@@ -765,6 +765,10 @@ export function GymMusicHost() {
                 event.target.loadVideoById(stateRef.current.queue[stateRef.current.index].id);
                 event.target.playVideo();
               } catch { /* ignore */ }
+            } else {
+              // Nasce pausado ao entrar/recarregar: espera o play manual,
+              // para nao sair musica por cima de outro metodo em uso.
+              try { event.target.pauseVideo(); } catch { /* ignore */ }
             }
           },
           onError: () => {
@@ -793,7 +797,10 @@ export function GymMusicHost() {
                 try { playerRef.current.stopVideo(); } catch { /* ignore */ }
                 try { playerRef.current.loadVideoById(wanted); } catch { /* ignore */ }
               } else if (!s.playing) {
-                applyState({ ...s, playing: true, blocked: false });
+                // Tocou sem comando (autoplay ao abrir): pausa na hora,
+                // sem marcar como tocando. Play manual ja marca playing
+                // antes, entao nao e barrado aqui.
+                try { playerRef.current.pauseVideo(); } catch { /* ignore */ }
               }
             } else if (event.data === 2 && s.playing) {
               // Ao trocar de música o player emite "pausado" da anterior:
@@ -1327,7 +1334,7 @@ export function GymMusicRemote({ byName }: { byName: string }) {
         width: "320",
         height: "180",
         videoId: localRef.current.queue[localRef.current.index]?.id ?? music.id,
-        playerVars: { autoplay: 1, controls: 1, rel: 0, playsinline: 1 },
+        playerVars: { autoplay: 0, controls: 1, rel: 0, playsinline: 1 },
         events: {
           onReady: (event: any) => {
             localReadyRef.current = true;
