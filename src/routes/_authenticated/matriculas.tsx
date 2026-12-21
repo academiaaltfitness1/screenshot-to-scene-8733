@@ -20,6 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { brl, fmtDate, addDaysISO, errMsg } from "@/lib/format";
 import type { Plan } from "@/components/app/EnrollDialog";
 import { todayISO, checkAccess, ACCESS_LABEL } from "@/lib/access";
+import { ASSESSMENT_PRICE, dedupePlans, DROP_IN_PRICE, duplicateFlyerPlans, ENROLLMENT_FEE, FLYER_PLANS, isExactFlyerPlan } from "@/lib/plans";
 
 export const Route = createFileRoute("/_authenticated/matriculas")({
   validateSearch: z.object({ studentId: z.string().optional() }),
@@ -248,25 +249,42 @@ function PlansTab({ plans }: { plans: Plan[] }) {
     },
     onError: (e) => toast.error(errMsg(e)),
   });
+  const visiblePlans = dedupePlans(plans);
+  const duplicates = duplicateFlyerPlans(plans);
+  const needsAdjust =
+    duplicates.length > 0 || !FLYER_PLANS.every((preset) => plans.some((plan) => isExactFlyerPlan(plan) && plan.name === preset.name));
   const seedFlyerPlans = useMutation({
     mutationFn: async () => {
-      const presets = [
-        { name: "Mensal — 1 modalidade", modality: "1 modalidade", months: 1, price: 70, active: true },
-        { name: "Semestral — 1 modalidade", modality: "1 modalidade", months: 6, price: 59.9, active: true },
-        { name: "Anual — 1 modalidade", modality: "1 modalidade", months: 12, price: 54.9, active: true },
-        { name: "Combo mensal — 2 modalidades", modality: "2 modalidades", months: 1, price: 120, active: true },
-        { name: "Combo anual — 2 modalidades", modality: "2 modalidades", months: 12, price: 105, active: true },
-        { name: "Master — todas as modalidades", modality: "Todas as modalidades", months: 1, price: 180, active: true },
-      ];
-      const missing = presets.filter((preset) => !plans.some((plan) => plan.name === preset.name));
+      // Ajusta sem apagar nada: cadastra o que falta do panfleto com
+      // valor mensal e desativa as copias repetidas (inclusive a antiga
+      // com valor total, ex. semestral 359,40), que somem da escolha.
+      const missing = FLYER_PLANS.filter(
+        (preset) => !plans.some((plan) => plan.name === preset.name && isExactFlyerPlan(plan)),
+      ).filter((preset) => !plans.some((plan) => plan.name === preset.name));
       if (missing.length) {
         const { error } = await supabase.from("plans").insert(missing);
         if (error) throw error;
       }
-      return missing.length;
+      for (const preset of FLYER_PLANS) {
+        const wrong = plans.find((plan) => plan.name === preset.name && !isExactFlyerPlan(plan));
+        if (wrong) {
+          const { error } = await supabase
+            .from("plans")
+            .update({ modality: preset.modality, months: preset.months, price: preset.price, active: true })
+            .eq("id", wrong.id);
+          if (error) throw error;
+        }
+      }
+      for (const dup of duplicates) {
+        if (dup.active) {
+          const { error } = await supabase.from("plans").update({ active: false }).eq("id", dup.id);
+          if (error) throw error;
+        }
+      }
+      return duplicates.length;
     },
     onSuccess: (count) => {
-      toast.success(count ? `${count} plano(s) do panfleto cadastrado(s)` : "Os planos do panfleto já estão cadastrados");
+      toast.success(count ? `Planos do panfleto ajustados — ${count} repetido(s) desativado(s)` : "Planos do panfleto ajustados");
       qc.invalidateQueries({ queryKey: ["plans"] });
     },
     onError: (e) => toast.error(errMsg(e)),
@@ -277,11 +295,14 @@ function PlansTab({ plans }: { plans: Plan[] }) {
         <Button size="sm" variant="outline" onClick={() => setEdit({ months: 1, modality: "Musculação", active: true })}>
           <Plus /> Novo plano
         </Button>
-        {!["Mensal — 1 modalidade","Semestral — 1 modalidade","Anual — 1 modalidade","Combo mensal — 2 modalidades","Combo anual — 2 modalidades","Master — todas as modalidades"].every((name) => plans.some((plan) => plan.name === name)) && (
+        {needsAdjust && (
           <Button size="sm" variant="accent" disabled={seedFlyerPlans.isPending} onClick={() => seedFlyerPlans.mutate()}>
-            Cadastrar planos do panfleto
+            Ajustar planos do panfleto (tirar repetidos)
           </Button>
         )}
+        <span className="text-xs text-muted-foreground">
+          Valor sempre mensal: semestral {brl(59.9)}/mês, anual {brl(54.9)}/mês. 1ª parcela no dinheiro/Pix com matrícula de {brl(ENROLLMENT_FEE)}; restante no cartão (semestral até 5x, anual até 11x). Avulso {brl(DROP_IN_PRICE)} · avaliação física {brl(ASSESSMENT_PRICE)} opcional.
+        </span>
       </ModuleBar>
       <table className={grid.table}>
         <thead className={grid.thead}>
@@ -295,7 +316,7 @@ function PlansTab({ plans }: { plans: Plan[] }) {
           </tr>
         </thead>
         <tbody>
-          {plans.map((p) => (
+          {visiblePlans.map((p) => (
             <tr key={p.id} className={grid.tr}>
               <td className={grid.td}>{p.name}</td>
               <td className={grid.td}>{p.modality}</td>

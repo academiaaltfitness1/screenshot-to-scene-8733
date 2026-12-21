@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { brl, fmtDate, addMonthsSameDayISO, errMsg } from "@/lib/format";
+import { dedupePlans, installmentBreakdown, resolvePlan } from "@/lib/plans";
 
 export type Plan = Tables<"plans">;
 
@@ -34,7 +35,13 @@ export interface Draft {
 
 export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft: Draft; setDraft: (d: Draft | null) => void; plans: Plan[]; onAfterEnroll: (studentId: string) => void }) {
   const qc = useQueryClient();
-  const plan = plans.find((p) => p.id === draft.plan_id);
+  // Um plano de cada: copia repetida antiga (ex. semestral com valor
+  // total) nao aparece na escolha nem e usada no lancamento.
+  const visiblePlans = dedupePlans(plans);
+  const plan = resolvePlan(plans, draft.plan_id);
+  const monthly = Number(draft.price.replace(",", ".") || 0);
+  const fee = Number(draft.enrollmentFee.replace(",", ".") || 0);
+  const breakdown = plan ? installmentBreakdown(monthly, plan.months, fee) : null;
   const end = plan ? addMonthsSameDayISO(draft.start_date, plan.months) : "";
   const upd = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
 
@@ -78,18 +85,23 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
         .single();
       if (error) throw error;
       if (draft.createBill) {
-        // Ex.: anual divulgado a R$ 54,90/mês: 1ª parcela R$ 64,90
-        // (mensalidade + R$ 10 de matrícula) e 11 parcelas de R$ 54,90.
+        // Primeira parcela no dinheiro/Pix com a taxa de matricula e o
+        // restante no cartao de credito. Ex.: semestral 69,90 + 5x
+        // 59,90; anual 64,90 + 11x 54,90.
         const installments = Array.from({ length: plan.months }, (_, i) => {
           const amount = monthlyPrice + (i === 0 ? enrollmentFee : 0);
           return {
             student_id: draft.student_id,
             enrollment_id: enr.id,
-            description: `${plan.name} — parcela ${i + 1}/${plan.months}${i === 0 && enrollmentFee ? " (com taxa de matrícula)" : ""}`,
+            description: `${plan.name} — parcela ${i + 1}/${plan.months}${i === 0 && enrollmentFee ? " (com taxa de matrícula)" : i > 0 ? " (cartão de crédito)" : ""}`,
             amount,
             due_date: addMonthsSameDayISO(draft.start_date, i),
             ...(draft.paidNow && (i === 0 || draft.paidAll)
-              ? { paid_at: new Date().toISOString(), paid_amount: amount, payment_method: draft.method }
+              ? {
+                  paid_at: new Date().toISOString(),
+                  paid_amount: amount,
+                  payment_method: i === 0 ? draft.method : "Cartão de crédito",
+                }
               : {}),
           };
         });
@@ -116,7 +128,11 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
           if (shouldBePaid && !found.paid_at) {
             const { error: payError } = await supabase
               .from("receivables")
-              .update({ paid_at: new Date().toISOString(), paid_amount: found.amount, payment_method: draft.method })
+              .update({
+                paid_at: new Date().toISOString(),
+                paid_amount: found.amount,
+                payment_method: "payment_method" in inst ? inst.payment_method : draft.method,
+              })
               .eq("id", found.id);
             if (payError) throw payError;
           }
@@ -187,13 +203,13 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
           <Field label="Plano">
             <Select
               value={draft.plan_id}
-              onValueChange={(v) => upd({ plan_id: v, price: String(plans.find((p) => p.id === v)?.price ?? "") })}
+              onValueChange={(v) => upd({ plan_id: v, price: String(visiblePlans.find((p) => p.id === v)?.price ?? "") })}
             >
               <SelectTrigger>
                 <SelectValue placeholder="Selecione" />
               </SelectTrigger>
               <SelectContent>
-                {plans
+                {visiblePlans
                   .filter((p) => p.active)
                   .map((p) => (
                     <SelectItem key={p.id} value={p.id}>
@@ -218,8 +234,12 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
             <Field label="Taxa de matrícula (R$)">
               <Input value={draft.enrollmentFee} onChange={(e) => upd({ enrollmentFee: e.target.value })} inputMode="decimal" />
             </Field>
-            <p className="self-end text-sm font-semibold">
-              {plan ? `1ª parcela: ${brl(Number(draft.price.replace(",", ".") || 0) + Number(draft.enrollmentFee.replace(",", ".") || 0))} · ${plan.months - 1} de ${brl(Number(draft.price.replace(",", ".") || 0))}` : ""}
+            <p className="self-end text-sm font-semibold leading-snug">
+              {plan && breakdown
+                ? breakdown.restCount > 0
+                  ? `1ª no dinheiro/Pix: ${brl(breakdown.first)} · restante no cartão: ${breakdown.restCount}x de ${brl(breakdown.restEach)} · total ${brl(breakdown.total)}`
+                  : `No dinheiro/Pix: ${brl(breakdown.first)}`
+                : ""}
             </p>
           </div>
           <div className="grid gap-2 rounded-md border border-border p-3">
@@ -245,7 +265,7 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
                 onChange={() => upd({ createBill: true, paidNow: true })}
                 className="h-4 w-4 accent-primary"
               />
-              Já foi pago{plan && plan.months > 1 ? " (1ª parcela)" : ""}
+              1ª parcela já paga no dinheiro/Pix{breakdown ? ` (${brl(breakdown.first)})` : ""}
             </label>
             {draft.paidNow && plan && plan.months > 1 && (
               <label className="flex cursor-pointer items-center gap-2 pl-6 text-sm font-medium">
@@ -255,7 +275,7 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
                   onChange={(e) => upd({ paidAll: e.target.checked })}
                   className="h-4 w-4 accent-primary"
                 />
-                Todas as {plan.months} parcelas já pagas{plan.months >= 12 ? " (plano anual pago)" : ""}
+                Restante já passado no cartão de crédito ({plan.months - 1}x de {brl(monthly)})
               </label>
             )}
             <label className="flex cursor-pointer items-center gap-2 text-sm">
@@ -269,13 +289,13 @@ export function EnrollDialog({ draft, setDraft, plans, onAfterEnroll }: { draft:
               Lançar em Contas a Receber (pagamento posterior)
             </label>
             {draft.paidNow && (
-              <Field label="Forma de pagamento">
+              <Field label="1ª parcela paga em">
                 <Select value={draft.method} onValueChange={(v) => upd({ method: v })}>
                   <SelectTrigger className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {["Dinheiro", "Pix", "Cartão de débito", "Cartão de crédito"].map((m) => (
+                    {["Dinheiro", "Pix"].map((m) => (
                       <SelectItem key={m} value={m}>
                         {m}
                       </SelectItem>

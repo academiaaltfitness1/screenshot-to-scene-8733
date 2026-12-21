@@ -29,6 +29,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { settingsQuery, useStaff } from "@/hooks/use-staff";
 import { usePlans } from "@/hooks/use-data";
+import { dedupePlans, resolvePlan } from "@/lib/plans";
 import { EnrollDialog, type Draft } from "@/components/app/EnrollDialog";
 import { fmtDate, fmtDateTime, brl, addMonthsSameDayISO, errMsg } from "@/lib/format";
 import { todayISO } from "@/lib/access";
@@ -148,7 +149,7 @@ function AlunosPage() {
   // como matricula nova, a partir de hoje.
   async function openEnroll(studentId: string | null) {
     if (professor) { toast.error("Professor não lança matrícula nem pagamento. Fale com a recepção."); return; }
-    const fallback = plans.find((x) => x.active);
+    const fallback = dedupePlans(plans).find((x) => x.active);
     const base: Draft = {
       student_id: studentId,
       plan_id: fallback?.id ?? "",
@@ -179,8 +180,8 @@ function AlunosPage() {
         return;
       }
       const plan =
-        plans.find((p) => p.id === current.plan_id) ??
-        plans.find((p) => p.name === current.plan_name) ??
+        (current.plan_id ? resolvePlan(plans, current.plan_id) : undefined) ??
+        dedupePlans(plans).find((p) => p.name === current.plan_name) ??
         fallback;
       // Valor mensal atual: o da ultima mensalidade lancada desta
       // matricula (respeita desconto); sem lancamento, o preco do plano.
