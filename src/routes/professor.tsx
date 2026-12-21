@@ -21,6 +21,7 @@ import sharkAsset from "@/assets/alt-mascote.webp.asset.json";
 import { VoiceAgentButton } from "@/components/app/VoiceAgentButton";
 import { PartnerCheckins } from "@/components/app/PartnerCheckins";
 import { ExerciseIllustration } from "@/components/aluno/StudentWorkoutExecution";
+import { TECHNIQUE_COUNT, TECHNIQUE_DESCRIPTIONS, parseTechnique, withTechnique } from "@/lib/technique";
 import { GymMusicRemote } from "@/components/app/GymMusic";
 import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
 import { registerAppServiceWorker } from "@/lib/service-worker";
@@ -1611,15 +1612,15 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                       const tech = e.notes.match(/^\[\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\]\]/);
                       if (!tech) return null;
                       const partners = active.exercises.filter((x) => x.notes.includes(`:${tech[2]}]]`));
-                      if (partners.length < 2) return null;
+                      if (partners.length < 2 && tech[1] !== "drop-set" && tech[1] !== "cluster-set") return null;
                       const isFirst = partners[0] === e;
                       return (
                         <>
                           <p className="mb-1 rounded bg-[#facc15]/15 px-2 py-0.5 text-[11px] font-black text-[#facc15]">
-                            {tech[1].toUpperCase()} — combinação: {partners.map((x) => x.exercise).join(" + ")} (executar juntos)
+                            {tech[1].toUpperCase()}{partners.length > 1 ? ` — combinação: ${partners.map((x) => x.exercise).join(" + ")} (executar juntos)` : ""}{TECHNIQUE_DESCRIPTIONS[tech[1]] ? ` · ${TECHNIQUE_DESCRIPTIONS[tech[1]]}` : ""}
                           </p>
                           {isFirst && (
-                            <div className={`mb-1 grid gap-1.5 ${partners.length > 2 ? "grid-cols-3" : "grid-cols-2"}`}>
+                            <div className={`mb-1 grid gap-1.5 ${partners.length > 3 ? "grid-cols-4" : partners.length > 2 ? "grid-cols-3" : "grid-cols-2"}`}>
                               {partners.map((x, pi) => (
                                 <div key={pi}>
                                   <p className="truncate text-center text-[11px] font-black text-[#facc15]">{pi + 1}. {x.exercise}</p>
@@ -1636,7 +1637,7 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                       <input list="alt-exercicios" value={e.exercise} onChange={(ev) => updEx(k, { exercise: ev.target.value })}
                         placeholder="Exercício" aria-label={`Exercício ${k + 1}`}
                         className="min-w-0 flex-1 rounded border border-[#facc15]/40 bg-[#151515] px-2 py-2 text-sm font-black text-[#facc15] placeholder:font-semibold placeholder:text-zinc-500" />
-                      <button aria-label="Remover exercício" title="Excluir exercício" onClick={() => updWorkout({ exercises: active.exercises.filter((_, j) => j !== k) })}
+                      <button aria-label="Remover exercício" title="Excluir exercício" onClick={() => { if (window.confirm(`Apagar o exercício ${k + 1} (${e.exercise || "sem nome"})?`)) updWorkout({ exercises: active.exercises.filter((_, j) => j !== k) }); }}
                         className="flex h-10 w-10 shrink-0 touch-manipulation items-center justify-center rounded-lg border border-white/15 text-red-400 active:bg-white/10"><Trash2 size={18} /></button>
                     </div>
                     <div className="mt-1 flex items-end gap-1.5">
@@ -1656,6 +1657,34 @@ function TreinoTab({ me, students, copyStudents, selected, onSelect }: any) {
                         className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-lg border border-white/25 bg-white/5 text-white active:bg-white/15 disabled:opacity-25"><ArrowUp size={24} strokeWidth={2.5} /></button>
                       <button aria-label={`Descer exercício ${k + 1}`} title="Descer" disabled={k === active.exercises.length - 1} onClick={() => moveEx(k, 1)}
                         className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-lg border border-white/25 bg-white/5 text-white active:bg-white/15 disabled:opacity-25"><ArrowDown size={24} strokeWidth={2.5} /></button>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-6">
+                      <label className="text-[11px] font-black text-zinc-300">Método
+                        <select aria-label={`Método do exercício ${k + 1}`} value={parseTechnique(e.notes).type || "none"}
+                          onChange={(ev) => {
+                            const type = ev.target.value;
+                            const count = TECHNIQUE_COUNT[type] ?? 1;
+                            const next = [...active.exercises];
+                            while (next.length < k + count) next.push({ exercise: "", sets: "3", reps: "12", load: "", rest: "60s", notes: "" });
+                            const group = "alt" + Date.now().toString(36);
+                            for (let o = 0; o < count; o++) next[k + o] = { ...next[k + o]!, notes: type === "none" ? withTechnique(next[k + o]!.notes, "", "") : withTechnique(next[k + o]!.notes, type, group) };
+                            updWorkout({ exercises: next });
+                            toast.success(type === "none" ? "Método apagado. Exercício mantido." : `Método aplicado a ${count} exercício(s). Preencha os campos e salve.`);
+                          }}
+                          className="ml-1 rounded border border-white/20 bg-[#151515] px-1.5 py-1 text-xs font-bold text-white">
+                          <option value="none">Único (1)</option><option value="bi-set">Bi-set (2)</option>
+                          <option value="tri-set">Tri-set (3)</option><option value="super-set">Super-set (4)</option>
+                          <option value="drop-set">Drop-set</option><option value="cluster-set">Cluster-set</option>
+                        </select>
+                      </label>
+                      {parseTechnique(e.notes).type && <>
+                        <button type="button" className="rounded border border-red-400/50 px-2 py-1 text-[11px] font-black text-red-300"
+                          onClick={() => { const g = parseTechnique(e.notes).group; if (window.confirm("Apagar o método? Os exercícios ficam na ficha.")) updWorkout({ exercises: active.exercises.map((x) => parseTechnique(x.notes).group === g ? { ...x, notes: withTechnique(x.notes, "", "") } : x) }); }}>
+                          Apagar método</button>
+                        <button type="button" className="rounded border border-red-400/50 px-2 py-1 text-[11px] font-black text-red-300"
+                          onClick={() => { const g = parseTechnique(e.notes).group; const names = active.exercises.filter((x) => parseTechnique(x.notes).group === g).map((x) => x.exercise || "(sem nome)").join(", "); if (window.confirm(`Apagar os exercícios deste método (${names})?`)) updWorkout({ exercises: active.exercises.filter((x) => parseTechnique(x.notes).group !== g) }); }}>
+                          Apagar exercícios do método</button>
+                      </>}
                     </div>
                     <details className="pl-6 leading-none">
                       <summary className="cursor-pointer py-0.5 text-[10px] font-bold leading-none text-zinc-500">

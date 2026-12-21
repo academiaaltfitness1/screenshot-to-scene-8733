@@ -622,7 +622,7 @@ export function parseVoiceWorkoutBatch(raw: string): VoiceCommand[] {
     const { explicitSets: _s, explicitReps: _r, ...exercise } = ex;
     commands.push({
       type: "exercise",
-      exercise: technique && exercises.length > 1 ? { ...exercise, technique } : exercise,
+      exercise: technique && (exercises.length > 1 || technique === "drop-set" || technique === "cluster-set") ? { ...exercise, technique } : exercise,
     });
   }
   if (tailCommand) commands.push(tailCommand);

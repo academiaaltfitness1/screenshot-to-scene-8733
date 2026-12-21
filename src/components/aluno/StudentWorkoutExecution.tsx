@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Play, Square, Loader2, Youtube } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase-app";
+import { TECHNIQUE_LABELS, TECHNIQUE_DESCRIPTIONS, groupByTechnique, parseTechnique } from "@/lib/technique";
 
 type Workout = {
   id: string; letter: string; name: string;
@@ -51,7 +52,30 @@ function readTechnique(notes?: string | null) {
   const match = notes?.match(/^\[\[ALT_TECHNIQUE:([a-z-]+):([a-zA-Z0-9_-]+)\]\]/);
   return match ? { type: match[1], group: match[2], text: (notes ?? "").slice(match[0].length).replace(/^\s*\|\s*/, "").trim() } : { type: "", group: "", text: notes ?? "" };
 }
-const TECHNIQUE_LABELS: Record<string, string> = { "drop-set": "DROP SET", "cluster-set": "CLUSTER SET", "bi-set": "BI-SET", "tri-set": "TRI-SET", "super-set": "SUPER SET" };
+/** Quadradinho único do método: conjunto junto, ilustração, nome,
+ * séries, repetições e carga de cada exercício (igual à referência). */
+export function MethodCard({ type, items, start }: { type: string; items: Workout["workout_exercises"]; start: number }) {
+  return <li className="rounded-xl border border-white/10 bg-[#1b1b1b] p-2.5">
+    <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+      <span className="text-xs font-bold uppercase tracking-wide text-zinc-400">Método</span>
+      <span className="rounded-md bg-sky-500 px-2 py-0.5 text-xs font-black text-white">{TECHNIQUE_LABELS[type] ?? type.toUpperCase()}</span>
+    </div>
+    <div className="divide-y divide-white/5">
+      {items.map((ex, k) => <div key={ex.id} className="flex items-center gap-2 py-1.5">
+        <div className="w-14 shrink-0 [&>div]:mt-0"><ExerciseIllustration exercise={ex.exercise} compact bare /></div>
+        <div className="min-w-0 flex-1">
+          <p className="break-words text-sm font-bold leading-snug text-sky-300">{start + k + 1}. {ex.exercise}</p>
+          <div className="mt-0.5 flex flex-wrap gap-x-3 text-center">
+            <span><b className="text-base">{ex.sets}</b> <small className="block text-[10px] text-zinc-500">Séries</small></span>
+            <span><b className="text-base">× {ex.reps}</b> <small className="block text-[10px] text-zinc-500">Repetições</small></span>
+            <span><b className="text-base">{ex.load || "-"}</b> <small className="block text-[10px] text-zinc-500">Carga</small></span>
+          </div>
+        </div>
+      </div>)}
+    </div>
+    {TECHNIQUE_DESCRIPTIONS[type] && <p className="mt-1 text-[11px] font-semibold text-zinc-400">{TECHNIQUE_DESCRIPTIONS[type]}</p>}
+  </li>;
+}
 
 function normalizeExerciseName(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -357,7 +381,7 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
                   </ol>
                   {/* Bi-set/tri-set: ilustração de TODOS os exercícios
                       da combinação, lado a lado, numeradas. */}
-                  <div className={`mt-2 grid gap-1.5 ${linked.length > 2 ? "grid-cols-3" : "grid-cols-2"}`}>
+                  <div className={`mt-2 grid gap-1.5 ${linked.length > 3 ? "grid-cols-4" : linked.length > 2 ? "grid-cols-3" : "grid-cols-2"}`}>
                     {linked.map((item, k) => (
                       <div key={item.id}>
                         <p className="truncate text-center text-[11px] font-black text-[#facc15]">{k + 1}. {item.exercise}</p>
@@ -367,9 +391,9 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
                   </div>
                 </>
               : technique.type === "drop-set"
-                ? <p className="mt-1 text-xs text-zinc-200">Ao terminar a série, reduza a carga e continue conforme a orientação do professor.</p>
+                ? <p className="mt-1 text-xs text-zinc-200">{TECHNIQUE_DESCRIPTIONS["drop-set"]}</p>
                 : technique.type === "cluster-set"
-                  ? <p className="mt-1 text-xs text-zinc-200">Divida a série em pequenos blocos com pausas curtas, conforme a orientação do professor.</p>
+                  ? <p className="mt-1 text-xs text-zinc-200">{TECHNIQUE_DESCRIPTIONS["cluster-set"]}</p>
                   : null}
           </div>;
         })()}
@@ -449,8 +473,9 @@ export function StudentWorkoutExecution({ workouts, featuredWorkoutId = null }: 
           <button disabled={busy} onClick={()=>start(w)} className="flex shrink-0 items-center gap-1 rounded bg-[#facc15] px-3 py-2 text-sm font-bold text-black"><Play size={15}/> Iniciar</button>
         </div>
         {featured && <>
-          <ul className="mt-3 space-y-1">{exercises.map((ex,i)=><li key={ex.id} className="flex justify-between gap-3 text-sm"><span className="min-w-0 flex-1 font-semibold">{i+1}. {ex.exercise}</span><span className="shrink-0 text-zinc-400">{ex.sets} × {ex.reps}</span></li>)}</ul>
-          {exercises[0] && <ExerciseIllustration exercise={exercises[0].exercise} videoUrl={exercises[0].video_url ?? null} compact />}
+          <ul className="mt-3 space-y-2">{groupByTechnique(exercises).map((block) => block.items.length > 1 || block.type
+            ? <MethodCard key={block.group || block.items[0].id} type={block.type} items={block.items} start={block.start} />
+            : <li key={block.items[0].id} className="flex justify-between gap-3 text-sm"><span className="min-w-0 flex-1 font-semibold">{block.start + 1}. {block.items[0].exercise}</span><span className="shrink-0 text-zinc-400">{block.items[0].sets} × {block.items[0].reps}{block.items[0].load ? " · " + block.items[0].load : ""}</span></li>)}</ul>
           <p className="mt-2 text-xs text-zinc-400">Toque em Iniciar: cada exercício abre com ilustração e vídeo, um por vez, sem rolar a tela toda.</p>
         </>}
       </div>;

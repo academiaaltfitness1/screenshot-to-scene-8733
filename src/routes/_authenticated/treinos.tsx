@@ -626,7 +626,7 @@ function TreinosPage() {
                 const w = plan[activeWorkoutIndex]!;
                 const i = activeWorkoutIndex;
                 const sel = Math.min(selectedRow, Math.max(0, w.exercises.length - 1));
-                const methodCount = methodType === "tri-set" ? 3 : methodType === "bi-set" || methodType === "super-set" ? 2 : 1;
+                const methodCount = methodType === "super-set" ? 4 : methodType === "tri-set" ? 3 : methodType === "bi-set" ? 2 : 1;
                 const applyMethod = () => {
                   if (!methodType) return;
                   const next = [...w.exercises];
@@ -677,6 +677,14 @@ function TreinosPage() {
                           </label>
                         ))}
                       </div>
+                      <p className="mb-2 rounded bg-muted px-2 py-1 text-[11px] font-semibold">
+                        {methodType === "drop-set" ? "Drop-set: carga pesada, diminui a carga sem descanso (umas 3 reduções) — isso fecha 1 série; descansa e faz de novo."
+                        : methodType === "cluster-set" ? "Cluster-set: mesma carga pesada, umas 5 repetições, descanso curtinho e de novo, sem mudar a carga."
+                        : methodType === "super-set" ? "Super-set: 4 exercícios juntos, um atrás do outro sem descanso; descansa só depois do 4º."
+                        : methodType === "tri-set" ? "Tri-set: 3 exercícios juntos, um atrás do outro sem descanso; descansa só depois do 3º."
+                        : methodType === "bi-set" ? "Bi-set: 2 exercícios juntos, um atrás do outro sem descanso; descansa só depois do 2º."
+                        : "Único: 1 exercício só, sem combinação."}
+                      </p>
                       <div className="space-y-1">
                         {Array.from({ length: methodCount }, (_, o) => {
                           const k = sel + o;
@@ -690,7 +698,22 @@ function TreinosPage() {
                           </div>;
                         })}
                       </div>
-                      <div className="mt-2 flex justify-end gap-2">
+                      <div className="mt-2 flex flex-wrap justify-end gap-2">
+                        {getTechnique(w.exercises[sel]?.method ?? "").type && <>
+                          <Button size="sm" variant="outline" className="text-destructive" onClick={() => {
+                            const g = getTechnique(w.exercises[sel]!.method ?? "").group;
+                            if (!window.confirm("Tirar o método destes exercícios? Os exercícios ficam na ficha, só sai a combinação.")) return;
+                            upd(i, { exercises: w.exercises.map(e => getTechnique(e.method ?? "").group === g ? { ...e, method: setTechniqueValue(e.method ?? "", "", "") } : e) });
+                            setMethodType(null); toast.success("Método apagado. Exercícios mantidos.");
+                          }}>Apagar método</Button>
+                          <Button size="sm" variant="outline" className="text-destructive" onClick={() => {
+                            const g = getTechnique(w.exercises[sel]!.method ?? "").group;
+                            const names = w.exercises.filter(e => getTechnique(e.method ?? "").group === g).map(e => e.exercise || "(sem nome)").join(", ");
+                            if (!window.confirm(`Apagar os exercícios deste método (${names})?`)) return;
+                            upd(i, { exercises: w.exercises.filter(e => getTechnique(e.method ?? "").group !== g) });
+                            setSelectedRow(0); setMethodType(null); toast.success("Exercícios do método apagados.");
+                          }}>Apagar exercícios do método</Button>
+                        </>}
                         <Button size="sm" variant="accent" onClick={applyMethod}>✓ Incluir método</Button>
                         <Button size="sm" variant="outline" onClick={() => setMethodType(null)}>Fechar</Button>
                       </div>
@@ -719,7 +742,7 @@ function TreinosPage() {
                       <Button size="sm" variant="accent" onClick={() => setMethodType(getTechnique(w.exercises[sel]?.method ?? "").type || "bi-set")}>Método</Button>
                       <Button size="sm" variant="outline" disabled={sel === 0} onClick={() => { const next = [...w.exercises]; [next[sel - 1], next[sel]] = [next[sel]!, next[sel - 1]!]; upd(i, { exercises: next }); setSelectedRow(sel - 1); }}><ArrowUp size={15} /></Button>
                       <Button size="sm" variant="outline" disabled={sel >= w.exercises.length - 1} onClick={() => { const next = [...w.exercises]; [next[sel + 1], next[sel]] = [next[sel]!, next[sel + 1]!]; upd(i, { exercises: next }); setSelectedRow(sel + 1); }}><ArrowDown size={15} /></Button>
-                      <Button size="sm" variant="ghost" className="text-destructive" disabled={!w.exercises.length} onClick={() => { upd(i, { exercises: w.exercises.filter((_, j) => j !== sel) }); setSelectedRow(Math.max(0, sel - 1)); }}><X /> Apagar</Button>
+                      <Button size="sm" variant="ghost" className="text-destructive" disabled={!w.exercises.length} onClick={() => { if (!window.confirm(`Apagar o exercício ${sel + 1} (${w.exercises[sel]?.exercise || "sem nome"})?`)) return; upd(i, { exercises: w.exercises.filter((_, j) => j !== sel) }); setSelectedRow(Math.max(0, sel - 1)); }}><X /> Apagar</Button>
                       <Button size="sm" variant="outline" onClick={() => window.print()}><Printer /> Impressão da Ficha</Button>
                       <Button size="sm" variant="ghost" className="ml-auto text-destructive" onClick={() => { const next = plan.filter((_, j) => j !== i); setPlan(next); setActiveWorkoutIndex(Math.max(0, Math.min(i, next.length - 1))); }}><Trash2 /> Remover treino {w.letter}</Button>
                     </div>
