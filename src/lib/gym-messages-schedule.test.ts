@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHAVE_RELOGIO_AUTOMATICO, anuncioAutomaticoDevido, enqueuePendingDaily, estaNaHora, horariosDoPreset, prunePendingDaily, repeticaoDevida, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
+import { CHAVE_RELOGIO_AUTOMATICO, anuncioAutomaticoDevido, enqueuePendingDaily, estaNaHora, horariosDoPreset, prunePendingDaily, repeticaoDevida, respiroRespeitado, rotuloDias, tocaNoDia, vencidoDemais } from "./gym-messages-schedule";
 
 // 19/12/2026 é sábado, 20/12 domingo, 21/12 segunda (conferido no calendário).
 const bomDiaSemana = { daily: true, time: "06:30", days: [1, 2, 3, 4, 5] };
@@ -101,23 +101,44 @@ describe("mensagens por dia da semana", () => {
     expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 1, ultimoAutomaticoMs: t0, ultimoAnuncioMs: 0, agoraMs: t0 + 5 * 60_000 })).toBe(true);
   });
 
-  test("relógio novo do automático ignora o registro envenenado pelo Natal", () => {
+  test("relógio vazio do automático conta o intervalo, não dispara na abertura", () => {
     // A chave antiga era gravada por cada fala do Natal; a nova nasce
-    // vazia e o automático de 25 fica devido já na abertura, só com o
-    // respiro de 1 minuto depois da última fala qualquer.
+    // vazia. Relógio vazio devido na abertura virava rajada ao reabrir
+    // (22/12): a contagem nasce na abertura e só fala depois dos 25.
+    // Ligar na mão grava o relógio já vencido e fala na hora.
     expect(CHAVE_RELOGIO_AUTOMATICO).not.toBe("alt-gym-messages-last-auto");
-    const t0 = new Date(2026, 11, 22, 11, 46).getTime();
-    const base = { ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: 0 };
-    expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: t0, agoraMs: t0 + 20_000 })).toBe(false);
-    expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: t0, agoraMs: t0 + 60_000 })).toBe(true);
-    expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: 0, agoraMs: t0 })).toBe(true);
+    const t0 = new Date(2026, 11, 22, 13, 9).getTime();
+    expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: 0, ultimoAnuncioMs: 0, agoraMs: t0 })).toBe(false);
+    expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: t0 - 25 * 60_000, ultimoAnuncioMs: 0, agoraMs: t0 })).toBe(true);
   });
 
-  test("registro no futuro não trava repetição nem automático", () => {
+  test("rajada ao reabrir: respiro entre qualquer automática e vencido volta ao relógio", () => {
+    // Caso real de 22/12 13:09: fechou tudo, reabriu e disparou uma
+    // atrás da outra. Respiro de 1 minuto vale para pendente,
+    // repetição e automático; vencido há dois intervalos ou mais
+    // (programa fechado) não fala fora de hora.
+    const t0 = new Date(2026, 11, 22, 13, 9).getTime();
+    expect(respiroRespeitado(0, t0)).toBe(true);
+    expect(respiroRespeitado(t0, t0 + 5_000)).toBe(false);
+    expect(respiroRespeitado(t0, t0 + 59_000)).toBe(false);
+    expect(respiroRespeitado(t0, t0 + 60_000)).toBe(true);
+    // Natal 15: vencido há 16 (tick atrasado) fala; há 30+ volta ao relógio.
+    expect(vencidoDemais(t0 - 16 * 60_000, 15, t0)).toBe(false);
+    expect(vencidoDemais(t0 - 30 * 60_000, 15, t0)).toBe(true);
+    // Automático 25: vencido há 26 fala; há 50+ volta ao relógio.
+    expect(vencidoDemais(t0 - 26 * 60_000, 25, t0)).toBe(false);
+    expect(vencidoDemais(t0 - 50 * 60_000, 25, t0)).toBe(true);
+    expect(vencidoDemais(0, 25, t0)).toBe(false);
+    expect(vencidoDemais(t0 + 60_000, 25, t0)).toBe(false);
+  });
+
+  test("registro no futuro não dispara fora de hora", () => {
+    // O motor regrava o relógio para agora e a contagem recomeça no
+    // intervalo configurado, sem travar e sem rajada.
     const t0 = new Date(2026, 11, 22, 12, 0).getTime();
     const natal = { daily: false, time: "", repeatEveryMinutes: 15 };
-    expect(repeticaoDevida(natal, t0 + 60 * 60_000, t0)).toBe(true);
-    expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: t0 + 60 * 60_000, ultimoAnuncioMs: t0 + 60 * 60_000, agoraMs: t0 })).toBe(true);
+    expect(repeticaoDevida(natal, t0 + 60 * 60_000, t0)).toBe(false);
+    expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: t0 + 60 * 60_000, ultimoAnuncioMs: 0, agoraMs: t0 })).toBe(false);
   });
 
   test("duas mensagens no mesmo minuto entram as duas na fila", () => {

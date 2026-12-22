@@ -8,7 +8,7 @@ import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio, encerramentoSemanaAudio, encerramentoSabadoAudio, natalAudio } from "@/assets/vozes";
-import { CHAVE_RELOGIO_AUTOMATICO, DIAS_SEMANA, anuncioAutomaticoDevido, enqueuePendingDaily, estaNaHora, horariosDoPreset, prunePendingDaily, repeticaoDevida, rotuloDias, tocaNoDia, type PendingDaily } from "@/lib/gym-messages-schedule";
+import { CHAVE_RELOGIO_AUTOMATICO, DIAS_SEMANA, anuncioAutomaticoDevido, enqueuePendingDaily, estaNaHora, horariosDoPreset, prunePendingDaily, repeticaoDevida, respiroRespeitado, rotuloDias, tocaNoDia, vencidoDemais, type PendingDaily } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
 import { canClaimSpeakerLock, isAutomaticSpeakerDevice, type SpeakerLock } from "@/lib/gym-speaker-lock";
 import { SerialVoiceGenerationQueue, autoCandidateOrder, partitionReadyFirst, presetVoicePlan, warmRetryDelayMs, type VoiceGenerationPriority } from "@/lib/gym-message-voice";
@@ -772,8 +772,9 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const [birthdayName, setBirthdayName] = useState("");
   // Relógio do automático na chave nova: a antiga foi gravada pelas
   // falas do Natal/horário fixo e empurrava o automático para sempre.
-  // Sem registro na chave nova, ele está devido já na abertura
-  // (respeitado o respiro de 1 minuto depois de qualquer fala).
+  // Sem registro na chave nova, a contagem nasce na abertura e ele só
+  // fala depois do intervalo configurado (relógio vazio devido na
+  // abertura virava rajada ao reabrir).
   const lastAutoAt = useRef<number>(Number(readLocal(CHAVE_RELOGIO_AUTOMATICO) || 0));
   const lastDailyKey = useRef("");
   const autoIndex = useRef(0);
@@ -972,8 +973,14 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
 
   const presetKey = (preset: Preset) =>
     `${preset.id}|${preset.text.trim().toLowerCase().replace(/\s+/g, " ")}`;
-  const speakPreset = async (preset: Preset): Promise<boolean> => {
+  const speakPreset = async (preset: Preset, automatica = false): Promise<boolean> => {
     const ok = await speakPresetVoice(preset.id, preset.text, configRef.current.volume);
+    if (!ok && automatica) {
+      // Falha de gerar voz também entra no respiro: sem isto, pendente,
+      // repetição e automático tentavam gerar um atrás do outro ao
+      // reabrir e o erro vermelho vinha em sequência (22/12).
+      try { localStorage.setItem("alt-gym-messages-last-announcement", String(Date.now())); } catch { /* ignore */ }
+    }
     if (ok) {
       lastSpokenKey.current = presetKey(preset);
       try {
@@ -1281,6 +1288,41 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         } catch { /* ignore */ }
       };
       savePendingQueue(pendingQueue);
+
+      // Reconciliação dos relógios ANTES de qualquer fala (rajada ao
+      // reabrir, 22/12): relógio vazio nasce agora e conta o intervalo
+      // configurado; registro no futuro e vencido há dois intervalos
+      // ou mais (programa ficou fechado) voltam para agora em vez de
+      // falar fora de hora. Quem já tentou nesta sessão e está
+      // esperando nova tentativa NÃO é zerado: falha de geração não
+      // consome horário nem contagem.
+      const agoraMs = Date.now();
+      const repeticoesDevidas: { preset: Preset; chave: string }[] = [];
+      for (const preset of cfg.presets) {
+        const minutos = Number(preset.repeatEveryMinutes) || 0;
+        if (minutos <= 0 || !preset.text.trim()) continue;
+        const chave = `alt-gym-messages-repeat-${preset.id}`;
+        const ultima = Number(localStorage.getItem(chave) || 0);
+        if (!ultima || ultima > agoraMs || (vencidoDemais(ultima, minutos, agoraMs) && !voiceRetryAt.current.has(chave))) {
+          try { localStorage.setItem(chave, String(agoraMs)); } catch { /* ignore */ }
+          continue;
+        }
+        if (repeticaoDevida(preset, ultima, agoraMs)) repeticoesDevidas.push({ preset, chave });
+      }
+      if (cfg.autoEnabled) {
+        const intervalo = Math.max(5, cfg.intervalMinutes);
+        if (!lastAutoAt.current || lastAutoAt.current > agoraMs || (vencidoDemais(lastAutoAt.current, intervalo, agoraMs) && !autoRetryAt.current)) {
+          lastAutoAt.current = agoraMs;
+          try { localStorage.setItem(CHAVE_RELOGIO_AUTOMATICO, String(agoraMs)); } catch { /* ignore */ }
+        }
+      }
+      // Respiro guardado entre QUAISQUER anúncios automáticos: no
+      // máximo uma fala automática por minuto, mesmo com pendente,
+      // repetição e automático devidos ao mesmo tempo ao reabrir.
+      // As devidas esperam o respiro sem perder a vez.
+      const ultimoAnuncioMs = Number(localStorage.getItem("alt-gym-messages-last-announcement") || 0);
+      if (!respiroRespeitado(ultimoAnuncioMs, agoraMs)) return;
+
       for (const pending of pendingQueue) {
         const preset = cfg.presets.find((x) => x.id === pending.presetId);
         if (!preset) {
@@ -1294,7 +1336,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         if (!audioPronto()) return;
         announcementInFlight.current = true;
         try {
-          if (await speakPreset(preset)) {
+          if (await speakPreset(preset, true)) {
             lastDailyKey.current = pending.dailyKey;
             try {
               localStorage.setItem("alt-gym-messages-last-daily", pending.dailyKey);
@@ -1317,16 +1359,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       // Repetição própria (Natal a cada 20 minutos), separada do
       // automático. Só marca a contagem depois que tocou; se falhar,
       // tenta de novo em 1 minuto, não daqui a 20.
-      for (const preset of cfg.presets) {
-        const minutos = Number(preset.repeatEveryMinutes) || 0;
-        if (minutos <= 0 || !preset.text.trim()) continue;
-        const chave = `alt-gym-messages-repeat-${preset.id}`;
-        const ultima = Number(localStorage.getItem(chave) || 0);
-        if (!ultima) {
-          try { localStorage.setItem(chave, String(Date.now())); } catch { /* ignore */ }
-          continue;
-        }
-        if (!repeticaoDevida(preset, ultima, Date.now())) continue;
+      for (const { preset, chave } of repeticoesDevidas) {
         // Esperando nova tentativa: não trava o automático nem outra
         // repetição — segue para as próximas programações.
         if (Date.now() < (voiceRetryAt.current.get(chave) ?? 0)) continue;
@@ -1334,7 +1367,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         announcementInFlight.current = true;
         const repeatStartedAt = Date.now();
         try {
-          if (await speakPreset(preset)) {
+          if (await speakPreset(preset, true)) {
             // Relógio conta do INÍCIO da fala, não do fim: contar do fim
             // somava a duração da mensagem a cada intervalo (15 virava
             // 15 + duração + tick, e parecia que demorava demais).
@@ -1370,7 +1403,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         ligado: cfg.autoEnabled,
         intervaloMinutos: cfg.intervalMinutes,
         ultimoAutomaticoMs: lastAutoAt.current,
-        ultimoAnuncioMs: Number(localStorage.getItem("alt-gym-messages-last-announcement") || 0),
+        ultimoAnuncioMs,
         agoraMs: Date.now(),
       })) return;
       if (Date.now() < autoRetryAt.current) return;
@@ -1411,9 +1444,18 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             void warmGeneratedVoice(preset.text);
           }
         }
+        let geracoesTentadas = 0;
         for (const preset of partitionReadyFirst(ordered, readyIds)) {
+          // No máximo uma geração por ciclo do automático: tentar gerar
+          // todas as candidatas editadas em sequência era erro atrás de
+          // erro segurando o motor. As outras são pré-geradas em
+          // segundo plano e entram prontas na próxima.
+          if (!readyIds.has(preset.id)) {
+            if (geracoesTentadas >= 1) continue;
+            geracoesTentadas += 1;
+          }
           const autoStartedAt = Date.now();
-          if (await speakPreset(preset)) {
+          if (await speakPreset(preset, true)) {
             // Intervalo conta do início da fala (ver repetição acima).
             lastAutoAt.current = autoStartedAt;
             try { localStorage.setItem(CHAVE_RELOGIO_AUTOMATICO, String(lastAutoAt.current)); } catch { /* ignore */ }
@@ -1516,7 +1558,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-violet-400/50 bg-violet-400/5 p-2.5 text-sm">
             <span className="flex items-center gap-1.5 font-bold"><Repeat2 className="h-4 w-4 text-violet-400" /> Anúncio automático geral</span>
             <label className="flex items-center gap-1 font-semibold">
-              <input type="checkbox" disabled={!canEditConfig} checked={config.autoEnabled} onChange={(e) => { if (e.target.checked) { lastAutoAt.current = 0; try { localStorage.removeItem(CHAVE_RELOGIO_AUTOMATICO); } catch { /* ignore */ } } setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
+              <input type="checkbox" disabled={!canEditConfig} checked={config.autoEnabled} onChange={(e) => { if (e.target.checked) { lastAutoAt.current = Date.now() - Math.max(5, config.intervalMinutes) * 60_000; try { localStorage.setItem(CHAVE_RELOGIO_AUTOMATICO, String(lastAutoAt.current)); } catch { /* ignore */ } } setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
               Ligado, a cada
             </label>
             <Input type="number" disabled={!canEditConfig} min={5} step={5} className="h-8 w-20" value={config.intervalMinutes} onChange={(e) => { const minutos = Number(e.target.value); if (Number.isFinite(minutos) && minutos >= 1) setConfig((c) => ({ ...c, intervalMinutes: minutos })); }} />

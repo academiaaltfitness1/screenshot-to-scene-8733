@@ -103,10 +103,10 @@ export function rotuloDias(preset: ScheduledPreset): string {
 export function repeticaoDevida(preset: ScheduledPreset, ultimaVezMs: number, agoraMs: number): boolean {
   const minutos = Number(preset.repeatEveryMinutes) || 0;
   if (minutos <= 0 || !ultimaVezMs) return false;
-  // Registro no futuro (relógio do computador acertado para trás) não
-  // pode travar a repetição até esse futuro chegar: está devida e o
-  // relógio dela é regravado no início da fala.
-  if (ultimaVezMs > agoraMs) return true;
+  // Registro no futuro (relógio acertado para trás): não dispara fora
+  // de hora; o motor regrava o relógio dela para agora e a contagem
+  // recomeça no intervalo configurado.
+  if (ultimaVezMs > agoraMs) return false;
   return agoraMs - ultimaVezMs >= Math.max(1, minutos) * 60_000;
 }
 
@@ -134,15 +134,15 @@ export function anuncioAutomaticoDevido(opcoes: {
 }): boolean {
   if (!opcoes.ligado) return false;
   const intervaloMs = Math.max(5, opcoes.intervaloMinutos) * 60_000;
-  // Registro no futuro (relógio acertado para trás) não trava o
-  // automático: ignora o registro impossível e ele fica devido.
-  const ultimoAutomaticoMs = opcoes.ultimoAutomaticoMs > opcoes.agoraMs ? 0 : opcoes.ultimoAutomaticoMs;
-  const ultimoAnuncioMs = opcoes.ultimoAnuncioMs > opcoes.agoraMs ? 0 : opcoes.ultimoAnuncioMs;
-  if (opcoes.agoraMs - ultimoAutomaticoMs < intervaloMs) return false;
-  if (ultimoAnuncioMs > ultimoAutomaticoMs) {
-    if (opcoes.agoraMs - ultimoAnuncioMs < 60_000) return false;
-  }
-  return true;
+  // Relógio vazio NÃO é devido: a contagem nasce na abertura e o
+  // automático só fala depois do intervalo configurado (era uma das
+  // falas da rajada ao reabrir em 22/12). Ligar o automático na mão
+  // grava o relógio já vencido, então continua falando na hora.
+  // Registro no futuro também não dispara fora de hora: o motor
+  // regrava o relógio para agora.
+  if (!opcoes.ultimoAutomaticoMs || opcoes.ultimoAutomaticoMs > opcoes.agoraMs) return false;
+  if (opcoes.agoraMs - opcoes.ultimoAutomaticoMs < intervaloMs) return false;
+  return respiroRespeitado(opcoes.ultimoAnuncioMs, opcoes.agoraMs);
 }
 
 /**
@@ -196,4 +196,26 @@ export function prunePendingDaily(
     vistos.add(item.dailyKey);
     return true;
   });
+}
+
+/** Respiro mínimo entre QUAISQUER anúncios automáticos (horário fixo,
+ *  repetição própria e automático geral): no máximo uma fala
+ *  automática por minuto, mesmo ao reabrir com várias devidas. Antes
+ *  o respiro só valia para o automático geral e, ao reabrir, pendente
+ *  + Natal + automático falavam um atrás do outro (22/12). */
+export const RESPIRO_ENTRE_ANUNCIOS_MS = 60_000;
+
+export function respiroRespeitado(ultimoAnuncioMs: number, agoraMs: number): boolean {
+  if (!ultimoAnuncioMs || ultimoAnuncioMs > agoraMs) return true;
+  return agoraMs - ultimoAnuncioMs >= RESPIRO_ENTRE_ANUNCIOS_MS;
+}
+
+/** Vencido há pelo menos dois intervalos inteiros: o programa ficou
+ *  fechado e perdeu ciclos. Não fala fora de hora ao reabrir — o
+ *  relógio volta para agora e a próxima sai no intervalo configurado.
+ *  Vencido há menos de dois intervalos (tick atrasado, janela atrás)
+ *  continua devido normalmente. */
+export function vencidoDemais(ultimaVezMs: number, intervaloMinutos: number, agoraMs: number): boolean {
+  if (!ultimaVezMs || ultimaVezMs > agoraMs) return false;
+  return agoraMs - ultimaVezMs >= 2 * Math.max(1, intervaloMinutos) * 60_000;
 }
