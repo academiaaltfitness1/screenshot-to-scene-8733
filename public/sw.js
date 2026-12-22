@@ -10,7 +10,7 @@
 // a cópia guardada deste aplicativo e atualiza por trás. Arquivo com
 // nome versionado (/assets/) vem da cópia guardada na hora.
 const APP = new URL(self.location.href).searchParams.get("app") || "principal";
-const VERSION = "v76";
+const VERSION = "v77";
 const CACHE = `alt-${APP}-${VERSION}`;
 const SHELL = APP === "principal" ? "/" : `/${APP}`;
 const NAV_NETWORK_WAIT_MS = 1800;
@@ -58,7 +58,10 @@ function usableStatic(request, url, res) {
 }
 
 self.addEventListener("install", (e) => {
-  self.skipWaiting();
+  // Sem skipWaiting: publicar nao pode assumir no meio do uso, travar o
+  // programa da academia nem pausar a musica. A versao nova fica
+  // esperando e assume na proxima abertura, depois de fechar as janelas
+  // deste aplicativo. A pagina mostra so um aviso discreto.
   e.waitUntil(
     caches.open(CACHE)
       .then((cache) => cache.add(SHELL))

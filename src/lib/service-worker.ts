@@ -9,6 +9,31 @@ export function shouldAutoRecover(attempts: number): boolean {
   return attempts < MAX_AUTO_RECOVER;
 }
 
+/** Versão nova só avisa; nunca recarrega a página em uso (música tocando). */
+export function shouldShowUpdateNotice(hasController: boolean, state: string | null | undefined): boolean {
+  return hasController && state === "installed";
+}
+
+function showUpdateNotice(app: AppId): void {
+  try {
+    const id = `alt-update-notice-${app}`;
+    if (document.getElementById(id)) return;
+    const notice = document.createElement("div");
+    notice.id = id;
+    notice.setAttribute("role", "status");
+    notice.style.cssText = "position:fixed;right:12px;top:12px;z-index:2147483000;max-width:min(340px,calc(100vw - 24px));background:#111827;color:#fff;border:1px solid rgba(250,204,21,.65);border-radius:10px;padding:10px 36px 10px 12px;font:600 13px/1.35 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.35)";
+    notice.textContent = "Atualização pronta. Ela entra na próxima abertura do programa, sem interromper agora.";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.setAttribute("aria-label", "Fechar aviso de atualização");
+    close.textContent = "×";
+    close.style.cssText = "position:absolute;right:6px;top:4px;border:0;background:transparent;color:#facc15;font-size:20px;line-height:1;cursor:pointer;padding:4px";
+    close.addEventListener("click", () => notice.remove());
+    notice.appendChild(close);
+    document.body.appendChild(notice);
+  } catch { /* aviso é opcional; atualização continua esperando */ }
+}
+
 function controllerApp(): AppId | null {
   try {
     const script = navigator.serviceWorker.controller?.scriptURL;
@@ -63,9 +88,15 @@ export async function recoverInstalledApp(app: AppId): Promise<void> {
 
 /**
  * Registra o service worker só deste aplicativo (escopo e cache próprios)
- * e procura versão nova ao abrir/voltar. Recarrega uma vez quando a versão
- * nova — ou o escopo certo, saindo do service worker compartilhado antigo —
- * assume o controle.
+ * e procura versão nova ao abrir/voltar e de tempos em tempos.
+ *
+ * Publicar NÃO pode travar o programa da academia nem pausar a música:
+ * a versão nova fica esperando (sem skipWaiting no sw.js), esta página
+ * nunca recarrega sozinha por atualização e só aparece um aviso discreto.
+ * Ela assume quando todas as janelas deste aplicativo forem fechadas e
+ * o programa for aberto de novo. A única recarga automática mantida é a
+ * correção inicial de escopo errado (aluno sob o service worker do
+ * principal), que acontece na abertura, antes do uso.
  */
 export function registerAppServiceWorker(app: AppId): void {
   if (typeof window === "undefined" || !("serviceWorker" in navigator) || registered.has(app)) return;
@@ -74,17 +105,22 @@ export function registerAppServiceWorker(app: AppId): void {
   const hadController = !!navigator.serviceWorker.controller;
   const wrongController = hadController && controllerApp() !== null && controllerApp() !== app;
   let reloading = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!hadController || reloading) return;
-    reloading = true;
-    reloadOnceGuarded(`alt-sw-reload-${app}`);
-  });
   void navigator.serviceWorker.register(script, { scope, updateViaCache: "none" }).then((registration) => {
     const check = () => { void registration.update().catch(() => undefined); };
+    const watchWorker = (worker: ServiceWorker | null) => {
+      if (!worker) return;
+      if (shouldShowUpdateNotice(hadController, worker.state)) showUpdateNotice(app);
+      worker.addEventListener("statechange", () => {
+        if (shouldShowUpdateNotice(hadController, worker.state)) showUpdateNotice(app);
+      });
+    };
+    if (registration.waiting && hadController) showUpdateNotice(app);
+    registration.addEventListener("updatefound", () => watchWorker(registration.installing));
     check();
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") check();
     });
+    window.setInterval(check, 30 * 60 * 1000);
     // Página do aluno controlada pelo service worker do principal (escopo
     // "/"): registrar o do aluno não troca o controle desta abertura.
     // Quando o certo estiver ativo, recarrega uma vez para ele assumir —
