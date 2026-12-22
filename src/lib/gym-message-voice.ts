@@ -25,6 +25,73 @@ export function presetVoicePlan(
  * A última falada vai para o fim, mantendo o "nunca a mesma em seguida"
  * enquanto houver outra que consiga falar.
  */
+/**
+ * Fila de geração da voz: UMA geração por vez. Ao abrir o programa, a
+ * pré-geração disparava todas as frases editadas em paralelo, cada uma
+ * com tentativas sobrepostas no cliente e no servidor — o serviço
+ * recusava/limitava e o anúncio automático chegava sem áudio pronto,
+ * enquanto o clique manual, sozinho, conseguia falar. Pedido de fala
+ * (manual ou automático) passa na frente da pré-geração que ainda não
+ * começou; a que já está gerando termina primeiro.
+ */
+export type VoiceGenerationPriority = "speak" | "warm";
+
+type QueuedJob<T> = {
+  priority: VoiceGenerationPriority;
+  run: () => Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+};
+
+export class SerialVoiceGenerationQueue {
+  private queue: QueuedJob<unknown>[] = [];
+  private running = false;
+
+  enqueue<T>(priority: VoiceGenerationPriority, run: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const job: QueuedJob<unknown> = {
+        priority,
+        run: run as () => Promise<unknown>,
+        resolve: resolve as (value: unknown) => void,
+        reject,
+      };
+      if (priority === "speak") {
+        const firstWarm = this.queue.findIndex((queued) => queued.priority === "warm");
+        if (firstWarm === -1) this.queue.push(job);
+        else this.queue.splice(firstWarm, 0, job);
+      } else {
+        this.queue.push(job);
+      }
+      void this.pump();
+    });
+  }
+
+  private async pump(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      for (;;) {
+        const job = this.queue.shift();
+        if (!job) return;
+        try {
+          job.resolve(await job.run());
+        } catch (error) {
+          job.reject(error);
+        }
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+}
+
+/** Espera entre tentativas de pré-geração: curta no começo, depois
+ *  espaçada, sem martelar o serviço de voz. */
+export function warmRetryDelayMs(attempt: number): number {
+  const delays = [15_000, 30_000, 60_000, 120_000, 300_000];
+  return delays[Math.min(Math.max(attempt, 0), delays.length - 1)]!;
+}
+
 export function autoCandidateOrder<T extends { id: string }>(
   presets: T[],
   firstId: string | undefined,

@@ -11,7 +11,8 @@ import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversario
 import { DIAS_SEMANA, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
 import { canClaimSpeakerLock, isAutomaticSpeakerDevice, type SpeakerLock } from "@/lib/gym-speaker-lock";
-import { autoCandidateOrder, presetVoicePlan } from "@/lib/gym-message-voice";
+import { SerialVoiceGenerationQueue, autoCandidateOrder, presetVoicePlan, warmRetryDelayMs, type VoiceGenerationPriority } from "@/lib/gym-message-voice";
+import { loadPersistedGeneratedVoice, savePersistedGeneratedVoice } from "@/lib/gym-generated-voice-cache";
 import {
   GYM_MESSAGES_CONFIG_TITLE,
   canAnswerGymMessagesConfigRequest,
@@ -459,44 +460,70 @@ export function applyGymVoiceVolumeCommand(command: {
  * O áudio é gerado no servidor do ALT e toca no alto-falante do computador. */
 const generatedVoiceCache = new Map<string, string[]>();
 const generatedVoiceInFlight = new Map<string, Promise<string[]>>();
+// UMA geração por vez neste aparelho: pré-gerar todas as frases
+// editadas em paralelo fazia o serviço de voz recusar e o anúncio
+// automático chegava sem áudio (o clique manual, sozinho, falava).
+const generatedVoiceQueue = new SerialVoiceGenerationQueue();
 
 function spokenGymText(text: string) {
   return text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
 }
 
+async function generateAudiosOnce(spoken: string): Promise<string[]> {
+  // O servidor limita a própria geração (2 tentativas curtas); o prazo
+  // daqui é maior que o dele para nunca desistir com a geração ainda
+  // rodando lá e disparar outra por cima — era assim que as tentativas
+  // se sobrepunham e o serviço limitava.
+  const audios = await Promise.race([
+    synthesizeSpeech({ data: { text: spoken } }).then((r) => r.audios),
+    new Promise<never>((_, reject) =>
+      window.setTimeout(() => reject(new Error("tempo esgotado")), 40_000),
+    ),
+  ]);
+  if (!audios.length) throw new Error("sem áudio");
+  return audios;
+}
+
 /**
- * Gera (ou reaproveita) a voz de um texto, com cache pela frase exata.
- * Alterar a frase muda a chave do cache: a próxima fala já usa o texto
+ * Gera (ou reaproveita) a voz de um texto, com cache pela frase exata
+ * em memória E guardado neste aparelho: gerou uma vez, fechar/abrir o
+ * programa não perde o áudio e o automático toca sem depender do
+ * serviço. Alterar a frase muda a chave: a próxima fala já usa o texto
  * novo, sem publicar, sem F5 e sem reaproveitar áudio da frase antiga.
- * Chamadas simultâneas da mesma frase compartilham uma geração só.
+ * Chamadas simultâneas da mesma frase compartilham uma geração só, e
+ * frases diferentes geram uma por vez, fala na frente da pré-geração.
  */
-async function getGeneratedAudios(spoken: string): Promise<string[]> {
+async function getGeneratedAudios(
+  spoken: string,
+  priority: VoiceGenerationPriority = "speak",
+): Promise<string[]> {
   const cached = generatedVoiceCache.get(spoken);
   if (cached?.length) return cached;
   const inFlight = generatedVoiceInFlight.get(spoken);
   if (inFlight) return inFlight;
-  const promise = (async () => {
+  const promise = generatedVoiceQueue.enqueue(priority, async () => {
+    const ready = generatedVoiceCache.get(spoken);
+    if (ready?.length) return ready;
+    const persisted = await loadPersistedGeneratedVoice(spoken);
+    if (persisted?.length) {
+      generatedVoiceCache.set(spoken, persisted);
+      return persisted;
+    }
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        // Geração travada não pode segurar a fila: 25s por tentativa.
-        const audios = await Promise.race([
-          synthesizeSpeech({ data: { text: spoken } }).then((r) => r.audios),
-          new Promise<never>((_, reject) =>
-            window.setTimeout(() => reject(new Error("tempo esgotado")), 25_000),
-          ),
-        ]);
-        if (audios.length) {
-          generatedVoiceCache.set(spoken, audios);
-          return audios;
-        }
-        lastError = new Error("sem áudio");
+        const audios = await generateAudiosOnce(spoken);
+        generatedVoiceCache.set(spoken, audios);
+        void savePersistedGeneratedVoice(spoken, audios);
+        return audios;
       } catch (error) {
         lastError = error;
+        // Pausa antes de repetir: martelar o serviço só piora o limite.
+        if (attempt === 0) await new Promise((resolve) => window.setTimeout(resolve, 3_000));
       }
     }
     throw lastError ?? new Error("sem áudio");
-  })();
+  });
   generatedVoiceInFlight.set(spoken, promise);
   try {
     return await promise;
@@ -508,13 +535,20 @@ async function getGeneratedAudios(spoken: string): Promise<string[]> {
 /**
  * Pré-gera e guarda a voz do texto editado assim que ele é alterado (e
  * ao abrir o programa), para a próxima fala sair instantânea com a
- * frase nova — sem esperar gerar na hora do anúncio. Falha aqui é
- * silenciosa: na hora de falar tenta de novo e avisa na tela.
+ * frase nova — sem esperar gerar na hora do anúncio. Resolve true se o
+ * áudio ficou pronto (gerado ou já guardado); quem chama repete com
+ * espera crescente enquanto não ficar, em vez de desistir em silêncio.
  */
-export function warmGeneratedVoice(text: string) {
+export async function warmGeneratedVoice(text: string): Promise<boolean> {
   const spoken = spokenGymText(text);
-  if (!spoken || generatedVoiceCache.has(spoken)) return;
-  void getGeneratedAudios(spoken).catch(() => { /* tenta de novo ao falar */ });
+  if (!spoken) return true;
+  if (generatedVoiceCache.has(spoken)) return true;
+  try {
+    await getGeneratedAudios(spoken, "warm");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function speakGymMessage(
@@ -530,14 +564,15 @@ export async function speakGymMessage(
   toast.success(
     opts?.preview
       ? "Gerando a prévia para ouvir neste aparelho — ainda não foi para a academia."
-      : "Anunciando no alto-falante...",
+      : "Preparando a mensagem para anunciar...",
   );
-  if (!opts?.preview) duckMusic("abaixar");
-  setVoiceSpeaking(true);
+  // A música só abaixa quando o áudio já está pronto para tocar: antes
+  // ela abaixava, a geração falhava e ficava só o erro na tela.
+  let ducked = false;
   const finishFailure = () => {
     if (generation === voiceGeneration) {
       setVoiceSpeaking(false);
-      if (!opts?.preview) duckMusic("voltar");
+      if (ducked) duckMusic("voltar");
     }
     if (opts?.notifyFailure !== false) {
       toast.error("Não consegui gerar a voz agora. Tente de novo em alguns segundos.");
@@ -548,6 +583,8 @@ export async function speakGymMessage(
     const audios = await getGeneratedAudios(spoken);
     if (generation !== voiceGeneration) return false;
     if (!audios.length) return finishFailure();
+    if (!opts?.preview) { duckMusic("abaixar"); ducked = true; }
+    setVoiceSpeaking(true);
     for (const base64 of audios) {
       if (generation !== voiceGeneration) return false;
       const started = await new Promise<boolean>((resolve) => {
@@ -764,19 +801,49 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   // assim que o texto muda (editado aqui ou recebido de outro aparelho)
   // e ao abrir o programa, a voz nova já é gerada e guardada neste
   // alto-falante. Debounce curto só para não gerar a cada tecla.
+  // Quem dispara sozinho primeiro: repetição própria (Natal), horário
+  // fixo, anúncio automático; o resto depois. Pré-geração em paralelo
+  // de todas as frases era o que derrubava a geração do automático.
   const editedPresetTexts = config.presets
     .filter((preset) => {
       const padrao = DEFAULTS.presets.find((d) => d.id === preset.id);
       return preset.text.trim() && preset.text !== padrao?.text;
     })
+    .sort((a, b) => {
+      const rank = (preset: Preset) =>
+        (Number(preset.repeatEveryMinutes) || 0) > 0 ? 0
+        : preset.daily && preset.time ? 1
+        : (preset.auto ?? true) ? 2
+        : 3;
+      return rank(a) - rank(b);
+    })
     .map((preset) => preset.text)
     .join("\u0000");
   useEffect(() => {
     if (!configLoaded || !speakerHere || !editedPresetTexts) return;
-    const timer = window.setTimeout(() => {
-      editedPresetTexts.split("\u0000").forEach((text) => warmGeneratedVoice(text));
-    }, 900);
-    return () => window.clearTimeout(timer);
+    let cancelled = false;
+    let timer = 0;
+    const wait = (ms: number) =>
+      new Promise<void>((resolve) => { timer = window.setTimeout(resolve, ms); });
+    void (async () => {
+      // Debounce curto só para não gerar a cada tecla.
+      await wait(900);
+      let pending = [...new Set(editedPresetTexts.split("\u0000"))];
+      // Uma frase por vez, rodando a fila: a que falhar volta na
+      // próxima rodada com espera crescente, sem travar as outras e
+      // sem desistir — o automático precisa do áudio pronto antes da
+      // hora, não de uma tentativa única ao abrir.
+      for (let attempt = 0; pending.length && attempt < 8 && !cancelled; attempt += 1) {
+        const failed: string[] = [];
+        for (const text of pending) {
+          if (cancelled) return;
+          if (!(await warmGeneratedVoice(text))) failed.push(text);
+        }
+        pending = failed;
+        if (pending.length && !cancelled) await wait(warmRetryDelayMs(attempt));
+      }
+    })();
+    return () => { cancelled = true; window.clearTimeout(timer); };
   }, [configLoaded, speakerHere, editedPresetTexts]);
 
   // Ao entrar no programa — administrador ou professor, sem abrir o

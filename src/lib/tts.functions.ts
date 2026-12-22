@@ -71,7 +71,7 @@ async function openVoiceSocket(url: string): Promise<VoiceSocket> {
   const ws = new WebSocket(url);
   ws.binaryType = "arraybuffer";
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("timeout")), 8000);
+    const timer = setTimeout(() => reject(new Error("timeout")), 6000);
     ws.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
     ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error("websocket")); }, { once: true });
   });
@@ -89,11 +89,15 @@ async function synthesizeVoz1(text: string): Promise<string> {
   const chunks: Uint8Array[] = [];
   try {
     const done = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("timeout")), 15000);
+      const timer = setTimeout(() => reject(new Error("timeout")), 10000);
       socket.onError(() => { clearTimeout(timer); reject(new Error("websocket")); });
       socket.onClose(() => {
-        // Fechou depois de entregar o áudio: vale o que chegou.
-        if (chunks.length) { clearTimeout(timer); resolve(); }
+        clearTimeout(timer);
+        // Fechou depois de entregar o áudio: vale o que chegou. Fechou
+        // sem entregar nada: erro na hora, para a nova tentativa não
+        // esperar o prazo inteiro segurando a fila do aparelho.
+        if (chunks.length) resolve();
+        else reject(new Error("fechou sem áudio"));
       });
       socket.onMessage((data) => {
         if (typeof data === "string") {
@@ -143,22 +147,51 @@ async function synthesizeVoz1(text: string): Promise<string> {
   return btoa(binary);
 }
 
-export const synthesizeSpeech = createServerFn({ method: "POST" })
-  .inputValidator((input: unknown) => z.object({ text: z.string().min(1).max(600) }).parse(input))
-  .handler(async ({ data }) => {
+// Frase exata já gerada neste servidor: reaproveita em vez de gerar de
+// novo a cada disparo/janela. Pedidos simultâneos da mesma frase
+// compartilham uma geração só — gerar em paralelo era o que fazia o
+// serviço limitar e o anúncio automático falhar.
+const serverVoiceCache = new Map<string, string>();
+const serverVoiceInFlight = new Map<string, Promise<string>>();
+
+async function synthesizeVoz1Cached(text: string): Promise<string> {
+  const cached = serverVoiceCache.get(text);
+  if (cached) return cached;
+  const inFlight = serverVoiceInFlight.get(text);
+  if (inFlight) return inFlight;
+  const promise = (async () => {
     // Avulsa, prévia no celular, texto editado e mensagem nova: tudo na
-    // mesma voz 1 feminina calma das mensagens prontas. Tenta até 3
-    // vezes; se não gerar, erro claro na tela — nunca outra voz.
+    // mesma voz 1 feminina calma das mensagens prontas. Duas tentativas
+    // curtas com pausa (o aparelho também repete com espera); se não
+    // gerar, erro claro na tela — nunca outra voz.
     let lastError: unknown = null;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        return { audios: [await synthesizeVoz1(data.text)] };
+        const audio = await synthesizeVoz1(text);
+        if (serverVoiceCache.size >= 50) {
+          const oldest = serverVoiceCache.keys().next().value;
+          if (oldest) serverVoiceCache.delete(oldest);
+        }
+        serverVoiceCache.set(text, audio);
+        return audio;
       } catch (error) {
         lastError = error;
+        if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 750));
       }
     }
     throw new Error(
       "Não consegui gerar a mensagem na voz 1 agora. Confira a internet e tente de novo — não mandei em outra voz.",
       { cause: lastError },
     );
-  });
+  })();
+  serverVoiceInFlight.set(text, promise);
+  try {
+    return await promise;
+  } finally {
+    if (serverVoiceInFlight.get(text) === promise) serverVoiceInFlight.delete(text);
+  }
+}
+
+export const synthesizeSpeech = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => z.object({ text: z.string().min(1).max(600) }).parse(input))
+  .handler(async ({ data }) => ({ audios: [await synthesizeVoz1Cached(data.text)] }));
