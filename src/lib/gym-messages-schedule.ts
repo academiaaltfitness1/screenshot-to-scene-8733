@@ -105,3 +105,34 @@ export function repeticaoDevida(preset: ScheduledPreset, ultimaVezMs: number, ag
   if (minutos <= 0 || !ultimaVezMs) return false;
   return agoraMs - ultimaVezMs >= Math.max(1, minutos) * 60_000;
 }
+
+/**
+ * Anúncio automático geral devido?
+ *
+ * O relógio dele é SÓ dele: conta desde a última vez que o próprio
+ * automático falou (`ultimoAutomaticoMs`). Repetição própria (Natal de
+ * 15 em 15) e horário fixo NÃO zeram esse relógio — era o defeito de
+ * 22/12: cada fala do Natal empurrava o automático para daqui a
+ * 25 minutos, e com o Natal falando a cada 15 o automático nunca
+ * vencia o intervalo e nenhuma outra mensagem saía.
+ *
+ * A única espera a mais é um respiro curto depois de qualquer anúncio
+ * (`ultimoAnuncioMs`): se o Natal acabou de falar, o automático devido
+ * espera 1 minuto em vez de emendar uma fala na outra — sem perder a
+ * vez, porque o intervalo dele continua vencido.
+ */
+export function anuncioAutomaticoDevido(opcoes: {
+  ligado: boolean;
+  intervaloMinutos: number;
+  ultimoAutomaticoMs: number;
+  ultimoAnuncioMs: number;
+  agoraMs: number;
+}): boolean {
+  if (!opcoes.ligado) return false;
+  const intervaloMs = Math.max(5, opcoes.intervaloMinutos) * 60_000;
+  if (opcoes.agoraMs - opcoes.ultimoAutomaticoMs < intervaloMs) return false;
+  if (opcoes.ultimoAnuncioMs > opcoes.ultimoAutomaticoMs) {
+    if (opcoes.agoraMs - opcoes.ultimoAnuncioMs < 60_000) return false;
+  }
+  return true;
+}

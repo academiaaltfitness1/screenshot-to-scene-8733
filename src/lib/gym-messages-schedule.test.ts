@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
+import { anuncioAutomaticoDevido, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
 
 // 19/12/2026 é sábado, 20/12 domingo, 21/12 segunda (conferido no calendário).
 const bomDiaSemana = { daily: true, time: "06:30", days: [1, 2, 3, 4, 5] };
@@ -79,5 +79,25 @@ describe("mensagens por dia da semana", () => {
     expect(repeticaoDevida(natal, t0, t0 + 15 * 60_000)).toBe(false);
     expect(repeticaoDevida(natal, t0, t0 + 20 * 60_000)).toBe(true);
     expect(repeticaoDevida({ ...natal, repeatEveryMinutes: 0 }, t0, t0 + 60 * 60_000)).toBe(false);
+  });
+
+  test("Natal de 15 em 15 não zera o relógio do automático de 25", () => {
+    // Caso real de 22/12: Natal repetindo a cada 15 minutos e anúncio
+    // automático a cada 25 — só o Natal falava, porque cada fala dele
+    // empurrava o automático para daqui a 25 minutos.
+    const t0 = new Date(2026, 11, 22, 10, 0).getTime();
+    const base = { ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: t0 };
+    // 10:15 o Natal falou; 10:24 o automático ainda não venceu os 25.
+    expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: t0 + 15 * 60_000, agoraMs: t0 + 24 * 60_000 })).toBe(false);
+    // 10:25 venceu, mesmo com o Natal tendo falado às 10:15.
+    expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: t0 + 15 * 60_000, agoraMs: t0 + 25 * 60_000 })).toBe(true);
+    // Natal e automático vencendo juntos (10:30): respiro de 1 minuto
+    // para não emendar as falas, sem perder a vez do automático.
+    expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: t0 + 30 * 60_000, agoraMs: t0 + 30 * 60_000 + 20_000 })).toBe(false);
+    expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: t0 + 30 * 60_000, agoraMs: t0 + 31 * 60_000 })).toBe(true);
+    // Desligado nunca é devido; intervalo curto respeita o mínimo de 5.
+    expect(anuncioAutomaticoDevido({ ...base, ligado: false, ultimoAnuncioMs: 0, agoraMs: t0 + 90 * 60_000 })).toBe(false);
+    expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 1, ultimoAutomaticoMs: t0, ultimoAnuncioMs: 0, agoraMs: t0 + 4 * 60_000 })).toBe(false);
+    expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 1, ultimoAutomaticoMs: t0, ultimoAnuncioMs: 0, agoraMs: t0 + 5 * 60_000 })).toBe(true);
   });
 });

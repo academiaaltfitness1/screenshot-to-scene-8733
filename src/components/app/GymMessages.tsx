@@ -8,7 +8,7 @@ import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio, encerramentoSemanaAudio, encerramentoSabadoAudio, natalAudio } from "@/assets/vozes";
-import { DIAS_SEMANA, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
+import { DIAS_SEMANA, anuncioAutomaticoDevido, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
 import { canClaimSpeakerLock, isAutomaticSpeakerDevice, type SpeakerLock } from "@/lib/gym-speaker-lock";
 import { SerialVoiceGenerationQueue, autoCandidateOrder, presetVoicePlan, warmRetryDelayMs, type VoiceGenerationPriority } from "@/lib/gym-message-voice";
@@ -942,7 +942,15 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     const ok = await speakPresetVoice(preset.id, preset.text, configRef.current.volume);
     if (ok) {
       lastSpokenKey.current = presetKey(preset);
-      try { localStorage.setItem("alt-gym-messages-last-spoken", lastSpokenKey.current); } catch { /* ignore */ }
+      try {
+        localStorage.setItem("alt-gym-messages-last-spoken", lastSpokenKey.current);
+        // Último anúncio qualquer (automático, repetição ou horário
+        // fixo): serve só para o respiro de 1 minuto entre falas. NÃO
+        // zera o relógio do automático — era o Natal de 15 em 15
+        // empurrando o automático de 25 para sempre e nenhuma outra
+        // mensagem saindo.
+        localStorage.setItem("alt-gym-messages-last-announcement", String(Date.now()));
+      } catch { /* ignore */ }
     }
     return ok;
   };
@@ -1233,16 +1241,16 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                 localStorage.setItem("alt-gym-messages-last-daily", pending.dailyKey);
                 localStorage.removeItem("alt-gym-messages-pending-daily");
               } catch { /* ignore */ }
-              lastAutoAt.current = Date.now();
-              try { localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); } catch { /* ignore */ }
+              // Horário fixo NÃO zera o relógio do automático: cada
+              // programação tem o seu, todas respeitadas.
             } else {
               voiceRetryAt.current.set(pending.dailyKey, Date.now() + 60_000);
             }
           } finally { announcementInFlight.current = false; }
           return;
-        } else {
-          return;
         }
+        // Pendente esperando nova tentativa não trava as outras
+        // programações: repetição e automático seguem neste tick.
       }
 
       // Repetição própria (Natal a cada 20 minutos), separada do
@@ -1258,14 +1266,17 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
           continue;
         }
         if (!repeticaoDevida(preset, ultima, Date.now())) continue;
-        if (Date.now() < (voiceRetryAt.current.get(chave) ?? 0)) return;
+        // Esperando nova tentativa: não trava o automático nem outra
+        // repetição — segue para as próximas programações.
+        if (Date.now() < (voiceRetryAt.current.get(chave) ?? 0)) continue;
         if (!audioPronto()) return;
         announcementInFlight.current = true;
         try {
           if (await speakPreset(preset)) {
             try { localStorage.setItem(chave, String(Date.now())); } catch { /* ignore */ }
-            lastAutoAt.current = Date.now();
-            try { localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); } catch { /* ignore */ }
+            // Repetição própria (Natal) NÃO zera o relógio do
+            // automático: de 15 em 15 ela empurrava o automático de
+            // 25 para sempre e nenhuma outra mensagem saía.
           } else {
             voiceRetryAt.current.set(chave, Date.now() + 60_000);
           }
@@ -1286,9 +1297,17 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         seen.add(textKey);
         return true;
       });
-      if (!cfg.autoEnabled || !autoPresets.length) return;
-      const intervalMs = Math.max(5, cfg.intervalMinutes) * 60_000;
-      if (Date.now() - lastAutoAt.current < intervalMs) return;
+      if (!autoPresets.length) return;
+      // Relógio próprio: só o automático zera o automático. Natal e
+      // horário fixo falando no meio não empurram o intervalo dele;
+      // no máximo um respiro de 1 minuto depois de qualquer fala.
+      if (!anuncioAutomaticoDevido({
+        ligado: cfg.autoEnabled,
+        intervaloMinutos: cfg.intervalMinutes,
+        ultimoAutomaticoMs: lastAutoAt.current,
+        ultimoAnuncioMs: Number(localStorage.getItem("alt-gym-messages-last-announcement") || 0),
+        agoraMs: Date.now(),
+      })) return;
       if (Date.now() < autoRetryAt.current) return;
       if (!audioPronto()) return;
       const lastSpokenId = lastSpokenKey.current.split("|")[0] || undefined;
