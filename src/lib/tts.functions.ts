@@ -26,7 +26,7 @@ function escapeXml(text: string) {
 interface VoiceSocket {
   send(data: string): void;
   close(): void;
-  onMessage(fn: (data: string | ArrayBuffer) => void): void;
+  onMessage(fn: (data: string | ArrayBuffer | Blob | Uint8Array) => void): void;
   onError(fn: () => void): void;
   onClose(fn: () => void): void;
 }
@@ -48,7 +48,7 @@ async function openVoiceSocket(url: string): Promise<VoiceSocket> {
       return {
         send: (data) => ws.send(data),
         close: () => { try { ws.close(); } catch { /* ignore */ } },
-        onMessage: (fn) => ws.addEventListener("message", (ev: MessageEvent) => fn(ev.data as string | ArrayBuffer)),
+        onMessage: (fn) => ws.addEventListener("message", (ev: MessageEvent) => fn(ev.data as string | ArrayBuffer | Blob)),
         onError: (fn) => ws.addEventListener("error", fn),
         onClose: (fn) => ws.addEventListener("close", fn),
       };
@@ -64,7 +64,7 @@ async function openVoiceSocket(url: string): Promise<VoiceSocket> {
   return {
     send: (data) => ws.send(data),
     close: () => { try { ws.close(); } catch { /* ignore */ } },
-    onMessage: (fn) => ws.addEventListener("message", (ev: MessageEvent) => fn(ev.data as string | ArrayBuffer)),
+    onMessage: (fn) => ws.addEventListener("message", (ev: MessageEvent) => fn(ev.data as string | ArrayBuffer | Blob)),
     onError: (fn) => ws.addEventListener("error", fn),
     onClose: (fn) => ws.addEventListener("close", fn),
   };
@@ -76,25 +76,44 @@ async function synthesizeVoz1(text: string): Promise<string> {
   try {
     const done = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("timeout")), 10000);
+      // Conversões de binário ainda em andamento (Blob): o fim da
+      // geração só vale depois que todos os pedaços entraram, na
+      // ordem em que chegaram.
+      const pendingChunks: Promise<void>[] = [];
+      let nextChunkIndex = 0;
+      const finish = () => {
+        void Promise.all(pendingChunks).then(() => {
+          clearTimeout(timer);
+          if (chunks.some((chunk) => (chunk?.length ?? 0) > 0)) resolve();
+          else reject(new Error("fechou sem áudio"));
+        });
+      };
       socket.onError(() => { clearTimeout(timer); reject(new Error("websocket")); });
       socket.onClose(() => {
-        clearTimeout(timer);
         // Fechou depois de entregar o áudio: vale o que chegou. Fechou
         // sem entregar nada: erro na hora, para a nova tentativa não
         // esperar o prazo inteiro segurando a fila do aparelho.
-        if (chunks.length) resolve();
-        else reject(new Error("fechou sem áudio"));
+        finish();
       });
       socket.onMessage((data) => {
         if (typeof data === "string") {
-          if (data.includes("Path:turn.end")) { clearTimeout(timer); resolve(); }
+          if (data.includes("Path:turn.end")) finish();
           return;
         }
-        const buf = new Uint8Array(data);
-        if (buf.length < 2) return;
-        const headerLen = (buf[0] << 8) | buf[1];
-        const header = new TextDecoder().decode(buf.subarray(2, 2 + headerLen));
-        if (header.includes("Path:audio")) chunks.push(buf.subarray(2 + headerLen));
+        // O runtime pode entregar o binário como ArrayBuffer, Blob ou
+        // Uint8Array conforme a conexão: aceitar os três, senão o
+        // áudio chega e é descartado como se não tivesse gerado.
+        const index = nextChunkIndex;
+        nextChunkIndex += 1;
+        pendingChunks.push((async () => {
+          const buf = data instanceof Uint8Array
+            ? data
+            : new Uint8Array(data instanceof Blob ? await data.arrayBuffer() : data);
+          if (buf.length < 2) return;
+          const headerLen = (buf[0] << 8) | buf[1];
+          const header = new TextDecoder().decode(buf.subarray(2, 2 + headerLen));
+          if (header.includes("Path:audio")) chunks[index] = buf.subarray(2 + headerLen);
+        })().catch(() => undefined));
       });
     });
     const timestamp = new Date().toISOString();
@@ -121,11 +140,11 @@ async function synthesizeVoz1(text: string): Promise<string> {
   } finally {
     socket.close();
   }
-  const total = chunks.reduce((a, c) => a + c.length, 0);
+  const total = chunks.reduce((a, c) => a + (c?.length ?? 0), 0);
   if (!total) throw new Error("sem áudio");
   const merged = new Uint8Array(total);
   let offset = 0;
-  for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.length; }
+  for (const chunk of chunks) { if (!chunk) continue; merged.set(chunk, offset); offset += chunk.length; }
   let binary = "";
   for (let i = 0; i < merged.length; i += 0x8000) {
     binary += String.fromCharCode(...merged.subarray(i, i + 0x8000));

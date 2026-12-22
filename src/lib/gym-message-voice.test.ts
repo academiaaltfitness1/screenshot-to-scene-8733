@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SerialVoiceGenerationQueue, autoCandidateOrder, partitionReadyFirst, presetVoicePlan, warmRetryDelayMs } from "./gym-message-voice";
+import { SerialVoiceGenerationQueue, audioPauseIsNaturalEnd, autoCandidateOrder, partitionReadyFirst, presetVoicePlan, warmRetryDelayMs } from "./gym-message-voice";
 
 describe("voz da mensagem pronta", () => {
   it("texto padrão usa a gravação, sem gerar", () => {
@@ -89,5 +89,20 @@ describe("automático sem demora de geração", () => {
   it("ninguém pronto: mantém a ordem e gera a escolhida", () => {
     expect(partitionReadyFirst(presets, new Set()).map((p) => p.id))
       .toEqual(["editada", "gravada", "outra"]);
+  });
+});
+
+describe("fim natural do áudio", () => {
+  it("pause logo antes do ended é sucesso, não falha", () => {
+    // Chrome: pause dispara antes de ended, já com ended=true. Era o
+    // Natal falando e voltando como falha: relógio não gravava,
+    // repetia em 1 minuto e ainda mostrava erro de gerar voz.
+    expect(audioPauseIsNaturalEnd(true, 12, 12)).toBe(true);
+    expect(audioPauseIsNaturalEnd(false, 11.99, 12)).toBe(true);
+  });
+
+  it("pause no meio (Parar voz) continua interrupção", () => {
+    expect(audioPauseIsNaturalEnd(false, 3, 12)).toBe(false);
+    expect(audioPauseIsNaturalEnd(false, 0, Number.NaN)).toBe(false);
   });
 });

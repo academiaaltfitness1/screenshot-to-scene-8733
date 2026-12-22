@@ -123,3 +123,23 @@ export function partitionReadyFirst<T extends { id: string }>(
   const notReady = candidates.filter((c) => !readyIds.has(c.id));
   return ready.length ? [...ready, ...notReady] : candidates;
 }
+
+/**
+ * O Chrome dispara `pause` imediatamente ANTES de `ended` quando o
+ * áudio termina naturalmente, com `audio.ended === true`. Tratar todo
+ * `pause` como interrupção fazia uma fala que tocou inteira voltar
+ * como falha: o Natal não gravava o relógio da repetição, tentava de
+ * novo em 1 minuto (falando 3x em poucos minutos, sem respeitar os
+ * 15), mostrava o erro vermelho de gerar voz mesmo tendo falado e
+ * ainda segurava o anúncio automático das outras mensagens.
+ * Só é interrupção de verdade (Parar voz/outra fala) se pausou antes
+ * do fim.
+ */
+export function audioPauseIsNaturalEnd(
+  ended: boolean,
+  currentTime: number,
+  duration: number,
+): boolean {
+  if (ended) return true;
+  return Number.isFinite(duration) && duration > 0 && currentTime >= duration - 0.05;
+}

@@ -11,7 +11,7 @@ import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversario
 import { CHAVE_RELOGIO_AUTOMATICO, DIAS_SEMANA, anuncioAutomaticoDevido, enqueuePendingDaily, estaNaHora, horariosDoPreset, prunePendingDaily, repeticaoDevida, respiroRespeitado, rotuloDias, tocaNoDia, vencidoDemais, type PendingDaily } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
 import { canClaimSpeakerLock, isAutomaticSpeakerDevice, type SpeakerLock } from "@/lib/gym-speaker-lock";
-import { SerialVoiceGenerationQueue, autoCandidateOrder, partitionReadyFirst, presetVoicePlan, warmRetryDelayMs, type VoiceGenerationPriority } from "@/lib/gym-message-voice";
+import { SerialVoiceGenerationQueue, audioPauseIsNaturalEnd, autoCandidateOrder, partitionReadyFirst, presetVoicePlan, warmRetryDelayMs, type VoiceGenerationPriority } from "@/lib/gym-message-voice";
 import { loadPersistedGeneratedVoice, savePersistedGeneratedVoice } from "@/lib/gym-generated-voice-cache";
 import {
   GYM_MESSAGES_CONFIG_TITLE,
@@ -214,8 +214,20 @@ function playRecordedVoice1(
     audio.onerror = finish;
     // Pausar (Parar voz ou outra fala assumindo) NÃO dispara ended/error:
     // sem isto a promessa nunca resolvia, o motor ficava "em andamento"
-    // para sempre e nenhuma automática falava mais até reabrir.
-    audio.onpause = () => { if (!ended) { started = false; finish(); } };
+    // para sempre e nenhuma automática falava mais até reabrir. Mas o
+    // Chrome também dispara pause logo ANTES do ended no fim natural
+    // (ended=true): isso é sucesso, não interrupção — tratar como
+    // falha fazia a fala que tocou inteira não gravar o relógio e
+    // repetir em 1 minuto.
+    audio.onpause = () => {
+      if (ended || audioPauseIsNaturalEnd(audio.ended, audio.currentTime, audio.duration)) {
+        ended = true;
+        started = true;
+      } else {
+        started = false;
+      }
+      finish();
+    };
     // Rede de segurança: áudio travado sem terminar não segura o motor.
     window.setTimeout(finish, 90_000);
     void audio.play().then(() => { started = true; }).catch(finish);
@@ -529,7 +541,10 @@ async function getGeneratedAudios(
       try {
         const audios = await generateAudiosOnce(spoken);
         generatedVoiceCache.set(spoken, audios);
-        void savePersistedGeneratedVoice(spoken, audios);
+        // Espera guardar neste aparelho antes de considerar pronta:
+        // fechar o programa logo depois de gerar não pode perder o
+        // áudio e obrigar a gerar de novo na próxima abertura.
+        await savePersistedGeneratedVoice(spoken, audios);
         return audios;
       } catch (error) {
         lastError = error;
@@ -614,7 +629,20 @@ export async function speakGymMessage(
         audio.onerror = done;
         // Interrompida (Parar voz/outra fala) não dispara ended: sem
         // resolver aqui, o anúncio automático travava "em andamento".
-        audio.onpause = () => { if (!ended) { played = false; done(); } };
+        // Fim natural também dispara pause, mas antes do ended e já
+        // com ended=true: é sucesso. Era o Natal falando certinho e
+        // voltando como falha — relógio da repetição não gravava,
+        // repetia em 1 minuto sem respeitar os 15, mostrava o erro
+        // vermelho de gerar voz e segurava as outras mensagens.
+        audio.onpause = () => {
+          if (ended || audioPauseIsNaturalEnd(audio.ended, audio.currentTime, audio.duration)) {
+            ended = true;
+            played = true;
+          } else {
+            played = false;
+          }
+          done();
+        };
         window.setTimeout(done, 90_000);
         void audio.play().then(() => { played = true; }).catch(done);
       });
@@ -640,20 +668,39 @@ export async function speakGymMessage(
  * "21". Se gerar falhar, avisa claro e resolve false: horário/contagem
  * não são consumidos e os timers tentam de novo em instantes.
  */
+// Erro de geração no automático não pode virar aviso vermelho a cada
+// nova tentativa: avisa uma vez por frase e as repetições seguintes
+// tentam em segundo plano. Clique manual sempre avisa na hora.
+const generationErrorWarnedAt = new Map<string, number>();
+
 async function speakPresetVoice(
   presetId: string,
   text: string,
   volumePercent: number,
+  opts?: { automatica?: boolean },
 ): Promise<boolean> {
   const padrao = DEFAULTS.presets.find((d) => d.id === presetId);
   const plan = presetVoicePlan(text, padrao?.text, Boolean(VOZ1_GRAVADA[presetId]));
   if (plan === "recorded") return playRecordedVoice1(presetId, volumePercent);
-  if (await speakGymMessage(text, volumePercent, { notifyFailure: false })) return true;
-  toast.error(
-    "Não consegui gerar a voz do texto editado agora — NÃO toquei a gravação antiga. Vou tentar de novo em instantes.",
-    { duration: 8000 },
-  );
-  return false;
+  // Separa gerar de tocar: só falha de GERAÇÃO mostra o erro vermelho.
+  // Fala interrompida (Parar voz/outra mensagem) ou fim natural do
+  // áudio nunca podem aparecer como "não consegui gerar" depois que a
+  // mensagem já falou — era o Natal falando e o erro vindo junto.
+  try {
+    await getGeneratedAudios(spokenGymText(text));
+  } catch {
+    const key = `${presetId}\u0000${spokenGymText(text)}`;
+    const warnedAt = generationErrorWarnedAt.get(key) ?? 0;
+    if (!opts?.automatica || Date.now() - warnedAt >= 30 * 60_000) {
+      generationErrorWarnedAt.set(key, Date.now());
+      toast.error(
+        "Não consegui gerar a voz do texto editado agora — NÃO toquei a gravação antiga. Vou tentar de novo em instantes.",
+        { duration: 8000 },
+      );
+    }
+    return false;
+  }
+  return speakGymMessage(text, volumePercent, { notifyFailure: false });
 }
 
 
@@ -974,7 +1021,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const presetKey = (preset: Preset) =>
     `${preset.id}|${preset.text.trim().toLowerCase().replace(/\s+/g, " ")}`;
   const speakPreset = async (preset: Preset, automatica = false): Promise<boolean> => {
-    const ok = await speakPresetVoice(preset.id, preset.text, configRef.current.volume);
+    const ok = await speakPresetVoice(preset.id, preset.text, configRef.current.volume, { automatica });
     if (!ok && automatica) {
       // Falha de gerar voz também entra no respiro: sem isto, pendente,
       // repetição e automático tentavam gerar um atrás do outro ao
@@ -1356,9 +1403,11 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         return;
       }
 
-      // Repetição própria (Natal a cada 20 minutos), separada do
-      // automático. Só marca a contagem depois que tocou; se falhar,
-      // tenta de novo em 1 minuto, não daqui a 20.
+      // Repetição própria (Natal a cada 15 minutos na configuração
+      // dele), separada do automático. Só marca a contagem depois que
+      // tocou; se gerar falhar, tenta de novo em 5 minutos — em 1
+      // minuto ela voltava sempre na frente, no fim do respiro, e o
+      // automático das outras mensagens nunca tinha vez.
       for (const { preset, chave } of repeticoesDevidas) {
         // Esperando nova tentativa: não trava o automático nem outra
         // repetição — segue para as próximas programações.
@@ -1376,7 +1425,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             // automático: de 15 em 15 ela empurrava o automático de
             // 25 para sempre e nenhuma outra mensagem saía.
           } else {
-            voiceRetryAt.current.set(chave, Date.now() + 60_000);
+            voiceRetryAt.current.set(chave, Date.now() + 5 * 60_000);
           }
         } finally { announcementInFlight.current = false; }
         return;
