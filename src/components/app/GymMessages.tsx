@@ -10,6 +10,7 @@ import { isPhoneLike } from "@/lib/device";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio, encerramentoSemanaAudio, encerramentoSabadoAudio, natalAudio } from "@/assets/vozes";
 import { DIAS_SEMANA, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
+import { canClaimSpeakerLock, type SpeakerLock } from "@/lib/gym-speaker-lock";
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentGain: GainNode | null = null;
@@ -86,6 +87,28 @@ function attachVolume(audio: HTMLAudioElement, volumePercent: number, trim = 1) 
     currentGain = null;
     audio.volume = Math.min(1, Math.max(0, Math.pow(Math.max(0, volumePercent) / 400, 1.5) * trim));
   }
+}
+/**
+ * Libera o áudio da voz no primeiro clique/tecla nesta janela. Sem um
+ * gesto, o Chrome nasce com o contexto de áudio suspenso e a mensagem
+ * automática "tocava" muda, consumindo o horário. Clicar em qualquer
+ * lugar (ex.: play da música) já destrava para os anúncios seguintes.
+ */
+function unlockGymVoiceAudio() {
+  try {
+    const ctx = currentContext && currentContext.state !== "closed"
+      ? currentContext
+      : new AudioContext();
+    currentContext = ctx;
+    if (ctx.state === "suspended") void ctx.resume();
+  } catch { /* navegador sem AudioContext: o play direto decide */ }
+}
+function gymVoiceAudioReady(): boolean {
+  if (currentContext?.state === "running") return true;
+  const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+  // Sem registro de gesto nesta janela, o Chrome pode barrar o play:
+  // melhor segurar o anúncio (sem consumir o horário) até um clique.
+  return !activation || activation.hasBeenActive;
 }
 // A fala tem prioridade sobre a música: abaixa o som da música antes de
 // anunciar e devolve o volume quando a mensagem termina (ou é parada).
@@ -451,9 +474,14 @@ function claimSpeakerLock(): boolean {
   try {
     const now = Date.now();
     const raw = localStorage.getItem(SPEAKER_LOCK_KEY);
-    const lock = raw ? (JSON.parse(raw) as { id?: string; at?: number }) : null;
-    if (lock?.id && lock.id !== syncDeviceId() && now - (lock.at ?? 0) < 15_000) return false;
-    localStorage.setItem(SPEAKER_LOCK_KEY, JSON.stringify({ id: syncDeviceId(), at: now }));
+    const lock = raw ? (JSON.parse(raw) as SpeakerLock) : null;
+    // Janela visível assume de janela escondida: era o programa aberto
+    // com música tocando e outra janela segurando o alto-falante.
+    if (!canClaimSpeakerLock(lock, syncDeviceId(), now, !document.hidden)) return false;
+    localStorage.setItem(
+      SPEAKER_LOCK_KEY,
+      JSON.stringify({ id: syncDeviceId(), at: now, visible: !document.hidden }),
+    );
     return true;
   } catch { return true; }
 }
@@ -691,6 +719,28 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     };
     void evaluateSpeaker();
     const speakerTimer = window.setInterval(() => { void evaluateSpeaker(); }, 5_000);
+    // Voltar para esta janela (ou clicar nela) reavalia na hora: se ela
+    // está na frente, assume o alto-falante da janela escondida.
+    const onVisible = () => { if (!document.hidden) void evaluateSpeaker(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    // Primeiro gesto destrava o áudio da voz para os anúncios automáticos.
+    const onGesture = () => unlockGymVoiceAudio();
+    window.addEventListener("pointerdown", onGesture);
+    window.addEventListener("keydown", onGesture);
+    // Sem alto-falante localizado, avisar em vez de ficar mudo: agente
+    // fechado e marcação manual desligada paravam tudo sem explicação.
+    const noSpeakerTimer = window.setTimeout(() => {
+      if (cancelled || speakerHereRef.current) return;
+      if (isPhoneLike() || isStudentScreen()) return;
+      if (Date.now() - lastSpeakerSeenRef.current < 25_000) return;
+      const cfg = configRef.current;
+      if (!cfg.autoEnabled && !cfg.presets.some((preset) => (Number(preset.repeatEveryMinutes) || 0) > 0)) return;
+      toast.warning(
+        "Mensagens automáticas paradas: este aparelho não foi reconhecido como alto-falante da academia. Confira o Agente Local aberto ou abra Mensagens e marque “Este aparelho é o alto-falante da academia”.",
+        { duration: 10_000 },
+      );
+    }, 20_000);
     const onlineTimer = window.setInterval(() => {
       if (!cancelled) setSpeakerOnline(speakerHereRef.current || Date.now() - lastSpeakerSeenRef.current < 25_000);
     }, 5000);
@@ -753,15 +803,32 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       window.clearInterval(speakerTimer);
       window.clearInterval(onlineTimer);
       window.clearTimeout(requestTimer);
+      window.clearTimeout(noSpeakerTimer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+      window.removeEventListener("pointerdown", onGesture);
+      window.removeEventListener("keydown", onGesture);
       offHeartbeat(); offVoice(); offAck(); offStop(); offConfig(); offConfigRequest();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Anúncio automático por intervalo + horários fixos diários.
+  const audioLockedWarnedAt = useRef(0);
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (!speakerHereRef.current) return;
+      // Áudio ainda bloqueado pelo Chrome (nenhum clique nesta janela):
+      // não consome horário nem contagem; tenta de novo na próxima
+      // verificação e avisa uma vez para clicar na tela.
+      const audioPronto = () => {
+        if (gymVoiceAudioReady()) return true;
+        if (Date.now() - audioLockedWarnedAt.current > 5 * 60_000) {
+          audioLockedWarnedAt.current = Date.now();
+          toast.warning("Clique uma vez nesta tela para liberar a voz das mensagens automáticas.", { duration: 8000 });
+        }
+        return false;
+      };
       const now = new Date();
       const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
       // Relê os registros compartilhados a cada verificação: se outra aba
@@ -780,6 +847,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       const due = config.presets.find((preset) => estaNaHora(preset, now));
       const dailyKey = due ? `${due.id}|${now.toDateString()} ${hhmm}` : "";
       if (due && lastDailyKey.current !== dailyKey) {
+        if (!audioPronto()) return;
         lastDailyKey.current = dailyKey;
         try { localStorage.setItem("alt-gym-messages-last-daily", dailyKey); } catch { /* ignore */ }
         // O horário fixo conta como anúncio: o automático só volta depois
@@ -803,6 +871,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
           continue;
         }
         if (repeticaoDevida(preset, ultima, Date.now())) {
+          if (!audioPronto()) return;
           try { localStorage.setItem(chave, String(Date.now())); } catch { /* ignore */ }
           lastAutoAt.current = Date.now();
           try { localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); } catch { /* ignore */ }
@@ -824,6 +893,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       if (!config.autoEnabled || !autoPresets.length) return;
       const intervalMs = Math.max(5, config.intervalMinutes) * 60_000;
       if (Date.now() - lastAutoAt.current < intervalMs) return;
+      if (!audioPronto()) return;
       lastAutoAt.current = Date.now();
       localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current));
       const isLastSpoken = (p: Preset) =>
