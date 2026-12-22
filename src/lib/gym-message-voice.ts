@@ -2,13 +2,13 @@
  * Como uma mensagem pronta deve falar.
  *
  * Texto igual ao padrão usa a gravação da voz 1, sem depender de rede.
- * Texto editado tenta gerar a frase nova; se a geração falhar, cai para
- * a gravação daquela pronta em vez de ficar mudo e consumir o horário
- * (foi o Natal editado tirando o dia 21: a geração falhou, o aviso de
- * erro apareceu e nenhuma mensagem disparou). Mensagem nova, sem
- * gravação, só tem a geração — quem chama tenta a próxima da fila.
+ * Texto editado fala SOMENTE o texto editado, gerado na voz 1 e guardado
+ * em cache. NUNCA cai para a gravação antiga: foi o Natal editado tirando
+ * o dia 21 que disparou falando "21" porque a geração falhou e a reserva
+ * tocou a gravação padrão. Se gerar falhar, quem chama avisa na tela e
+ * tenta de novo depois — anúncio com data removida, nunca.
  */
-export type PresetVoicePlan = "recorded" | "generated-then-recorded" | "generated";
+export type PresetVoicePlan = "recorded" | "generated";
 
 export function presetVoicePlan(
   text: string,
@@ -16,7 +16,6 @@ export function presetVoicePlan(
   hasRecorded: boolean,
 ): PresetVoicePlan {
   if (hasRecorded && defaultText !== undefined && text === defaultText) return "recorded";
-  if (hasRecorded) return "generated-then-recorded";
   return "generated";
 }
 

@@ -458,13 +458,71 @@ export function applyGymVoiceVolumeCommand(command: {
 /** Voz 1 escolhida por Ademar: feminina, calma e acolhedora.
  * O áudio é gerado no servidor do ALT e toca no alto-falante do computador. */
 const generatedVoiceCache = new Map<string, string[]>();
+const generatedVoiceInFlight = new Map<string, Promise<string[]>>();
+
+function spokenGymText(text: string) {
+  return text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
+}
+
+/**
+ * Gera (ou reaproveita) a voz de um texto, com cache pela frase exata.
+ * Alterar a frase muda a chave do cache: a próxima fala já usa o texto
+ * novo, sem publicar, sem F5 e sem reaproveitar áudio da frase antiga.
+ * Chamadas simultâneas da mesma frase compartilham uma geração só.
+ */
+async function getGeneratedAudios(spoken: string): Promise<string[]> {
+  const cached = generatedVoiceCache.get(spoken);
+  if (cached?.length) return cached;
+  const inFlight = generatedVoiceInFlight.get(spoken);
+  if (inFlight) return inFlight;
+  const promise = (async () => {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        // Geração travada não pode segurar a fila: 25s por tentativa.
+        const audios = await Promise.race([
+          synthesizeSpeech({ data: { text: spoken } }).then((r) => r.audios),
+          new Promise<never>((_, reject) =>
+            window.setTimeout(() => reject(new Error("tempo esgotado")), 25_000),
+          ),
+        ]);
+        if (audios.length) {
+          generatedVoiceCache.set(spoken, audios);
+          return audios;
+        }
+        lastError = new Error("sem áudio");
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError ?? new Error("sem áudio");
+  })();
+  generatedVoiceInFlight.set(spoken, promise);
+  try {
+    return await promise;
+  } finally {
+    if (generatedVoiceInFlight.get(spoken) === promise) generatedVoiceInFlight.delete(spoken);
+  }
+}
+
+/**
+ * Pré-gera e guarda a voz do texto editado assim que ele é alterado (e
+ * ao abrir o programa), para a próxima fala sair instantânea com a
+ * frase nova — sem esperar gerar na hora do anúncio. Falha aqui é
+ * silenciosa: na hora de falar tenta de novo e avisa na tela.
+ */
+export function warmGeneratedVoice(text: string) {
+  const spoken = spokenGymText(text);
+  if (!spoken || generatedVoiceCache.has(spoken)) return;
+  void getGeneratedAudios(spoken).catch(() => { /* tenta de novo ao falar */ });
+}
 
 export async function speakGymMessage(
   text: string,
   volumePercent = 400,
   opts?: { preview?: boolean; notifyFailure?: boolean },
 ): Promise<boolean> {
-  const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
+  const spoken = spokenGymText(text);
   if (!spoken) return false;
 
   currentAudio?.pause();
@@ -487,18 +545,7 @@ export async function speakGymMessage(
     return false;
   };
   try {
-    let audios = generatedVoiceCache.get(spoken);
-    if (!audios) {
-      // Geração travada não pode segurar a fila: 25s e cai para a reserva
-      // (gravação da pronta ou próxima mensagem do automático).
-      audios = await Promise.race([
-        synthesizeSpeech({ data: { text: spoken } }).then((r) => r.audios),
-        new Promise<never>((_, reject) =>
-          window.setTimeout(() => reject(new Error("tempo esgotado")), 25_000),
-        ),
-      ]);
-      if (audios.length) generatedVoiceCache.set(spoken, audios);
-    }
+    const audios = await getGeneratedAudios(spoken);
     if (generation !== voiceGeneration) return false;
     if (!audios.length) return finishFailure();
     for (const base64 of audios) {
@@ -529,10 +576,12 @@ export async function speakGymMessage(
 }
 
 /**
- * Fala uma pronta respeitando o texto editado: gera a frase nova e, se a
- * geração falhar, toca a gravação daquela pronta em vez de ficar mudo.
- * Resolve true só quando alguma voz realmente tocou — é isso que libera
- * consumir o horário/contagem nos timers.
+ * Fala uma pronta respeitando o texto editado: texto padrão usa a
+ * gravação; texto editado fala SOMENTE a frase nova gerada (pré-gerada
+ * e guardada ao editar/abrir, para sair instantânea). NUNCA toca a
+ * gravação antiga — foi assim que o Natal sem o dia 21 disparou falando
+ * "21". Se gerar falhar, avisa claro e resolve false: horário/contagem
+ * não são consumidos e os timers tentam de novo em instantes.
  */
 async function speakPresetVoice(
   presetId: string,
@@ -543,11 +592,10 @@ async function speakPresetVoice(
   const plan = presetVoicePlan(text, padrao?.text, Boolean(VOZ1_GRAVADA[presetId]));
   if (plan === "recorded") return playRecordedVoice1(presetId, volumePercent);
   if (await speakGymMessage(text, volumePercent, { notifyFailure: false })) return true;
-  if (plan === "generated-then-recorded") {
-    toast.warning("Não consegui gerar o texto editado agora; tocando a gravação desta mensagem para não ficar sem anúncio.", { duration: 8000 });
-    return playRecordedVoice1(presetId, volumePercent);
-  }
-  toast.error("Não consegui gerar a voz agora. Vou tentar de novo em instantes.");
+  toast.error(
+    "Não consegui gerar a voz do texto editado agora — NÃO toquei a gravação antiga. Vou tentar de novo em instantes.",
+    { duration: 8000 },
+  );
   return false;
 }
 
@@ -711,6 +759,25 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     }, 700);
     return () => window.clearTimeout(timer);
   }, [config, configLoaded]);
+
+  // Frase editada vale na próxima fala, instantânea, sem publicar/F5:
+  // assim que o texto muda (editado aqui ou recebido de outro aparelho)
+  // e ao abrir o programa, a voz nova já é gerada e guardada neste
+  // alto-falante. Debounce curto só para não gerar a cada tecla.
+  const editedPresetTexts = config.presets
+    .filter((preset) => {
+      const padrao = DEFAULTS.presets.find((d) => d.id === preset.id);
+      return preset.text.trim() && preset.text !== padrao?.text;
+    })
+    .map((preset) => preset.text)
+    .join("\u0000");
+  useEffect(() => {
+    if (!configLoaded || !speakerHere || !editedPresetTexts) return;
+    const timer = window.setTimeout(() => {
+      editedPresetTexts.split("\u0000").forEach((text) => warmGeneratedVoice(text));
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [configLoaded, speakerHere, editedPresetTexts]);
 
   // Ao entrar no programa — administrador ou professor, sem abrir o
   // painel — busca a programação compartilhada no banco e aplica somente
@@ -1007,11 +1074,10 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
 
   // Anúncio automático por intervalo + horários fixos diários.
   // REGRA: horário/contagem só é consumido depois que a voz realmente
-  // tocou. Geração falhando (texto editado, ex.: Natal sem o dia 21)
-  // antes consumia o horário, mostrava "não consegui gerar a voz" e
-  // nenhuma mensagem disparava. Agora: pronta editada cai para a
-  // gravação, horário fixo fica pendente e tenta de novo, repetição
-  // tenta de novo em 1 minuto e o automático tenta a próxima da fila.
+  // tocou. Texto editado (ex.: Natal sem o dia 21) fala só a frase nova
+  // pré-gerada ao editar/abrir; se gerar falhar, NUNCA toca a gravação
+  // antiga com a data removida: horário fixo fica pendente e tenta de
+  // novo, repetição tenta em 1 minuto e o automático tenta a próxima.
   const audioLockedWarnedAt = useRef(0);
   useEffect(() => {
     const tick = async () => {
@@ -1278,7 +1344,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                 <div className="grid gap-2 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,1fr)]">
                   <label className="grid content-start gap-1 text-xs font-bold text-muted-foreground">
                     Frase que a voz fala
-                    <textarea disabled={!canEditConfig} className="min-h-20 rounded border border-border bg-background p-2 text-sm font-normal text-foreground" value={preset.text} onChange={(e) => updatePreset(preset.id, { text: e.target.value })} />
+                    <textarea disabled={!canEditConfig} className="min-h-20 rounded border border-border bg-background p-2 text-sm font-normal text-foreground" value={preset.text} onChange={(e) => updatePreset(preset.id, { text: e.target.value })} onBlur={(e) => warmGeneratedVoice(e.target.value)} />
                   </label>
                   <div className="grid content-start gap-2 rounded-lg border border-border/70 bg-background/50 p-2">
                     <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">Programação</p>

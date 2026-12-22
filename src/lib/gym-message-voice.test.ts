@@ -6,10 +6,10 @@ describe("voz da mensagem pronta", () => {
     expect(presetVoicePlan("frase padrão", "frase padrão", true)).toBe("recorded");
   });
 
-  it("Natal editado tenta gerar e cai para a gravação se falhar", () => {
+  it("Natal editado só gera o texto novo, nunca a gravação com o dia 21", () => {
     const padrao = "dias 21, 22 e 23 de dezembro aberto normalmente";
     const editado = "dias 22 e 23 de dezembro aberto normalmente";
-    expect(presetVoicePlan(editado, padrao, true)).toBe("generated-then-recorded");
+    expect(presetVoicePlan(editado, padrao, true)).toBe("generated");
   });
 
   it("mensagem nova sem gravação só gera", () => {
