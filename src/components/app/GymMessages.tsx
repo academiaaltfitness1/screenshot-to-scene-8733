@@ -1331,15 +1331,15 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         <div className="grid gap-3">
           <div className="grid gap-2 lg:grid-cols-2">
             <div className="grid content-start gap-1 rounded-lg border border-primary/40 bg-primary/5 p-2.5 text-sm">
-              <p className="font-bold">
-                {speakerHere
-                  ? "🔊 Alto-falante da academia ligado automaticamente neste computador (recepção). Não precisa marcar nada: abriu o programa, as mensagens já disparam aqui."
-                  : isPhoneLike()
+              {!speakerHere && (
+                <p className="font-bold">
+                  {isPhoneLike()
                     ? "📱 Neste celular as mensagens não tocam sozinhas: “Ouvir antes” toca só aqui e “Falar agora” toca no alto-falante da academia."
                     : speakerOnline
                       ? "🔊 Recepção conectada: mensagem clicada aqui toca no alto-falante da academia."
                       : "🔊 Outra janela deste computador está com o alto-falante. Feche as outras janelas do ALT e deixe só esta."}
-              </p>
+                </p>
+              )}
               {!canEditConfig && <p className="text-xs font-semibold text-muted-foreground">Programação já valendo neste aparelho. Horários, textos e volume são alterados só pelo administrador; você pode ouvir antes, falar agora e parar a voz.</p>}
               <p className="text-xs text-muted-foreground"><strong>Ouvir antes</strong> = toca só neste aparelho (no celular, só no celular), para conferir antes. <strong>Falar agora</strong> = toca no alto-falante da academia, para todos ouvirem. Clicar fora desta janela fecha, com tudo salvo.</p>
             </div>
