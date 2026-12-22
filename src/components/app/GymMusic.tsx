@@ -9,6 +9,7 @@ import {
   onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId,
 } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
+import { canClaimSpeakerLock, isAutomaticSpeakerDevice, type SpeakerLock } from "@/lib/gym-speaker-lock";
 import { supabase } from "@/lib/supabase-app";
 import { searchYoutubeVideos } from "@/lib/youtube.functions";
 import {
@@ -71,7 +72,6 @@ type MusicCommand = MusicCommandBody & { cmdId?: string };
 
 const STATE_KEY = "alt-gym-music-v1";
 const MUSIC_LOCK_KEY = "alt-music-lock";
-const SPEAKER_MANUAL_KEY = "alt-speaker-manual";
 const PLAYLIST_OPS_APPLIED_KEY = "alt-playlist-ops-applied";
 
 const EMPTY_STATE: MusicState = ensurePlaylists({
@@ -141,23 +141,18 @@ function isStudentScreen() {
   try { return sessionStorage.getItem("alt-monitor-aluno") === "1"; } catch { return false; }
 }
 
-/** Este aparelho é o computador da recepção (onde a música toca)? */
+/** Este aparelho é o computador da recepção (onde a música toca)?
+ *  Igual ao alto-falante das mensagens: abriu o programa num computador,
+ *  já é a recepção — sem quadradinho manual e sem depender do agente
+ *  local responder. Era isso que fazia o professor não ver a música
+ *  tocando nem o volume: sem a marcação antiga, a recepção nunca se
+ *  anunciava. Celular nunca é a recepção; tela do aluno também não. */
 async function isReceptionHere(): Promise<boolean> {
-  if (typeof window === "undefined" || isPhoneLike() || isStudentScreen()) return false;
-  try {
-    if (localStorage.getItem(SPEAKER_MANUAL_KEY) === "1") return true;
-  } catch { /* segue para a sonda do agente */ }
-  try {
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 1500);
-    const response = await fetch("http://127.0.0.1:3001/status", {
-      cache: "no-store", signal: controller.signal,
-    });
-    window.clearTimeout(timeout);
-    return response.ok;
-  } catch {
-    return false;
-  }
+  if (typeof window === "undefined") return false;
+  return isAutomaticSpeakerDevice({
+    phoneLike: isPhoneLike(),
+    studentScreen: isStudentScreen(),
+  });
 }
 
 /**
@@ -171,9 +166,12 @@ function claimMusicLock(): boolean {
   try {
     const now = Date.now();
     const raw = localStorage.getItem(MUSIC_LOCK_KEY);
-    const lock = raw ? (JSON.parse(raw) as { id?: string; at?: number }) : null;
-    if (lock?.id && lock.id !== syncDeviceId() && now - (lock.at ?? 0) < 8_000) return false;
-    localStorage.setItem(MUSIC_LOCK_KEY, JSON.stringify({ id: syncDeviceId(), at: now }));
+    const lock = raw ? (JSON.parse(raw) as SpeakerLock) : null;
+    const visible = document.visibilityState === "visible";
+    // Janela visível assume de janela escondida (igual ao alto-falante):
+    // a aba atrás segurando o player deixava o professor sem estado.
+    if (!canClaimSpeakerLock(lock, syncDeviceId(), now, visible)) return false;
+    localStorage.setItem(MUSIC_LOCK_KEY, JSON.stringify({ id: syncDeviceId(), at: now, visible }));
     return true;
   } catch {
     return true;
