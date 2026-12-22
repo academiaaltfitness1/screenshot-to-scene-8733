@@ -23,6 +23,7 @@ import { PartnerCheckins } from "@/components/app/PartnerCheckins";
 import { ExerciseIllustration } from "@/components/aluno/StudentWorkoutExecution";
 import { TECHNIQUE_COUNT, TECHNIQUE_DESCRIPTIONS, parseTechnique, withTechnique } from "@/lib/technique";
 import { GymMusicRemote } from "@/components/app/GymMusic";
+import { GymMessages } from "@/components/app/GymMessages";
 import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
 import { registerAppServiceWorker } from "@/lib/service-worker";
 import { BODYMOVE_SKINFOLDS, ageFromBirthDate, bodyComposition, bodyFatParameter, bodyMoveMarker, idealWeightRange, parseBodyMoveNote, parseNeckCm, parsePollockNote, pollock7, pollockFromMedians, skinfoldMedians, waistHipLabel, waistHipRatio, type PollockSex, type SkinfoldMeasures } from "@/lib/pollock";
@@ -428,6 +429,13 @@ function ProfessorHome({ me, onLogout }: { me: { id: string; name: string; cargo
 
   return (
     <main className="flex h-dvh flex-col overflow-hidden bg-[#080808] text-white">
+      {/* Mensagens da academia sempre montadas (ocultas): entrou com a
+          conta de professor ou administrador, a programação já vale e
+          dispara sozinha na recepção, sem abrir painel nenhum. No celular
+          nunca vira alto-falante. */}
+      <div className="hidden" aria-hidden="true">
+        <GymMessages />
+      </div>
       <header className="shrink-0 bg-[#111] px-3 py-2">
         <div className="mx-auto flex max-w-3xl items-center gap-3">
           {tab !== "hoje" && (

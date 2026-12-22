@@ -11,6 +11,13 @@ import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversario
 import { DIAS_SEMANA, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
 import { canClaimSpeakerLock, type SpeakerLock } from "@/lib/gym-speaker-lock";
+import {
+  GYM_MESSAGES_CONFIG_TITLE,
+  canEditGymMessagesConfig,
+  gymMessagesConfigBody,
+  latestGymMessagesConfig,
+  shouldApplySharedConfig,
+} from "@/lib/gym-messages-config-sync";
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentGain: GainNode | null = null;
@@ -510,12 +517,21 @@ type VoiceCommand = {
 
 export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: boolean; onClose?: () => void }) {
   const [open, setOpen] = useState(defaultOpen);
-  const [config, setConfig] = useState<Config>(DEFAULTS);
+  const [config, setConfigState] = useState<Config>(DEFAULTS);
   const [configLoaded, setConfigLoaded] = useState(false);
   const { staff } = useStaff();
   const isAdmin = !!staff?.isAdmin;
   const isAdminRef = useRef(false);
   isAdminRef.current = isAdmin;
+  const staffRef = useRef(staff);
+  staffRef.current = staff;
+  // Professor entra e o sistema já dispara com a programação pronta, mas
+  // não altera horários, textos, volume nem liga/desliga: só administrador.
+  const canEditConfig = canEditGymMessagesConfig(isAdmin);
+  const setConfig = (updater: (c: Config) => Config) => {
+    if (!canEditGymMessagesConfig(isAdminRef.current)) return;
+    setConfigState(updater);
+  };
   // Este aparelho e o alto-falante da academia (recepcao)?
   const [speakerHere, setSpeakerHere] = useState(false);
   const speakerHereRef = useRef(false);
@@ -535,12 +551,12 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const pendingAcksRef = useRef(new Map<string, () => void>());
   const seenCommandsRef = useRef<string[]>([]);
   const customText = config.customText ?? "";
-  const setCustomText = (text: string) => setConfig((c) => ({ ...c, customText: text }));
+  const setCustomText = (text: string) => setConfigState((c) => ({ ...c, customText: text }));
   useEffect(() => {
-    setConfig(loadConfig());
+    setConfigState(loadConfig());
     setConfigLoaded(true);
-    const onStorage = (e: StorageEvent) => { if (e.key === STORAGE_KEY) setConfig(loadConfig()); };
-    const onConfig = () => setConfig(loadConfig());
+    const onStorage = (e: StorageEvent) => { if (e.key === STORAGE_KEY) setConfigState(loadConfig()); };
+    const onConfig = () => setConfigState(loadConfig());
     window.addEventListener("storage", onStorage);
     window.addEventListener("alt-gym-messages-config", onConfig);
     return () => {
@@ -574,9 +590,65 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       configAtRef.current = Date.now();
       try { localStorage.setItem("alt-gym-messages-config-at", String(configAtRef.current)); } catch { /* ignore */ }
       sendSyncEvent("config", { config: configRef.current, configAt: configAtRef.current, fromSpeaker: speakerHereRef.current });
+      // Guarda também no banco: professor que entrar depois, com a conta
+      // dele, já encontra esta programação valendo sem abrir o painel.
+      void supabase.from("announcements").insert({
+        title: GYM_MESSAGES_CONFIG_TITLE,
+        body: gymMessagesConfigBody(configRef.current, configAtRef.current),
+        created_by: staffRef.current?.userId ?? null,
+      });
     }, 700);
     return () => window.clearTimeout(timer);
   }, [config, configLoaded]);
+
+  // Ao entrar no programa — administrador ou professor, sem abrir o
+  // painel — busca a programação compartilhada no banco e aplica se for
+  // mais nova que a deste aparelho. Se ainda não houver nenhuma guardada,
+  // o administrador no alto-falante da recepção guarda a que já está
+  // valendo aqui, para as próximas contas entrarem com ela pronta.
+  const sharedConfigCheckedForRef = useRef("");
+  useEffect(() => {
+    if (!configLoaded || !staff) return;
+    const key = `${staff.userId}|${speakerHere ? "speaker" : "remote"}`;
+    if (sharedConfigCheckedForRef.current === key) return;
+    sharedConfigCheckedForRef.current = key;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .from("announcements")
+          .select("body,created_at")
+          .eq("title", GYM_MESSAGES_CONFIG_TITLE)
+          .order("created_at", { ascending: false })
+          .limit(20);
+        if (cancelled || error) return;
+        const shared = latestGymMessagesConfig<Config>((data ?? []).map((row) => row.body));
+        if (shared) {
+          if (shouldApplySharedConfig(shared.configAt, configAtRef.current)) {
+            configAtRef.current = Math.max(configAtRef.current, shared.configAt);
+            try { localStorage.setItem("alt-gym-messages-config-at", String(configAtRef.current)); } catch { /* ignore */ }
+            applyingRemoteConfigRef.current = true;
+            setConfigState(mergeConfig(shared.config));
+            if (typeof shared.config.volume === "number") setGymVoiceVolume(shared.config.volume);
+          }
+          return;
+        }
+        // Nada guardado ainda: só o administrador, e só a partir do
+        // alto-falante da recepção (onde a programação de verdade mora),
+        // guarda a atual. Celular ou conta de professor não semeia nada.
+        if (!isAdminRef.current || !speakerHereRef.current) return;
+        const configAt = configAtRef.current || Date.now();
+        configAtRef.current = configAt;
+        try { localStorage.setItem("alt-gym-messages-config-at", String(configAt)); } catch { /* ignore */ }
+        await supabase.from("announcements").insert({
+          title: GYM_MESSAGES_CONFIG_TITLE,
+          body: gymMessagesConfigBody(configRef.current, configAt),
+          created_by: staff.userId,
+        });
+      } catch { /* sem internet: vale a guardada neste aparelho */ }
+    })();
+    return () => { cancelled = true; };
+  }, [configLoaded, staff, speakerHere]);
 
   const { data: birthdays = [] } = useQuery({
     queryKey: ["gym-birthdays-today"],
@@ -770,7 +842,9 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       if (speakerHereRef.current) stopGymVoice();
     });
     const applyRemoteConfig = (payload: Record<string, unknown>) => {
-      if (!isAdminRef.current && !speakerHereRef.current) return;
+      // Qualquer conta da equipe recebe a programação pronta; alterar é
+      // que continua sendo só do administrador.
+      if (!staffRef.current) return;
       const incoming = payload["config"] as Config | undefined;
       if (!incoming || !Array.isArray(incoming.presets)) return;
       const incomingAt = Number(payload["configAt"] || 0);
@@ -779,7 +853,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       configAtRef.current = Math.max(configAtRef.current, incomingAt || Date.now());
       try { localStorage.setItem("alt-gym-messages-config-at", String(configAtRef.current)); } catch { /* ignore */ }
       applyingRemoteConfigRef.current = true;
-      setConfig(mergeConfig(incoming));
+      setConfigState(mergeConfig(incoming));
       if (typeof incoming.volume === "number") setGymVoiceVolume(incoming.volume);
     };
     const offConfig = onSyncEvent("config", applyRemoteConfig);
@@ -792,10 +866,10 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         fromSpeaker: speakerHereRef.current,
       });
     });
-    // Ao abrir como administrador, pede a configuracao atual (a da
-    // recepcao manda se este aparelho ainda nao tiver alterado nada).
+    // Ao abrir — administrador ou professor — pede a configuração atual
+    // (a da recepção manda se este aparelho ainda não tiver a mais nova).
     const requestTimer = window.setTimeout(() => {
-      if (isAdminRef.current) sendSyncEvent("config-request", {});
+      if (staffRef.current) sendSyncEvent("config-request", {});
     }, 1500);
 
     return () => {
@@ -987,6 +1061,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                     ? "🔊 Recepção conectada: mensagem clicada aqui toca no alto-falante da academia."
                     : "🔊 Recepção não localizada: confira o ALT aberto no computador da recepção."}
               </p>
+              {!canEditConfig && <p className="text-xs font-semibold text-muted-foreground">Programação já valendo neste aparelho. Horários, textos e volume são alterados só pelo administrador; você pode ouvir antes, falar agora e parar a voz.</p>}
               <p className="text-xs text-muted-foreground">“Ouvir antes” toca só neste aparelho. “Falar agora” envia para a academia. Clicar fora desta janela fecha, com tudo salvo.</p>
               {!isPhoneLike() && (
               <label className="flex items-center gap-1 text-xs font-semibold">
@@ -1011,7 +1086,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             <div className="grid content-start gap-2 rounded-lg border border-yellow-400/50 bg-yellow-400/5 p-2.5 text-sm">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold">🔊 Volume da voz: {config.volume}%</span>
-                <input type="range" min={0} max={600} step={10} value={config.volume} className="min-w-36 flex-1 accent-yellow-400"
+                <input type="range" disabled={!canEditConfig} min={0} max={600} step={10} value={config.volume} className="min-w-36 flex-1 accent-yellow-400"
                   onChange={(e) => { const volume = Number(e.target.value); setGymVoiceVolume(volume); setConfig((c) => ({ ...c, volume })); }} />
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1032,13 +1107,13 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-violet-400/50 bg-violet-400/5 p-2.5 text-sm">
             <span className="flex items-center gap-1.5 font-bold"><Repeat2 className="h-4 w-4 text-violet-400" /> Anúncio automático geral</span>
             <label className="flex items-center gap-1 font-semibold">
-              <input type="checkbox" checked={config.autoEnabled} onChange={(e) => { lastAutoAt.current = Date.now(); localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
+              <input type="checkbox" disabled={!canEditConfig} checked={config.autoEnabled} onChange={(e) => { lastAutoAt.current = Date.now(); localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
               Ligado, a cada
             </label>
-            <Input type="number" min={5} step={5} className="h-8 w-20" value={config.intervalMinutes} onChange={(e) => setConfig((c) => ({ ...c, intervalMinutes: Number(e.target.value) || 60 }))} />
+            <Input type="number" disabled={!canEditConfig} min={5} step={5} className="h-8 w-20" value={config.intervalMinutes} onChange={(e) => setConfig((c) => ({ ...c, intervalMinutes: Number(e.target.value) || 60 }))} />
             <span>minutos</span>
             <label className="flex items-center gap-1 font-semibold">
-              <input type="checkbox" checked={config.randomMode} onChange={(e) => setConfig((c) => ({ ...c, randomMode: e.target.checked }))} />
+              <input type="checkbox" disabled={!canEditConfig} checked={config.randomMode} onChange={(e) => setConfig((c) => ({ ...c, randomMode: e.target.checked }))} />
               Mensagens aleatórias
             </label>
             <span className="w-full text-xs text-muted-foreground">De {config.intervalMinutes} em {config.intervalMinutes} minutos, fala as mensagens marcadas “No anúncio automático”. Aleatórias sorteia uma delas; desmarcado, fala na ordem. É separado do “Repetir esta sozinha” de cada mensagem (ex.: o Natal, marcado de 20 em 20). Deixe o ALT aberto no computador da recepção.</span>
@@ -1056,13 +1131,13 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
               {grupo.presets.map((preset) => (
               <article key={preset.id} className="grid gap-2 rounded-lg border border-border bg-card/80 p-2.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Input className="h-8 min-w-52 flex-1 font-bold" value={preset.title} onChange={(e) => updatePreset(preset.id, { title: e.target.value })} />
+                  <Input disabled={!canEditConfig} className="h-8 min-w-52 flex-1 font-bold" value={preset.title} onChange={(e) => updatePreset(preset.id, { title: e.target.value })} />
                   {preset.daily && preset.time && <span className="rounded-full bg-sky-500/15 px-2 py-1 text-xs font-bold text-sky-400"><Clock3 className="mr-1 inline h-3.5 w-3.5" />{rotuloDias(preset)} · {horariosDoPreset(preset).join(" · ")}</span>}
                   {(preset.auto ?? preset.id !== "fechamento") && <span className="rounded-full bg-violet-500/15 px-2 py-1 text-xs font-bold text-violet-400">Anúncio automático</span>}
                   {(Number(preset.repeatEveryMinutes) || 0) > 0 && <span className="rounded-full bg-emerald-500/15 px-2 py-1 text-xs font-bold text-emerald-400">Repete sozinha · {preset.repeatEveryMinutes} min</span>}
                   <Button size="sm" variant="outline" disabled={!preset.text.trim()} onClick={() => previewPreset(preset)}><Headphones /> Ouvir antes</Button>
                   <Button size="sm" variant="accent" onClick={() => speakPresetRouted(preset)}><Play /> Falar agora</Button>
-                  <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfig((c) => ({
+                  <Button size="sm" variant="ghost" disabled={!canEditConfig} className="text-destructive" onClick={() => setConfig((c) => ({
                       ...c,
                       presets: c.presets.filter((p) => p.id !== preset.id),
                       // Apagou uma pronta padrão: fica apagada, não volta sozinha.
@@ -1076,16 +1151,16 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                 <div className="grid gap-2 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,1fr)]">
                   <label className="grid content-start gap-1 text-xs font-bold text-muted-foreground">
                     Frase que a voz fala
-                    <textarea className="min-h-20 rounded border border-border bg-background p-2 text-sm font-normal text-foreground" value={preset.text} onChange={(e) => updatePreset(preset.id, { text: e.target.value })} />
+                    <textarea disabled={!canEditConfig} className="min-h-20 rounded border border-border bg-background p-2 text-sm font-normal text-foreground" value={preset.text} onChange={(e) => updatePreset(preset.id, { text: e.target.value })} />
                   </label>
                   <div className="grid content-start gap-2 rounded-lg border border-border/70 bg-background/50 p-2">
                     <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">Programação</p>
                     <div className="flex flex-wrap items-center gap-2">
                       <label className="flex items-center gap-1 text-xs font-semibold">
-                        <input type="checkbox" checked={preset.daily} onChange={(e) => updatePreset(preset.id, { daily: e.target.checked })} />
+                        <input type="checkbox" disabled={!canEditConfig} checked={preset.daily} onChange={(e) => updatePreset(preset.id, { daily: e.target.checked })} />
                         Horário fixo às
                       </label>
-                      <Input type="time" className="h-8 w-28" value={preset.time} onChange={(e) => updatePreset(preset.id, { time: e.target.value, daily: true })} />
+                      <Input type="time" disabled={!canEditConfig} className="h-8 w-28" value={preset.time} onChange={(e) => updatePreset(preset.id, { time: e.target.value, daily: true })} />
                     </div>
                     <div className="flex flex-wrap items-center gap-1 text-xs font-semibold">
                       <span className="text-muted-foreground">Dias:</span>
@@ -1095,6 +1170,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                           <button
                             key={dia}
                             type="button"
+                            disabled={!canEditConfig}
                             aria-pressed={marcado}
                             className={marcado
                               ? "rounded-full bg-primary px-2 py-0.5 font-bold text-primary-foreground"
@@ -1118,12 +1194,13 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                         : `Sem horário fixo ligado. Dias marcados: ${rotuloDias(preset)}.`}
                     </p>
                     <label className="flex items-center gap-1 text-xs font-semibold">
-                      <input type="checkbox" checked={preset.auto ?? preset.id !== "fechamento"} onChange={(e) => updatePreset(preset.id, { auto: e.target.checked })} />
+                      <input type="checkbox" disabled={!canEditConfig} checked={preset.auto ?? preset.id !== "fechamento"} onChange={(e) => updatePreset(preset.id, { auto: e.target.checked })} />
                       No anúncio automático geral
                     </label>
                     <label className="flex items-center gap-1 text-xs font-semibold">
                       <input
                         type="checkbox"
+                        disabled={!canEditConfig}
                         checked={(preset.repeatAfterMinutes ?? []).includes(5) && (preset.repeatAfterMinutes ?? []).includes(10)}
                         onChange={(e) => updatePreset(preset.id, { repeatAfterMinutes: e.target.checked ? [5, 10] : [] })}
                       />
@@ -1133,6 +1210,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                       <label className="flex items-center gap-1 text-xs font-semibold">
                         <input
                           type="checkbox"
+                          disabled={!canEditConfig}
                           checked={(Number(preset.repeatEveryMinutes) || 0) > 0}
                           onChange={(e) => {
                             // Ligar de novo recomeça a contagem daqui a X minutos.
@@ -1144,7 +1222,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                       </label>
                       <Input
                         type="number" min={1} step={1} className="h-8 w-16 disabled:opacity-40"
-                        disabled={(Number(preset.repeatEveryMinutes) || 0) <= 0}
+                        disabled={!canEditConfig || (Number(preset.repeatEveryMinutes) || 0) <= 0}
                         value={Number(preset.repeatEveryMinutes) || 20}
                         onChange={(e) => updatePreset(preset.id, { repeatEveryMinutes: Math.max(0, Number(e.target.value) || 0) })}
                       />
@@ -1159,7 +1237,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             </section>
             );
           })}
-          <Button size="sm" variant="outline" className="w-fit" onClick={() => setConfig((c) => ({ ...c, presets: [...c.presets, { id: String(Date.now()), title: "Nova mensagem", text: "", time: "", daily: false }] }))}>
+          <Button size="sm" variant="outline" disabled={!canEditConfig} className="w-fit" onClick={() => setConfig((c) => ({ ...c, presets: [...c.presets, { id: String(Date.now()), title: "Nova mensagem", text: "", time: "", daily: false }] }))}>
             <Plus /> Nova mensagem pronta
           </Button>
 
@@ -1191,7 +1269,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
               <p className="text-xs text-muted-foreground">Nenhum aniversariante hoje no cadastro. Você pode digitar o nome abaixo mesmo assim.</p>
             )}
             <Input className="h-8 max-w-64" value={birthdayName} onChange={(e) => setBirthdayName(e.target.value)} placeholder="Nome do aniversariante" />
-            <textarea className="min-h-16 rounded border border-border bg-background p-2 text-sm" value={config.birthdayText} onChange={(e) => setConfig((c) => ({ ...c, birthdayText: e.target.value }))} />
+            <textarea disabled={!canEditConfig} className="min-h-16 rounded border border-border bg-background p-2 text-sm" value={config.birthdayText} onChange={(e) => setConfig((c) => ({ ...c, birthdayText: e.target.value }))} />
             <p className="text-xs text-muted-foreground">Use {"{nome}"} onde a voz deve falar o nome. Prévia: {birthdayMessage}</p>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" onClick={() => { if (config.birthdayText === DEFAULTS.birthdayText) { speakRecordedVoice1("aniversario", previewVolume, { preview: true }); return; } previewText(birthdayMessage); }}>
@@ -1213,6 +1291,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
 // o painel de Mensagens minimizado/fechado: parar e volume sem atrapalhar o
 // trabalho. Nao aparece na tela do aluno (monitor 2).
 export function GymVoiceMiniControl({ hidden = false }: { hidden?: boolean }) {
+  const { staff } = useStaff();
   const speaking = useGymVoiceSpeaking();
   const [volume, setVolume] = useState(400);
   const [studentScreen, setStudentScreen] = useState(false);
@@ -1244,7 +1323,7 @@ export function GymVoiceMiniControl({ hidden = false }: { hidden?: boolean }) {
     <div className="fixed bottom-4 left-4 z-[90] flex items-center gap-2 rounded-lg border border-primary/50 bg-card px-3 py-2 shadow-tile">
       <span className="text-xs font-bold">🔊 Mensagem falando</span>
       <input
-        type="range" min={0} max={600} step={10} value={volume}
+        type="range" disabled={!canEditGymMessagesConfig(!!staff?.isAdmin)} min={0} max={600} step={10} value={volume}
         className="w-24 accent-yellow-400" aria-label="Volume da voz"
         onChange={(e) => changeVolume(Number(e.target.value))}
       />
