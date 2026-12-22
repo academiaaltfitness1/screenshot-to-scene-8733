@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { MAX_AUTO_RECOVER, shouldAutoRecover, shouldShowUpdateNotice, shouldShowUpdateNoticeForVersion, updateNoticeVersion } from "./service-worker";
+import { MAX_AUTO_RECOVER, shouldAutoRecover } from "./service-worker";
 import { appServiceWorker } from "./app-identity";
+import { readFileSync } from "node:fs";
 
 describe("recuperação do aplicativo instalado", () => {
   it("tenta recuperar sozinho, mas não fica em loop infinito", () => {
@@ -10,31 +11,19 @@ describe("recuperação do aplicativo instalado", () => {
     expect(shouldAutoRecover(MAX_AUTO_RECOVER + 5)).toBe(false);
   });
 
-  it("cache v87 separado por aplicativo", () => {
-    expect(appServiceWorker("aluno").cache).toBe("alt-aluno-v87");
-    expect(appServiceWorker("professor").cache).toBe("alt-professor-v87");
-    expect(appServiceWorker("principal").cache).toBe("alt-principal-v87");
+  it("cache v89 separado por aplicativo", () => {
+    expect(appServiceWorker("aluno").cache).toBe("alt-aluno-v89");
+    expect(appServiceWorker("professor").cache).toBe("alt-professor-v89");
+    expect(appServiceWorker("principal").cache).toBe("alt-principal-v89");
   });
 });
 
-describe("atualização sem interromper o uso", () => {
-  it("versão nova instalada só avisa, sem recarregar música/programa", () => {
-    expect(shouldShowUpdateNotice(true, "installed")).toBe(true);
-    expect(shouldShowUpdateNotice(true, "installing")).toBe(false);
-    expect(shouldShowUpdateNotice(true, "activated")).toBe(false);
-    expect(shouldShowUpdateNotice(false, "installed")).toBe(false);
-  });
-});
 
-describe("aviso de atualização não repete após o X", () => {
-  it("versão vem da cópia guardada mais nova deste aplicativo", () => {
-    expect(updateNoticeVersion(["alt-principal-v85", "alt-principal-v86", "alt-aluno-v99"], "principal")).toBe("alt-principal-v86");
-    expect(updateNoticeVersion([], "principal")).toBeNull();
-  });
-
-  it("fechou a mesma versão, não avisa de novo; versão seguinte avisa", () => {
-    expect(shouldShowUpdateNoticeForVersion("alt-principal-v86", "alt-principal-v86")).toBe(false);
-    expect(shouldShowUpdateNoticeForVersion("alt-principal-v86", "alt-principal-v87")).toBe(true);
-    expect(shouldShowUpdateNoticeForVersion(null, "alt-principal-v86")).toBe(true);
+describe("atualização silenciosa, sem aviso na tela", () => {
+  it("nenhum aplicativo mostra caixa de atualização pronta", () => {
+    const source = readFileSync("src/lib/service-worker.ts", "utf8");
+    expect(source).not.toContain("Atualização pronta");
+    expect(source).not.toContain("showUpdateNotice");
+    expect(source).not.toContain("alt-update-notice");
   });
 });
