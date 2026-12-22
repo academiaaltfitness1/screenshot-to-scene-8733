@@ -136,3 +136,18 @@ export function anuncioAutomaticoDevido(opcoes: {
   }
   return true;
 }
+
+/**
+ * Chave do relógio do anúncio automático.
+ *
+ * A chave antiga ("alt-gym-messages-last-auto") ficou envenenada: até
+ * 22/12, cada fala da repetição própria (Natal de 15 em 15) e do
+ * horário fixo gravava nela como se o automático tivesse falado.
+ * Mesmo depois de separar os relógios, o valor guardado continuava
+ * empurrando o automático de 25 minutos para frente — o Natal falava
+ * certinho e nenhuma outra mensagem saía. A chave nova nasce vazia:
+ * sem registro, o automático está devido (respeitado o respiro de
+ * 1 minuto depois de qualquer fala) e a partir da primeira fala dele
+ * o relógio passa a ser só dele.
+ */
+export const CHAVE_RELOGIO_AUTOMATICO = "alt-gym-messages-last-auto-v2";

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { anuncioAutomaticoDevido, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
+import { CHAVE_RELOGIO_AUTOMATICO, anuncioAutomaticoDevido, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
 
 // 19/12/2026 é sábado, 20/12 domingo, 21/12 segunda (conferido no calendário).
 const bomDiaSemana = { daily: true, time: "06:30", days: [1, 2, 3, 4, 5] };
@@ -99,5 +99,17 @@ describe("mensagens por dia da semana", () => {
     expect(anuncioAutomaticoDevido({ ...base, ligado: false, ultimoAnuncioMs: 0, agoraMs: t0 + 90 * 60_000 })).toBe(false);
     expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 1, ultimoAutomaticoMs: t0, ultimoAnuncioMs: 0, agoraMs: t0 + 4 * 60_000 })).toBe(false);
     expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 1, ultimoAutomaticoMs: t0, ultimoAnuncioMs: 0, agoraMs: t0 + 5 * 60_000 })).toBe(true);
+  });
+
+  test("relógio novo do automático ignora o registro envenenado pelo Natal", () => {
+    // A chave antiga era gravada por cada fala do Natal; a nova nasce
+    // vazia e o automático de 25 fica devido já na abertura, só com o
+    // respiro de 1 minuto depois da última fala qualquer.
+    expect(CHAVE_RELOGIO_AUTOMATICO).not.toBe("alt-gym-messages-last-auto");
+    const t0 = new Date(2026, 11, 22, 11, 46).getTime();
+    const base = { ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: 0 };
+    expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: t0, agoraMs: t0 + 20_000 })).toBe(false);
+    expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: t0, agoraMs: t0 + 60_000 })).toBe(true);
+    expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: 0, agoraMs: t0 })).toBe(true);
   });
 });

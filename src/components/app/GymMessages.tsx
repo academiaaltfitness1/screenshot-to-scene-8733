@@ -8,7 +8,7 @@ import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio, encerramentoSemanaAudio, encerramentoSabadoAudio, natalAudio } from "@/assets/vozes";
-import { DIAS_SEMANA, anuncioAutomaticoDevido, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
+import { CHAVE_RELOGIO_AUTOMATICO, DIAS_SEMANA, anuncioAutomaticoDevido, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
 import { canClaimSpeakerLock, isAutomaticSpeakerDevice, type SpeakerLock } from "@/lib/gym-speaker-lock";
 import { SerialVoiceGenerationQueue, autoCandidateOrder, presetVoicePlan, warmRetryDelayMs, type VoiceGenerationPriority } from "@/lib/gym-message-voice";
@@ -749,8 +749,12 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     };
   }, []);
   const [birthdayName, setBirthdayName] = useState("");
+  // Relógio do automático na chave nova: a antiga foi gravada pelas
+  // falas do Natal/horário fixo e empurrava o automático para sempre.
+  // Sem registro na chave nova, ele está devido já na abertura
+  // (respeitado o respiro de 1 minuto depois de qualquer fala).
   const lastAutoAt = useRef<number>(
-    Number(localStorage.getItem("alt-gym-messages-last-auto") || Date.now()),
+    Number(localStorage.getItem(CHAVE_RELOGIO_AUTOMATICO) || 0),
   );
   const lastDailyKey = useRef("");
   const autoIndex = useRef(0);
@@ -1195,7 +1199,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       };
       const now = new Date();
       const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-      const sharedLastAuto = Number(localStorage.getItem("alt-gym-messages-last-auto") || 0);
+      const sharedLastAuto = Number(localStorage.getItem(CHAVE_RELOGIO_AUTOMATICO) || 0);
       if (sharedLastAuto > lastAutoAt.current) lastAutoAt.current = sharedLastAuto;
       const sharedDailyKey = localStorage.getItem("alt-gym-messages-last-daily") || "";
       if (sharedDailyKey) lastDailyKey.current = sharedDailyKey;
@@ -1330,7 +1334,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         for (const preset of autoCandidateOrder(autoPresets, firstId, lastSpokenId)) {
           if (await speakPreset(preset)) {
             lastAutoAt.current = Date.now();
-            try { localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); } catch { /* ignore */ }
+            try { localStorage.setItem(CHAVE_RELOGIO_AUTOMATICO, String(lastAutoAt.current)); } catch { /* ignore */ }
             return;
           }
         }
@@ -1417,7 +1421,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-violet-400/50 bg-violet-400/5 p-2.5 text-sm">
             <span className="flex items-center gap-1.5 font-bold"><Repeat2 className="h-4 w-4 text-violet-400" /> Anúncio automático geral</span>
             <label className="flex items-center gap-1 font-semibold">
-              <input type="checkbox" disabled={!canEditConfig} checked={config.autoEnabled} onChange={(e) => { lastAutoAt.current = Date.now(); localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
+              <input type="checkbox" disabled={!canEditConfig} checked={config.autoEnabled} onChange={(e) => { if (e.target.checked) { lastAutoAt.current = 0; try { localStorage.removeItem(CHAVE_RELOGIO_AUTOMATICO); } catch { /* ignore */ } } setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
               Ligado, a cada
             </label>
             <Input type="number" disabled={!canEditConfig} min={5} step={5} className="h-8 w-20" value={config.intervalMinutes} onChange={(e) => { const minutos = Number(e.target.value); if (Number.isFinite(minutos) && minutos >= 1) setConfig((c) => ({ ...c, intervalMinutes: minutos })); }} />
