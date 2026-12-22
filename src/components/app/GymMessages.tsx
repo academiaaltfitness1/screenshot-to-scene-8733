@@ -11,6 +11,7 @@ import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversario
 import { DIAS_SEMANA, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
 import { canClaimSpeakerLock, type SpeakerLock } from "@/lib/gym-speaker-lock";
+import { autoCandidateOrder, presetVoicePlan } from "@/lib/gym-message-voice";
 import {
   GYM_MESSAGES_CONFIG_TITLE,
   canAnswerGymMessagesConfigRequest,
@@ -164,9 +165,20 @@ export function speakRecordedVoice1(
   key: string,
   volumePercent = 400,
   opts?: { preview?: boolean },
-) {
+): boolean {
+  if (!VOZ1_GRAVADA[key]) return false;
+  void playRecordedVoice1(key, volumePercent, opts);
+  return true;
+}
+
+/** Toca a gravação e resolve true só se o áudio realmente começou. */
+function playRecordedVoice1(
+  key: string,
+  volumePercent = 400,
+  opts?: { preview?: boolean },
+): Promise<boolean> {
   const url = VOZ1_GRAVADA[key];
-  if (!url) return false;
+  if (!url) return Promise.resolve(false);
   currentAudio?.pause();
   const generation = ++voiceGeneration;
   const audio = new Audio(url);
@@ -181,15 +193,22 @@ export function speakRecordedVoice1(
   );
   if (!opts?.preview) duckMusic("abaixar");
   setVoiceSpeaking(true);
-  const finish = () => {
-    if (generation !== voiceGeneration) return;
-    setVoiceSpeaking(false);
-    if (!opts?.preview) duckMusic("voltar");
-  };
-  audio.onended = finish;
-  audio.onerror = finish;
-  void audio.play().catch(finish);
-  return true;
+  return new Promise<boolean>((resolve) => {
+    let started = false;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (generation === voiceGeneration) {
+        setVoiceSpeaking(false);
+        if (!opts?.preview) duckMusic("voltar");
+      }
+      resolve(started);
+    };
+    audio.onended = finish;
+    audio.onerror = finish;
+    void audio.play().then(() => { started = true; }).catch(finish);
+  });
 }
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -438,14 +457,16 @@ export function applyGymVoiceVolumeCommand(command: {
 
 /** Voz 1 escolhida por Ademar: feminina, calma e acolhedora.
  * O áudio é gerado no servidor do ALT e toca no alto-falante do computador. */
+const generatedVoiceCache = new Map<string, string[]>();
+
 export async function speakGymMessage(
   text: string,
   volumePercent = 400,
-  opts?: { preview?: boolean },
-) {
+  opts?: { preview?: boolean; notifyFailure?: boolean },
+): Promise<boolean> {
   const spoken = text.replace(/ALT FITNESS/gi, "álti fitness").replace(/\bALT\b/g, "álti").trim();
-  if (!spoken) return;
-  
+  if (!spoken) return false;
+
   currentAudio?.pause();
   const generation = ++voiceGeneration;
   toast.success(
@@ -455,34 +476,79 @@ export async function speakGymMessage(
   );
   if (!opts?.preview) duckMusic("abaixar");
   setVoiceSpeaking(true);
-  try {
-    const { audios } = await synthesizeSpeech({ data: { text: spoken } });
-    if (generation !== voiceGeneration) return;
-    let index = 0;
-    const playNext = () => {
-      if (generation !== voiceGeneration) return;
-      if (index >= audios.length) {
-        setVoiceSpeaking(false);
-        if (!opts?.preview) duckMusic("voltar");
-        return;
-      }
-      const audio = new Audio(`data:audio/mpeg;base64,${audios[index++]}`);
-      // Avulsa, texto editado e mensagem nova criada: mesma compensação,
-      // para sair no mesmo volume alto das prontas.
-      attachVolume(audio, volumePercent, TRIM_VOZ_GERADA);
-      currentAudio = audio;
-      audio.onended = playNext;
-      audio.onerror = playNext;
-      void audio.play().catch(playNext);
-    };
-    playNext();
-  } catch {
+  const finishFailure = () => {
     if (generation === voiceGeneration) {
       setVoiceSpeaking(false);
       if (!opts?.preview) duckMusic("voltar");
     }
-    toast.error("Não consegui gerar a voz agora. Tente de novo em alguns segundos.");
+    if (opts?.notifyFailure !== false) {
+      toast.error("Não consegui gerar a voz agora. Tente de novo em alguns segundos.");
+    }
+    return false;
+  };
+  try {
+    let audios = generatedVoiceCache.get(spoken);
+    if (!audios) {
+      // Geração travada não pode segurar a fila: 25s e cai para a reserva
+      // (gravação da pronta ou próxima mensagem do automático).
+      audios = await Promise.race([
+        synthesizeSpeech({ data: { text: spoken } }).then((r) => r.audios),
+        new Promise<never>((_, reject) =>
+          window.setTimeout(() => reject(new Error("tempo esgotado")), 25_000),
+        ),
+      ]);
+      if (audios.length) generatedVoiceCache.set(spoken, audios);
+    }
+    if (generation !== voiceGeneration) return false;
+    if (!audios.length) return finishFailure();
+    for (const base64 of audios) {
+      if (generation !== voiceGeneration) return false;
+      const started = await new Promise<boolean>((resolve) => {
+        const audio = new Audio(`data:audio/mpeg;base64,${base64}`);
+        attachVolume(audio, volumePercent, TRIM_VOZ_GERADA);
+        currentAudio = audio;
+        let played = false;
+        let settled = false;
+        const done = () => { if (!settled) { settled = true; resolve(played); } };
+        audio.onended = done;
+        audio.onerror = done;
+        void audio.play().then(() => { played = true; }).catch(done);
+      });
+      if (!started) return finishFailure();
+    }
+    if (generation === voiceGeneration) {
+      setVoiceSpeaking(false);
+      if (!opts?.preview) duckMusic("voltar");
+    }
+    return true;
+  } catch {
+    // Se outra fala assumiu (parar voz / mensagem nova), não mexe no estado.
+    if (generation !== voiceGeneration) return false;
+    return finishFailure();
   }
+}
+
+/**
+ * Fala uma pronta respeitando o texto editado: gera a frase nova e, se a
+ * geração falhar, toca a gravação daquela pronta em vez de ficar mudo.
+ * Resolve true só quando alguma voz realmente tocou — é isso que libera
+ * consumir o horário/contagem nos timers.
+ */
+async function speakPresetVoice(
+  presetId: string,
+  text: string,
+  volumePercent: number,
+): Promise<boolean> {
+  const padrao = DEFAULTS.presets.find((d) => d.id === presetId);
+  const plan = presetVoicePlan(text, padrao?.text, Boolean(VOZ1_GRAVADA[presetId]));
+  if (plan === "recorded") return playRecordedVoice1(presetId, volumePercent);
+  if (await speakGymMessage(text, volumePercent, { notifyFailure: false })) return true;
+  if (plan === "generated-then-recorded") {
+    toast.warning("Não consegui gerar o texto editado agora; tocando a gravação desta mensagem para não ficar sem anúncio.", { duration: 8000 });
+    return playRecordedVoice1(presetId, volumePercent);
+  }
+  toast.error("Não consegui gerar a voz agora. Vou tentar de novo em instantes.");
+  return false;
 }
 
 
@@ -611,6 +677,12 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   // no navegador: o anúncio automático nunca repete a mesma em seguida,
   // nem ao reembaralhar o sorteio, nem ao recarregar a página.
   const lastSpokenKey = useRef(localStorage.getItem("alt-gym-messages-last-spoken") || "");
+  // Anúncio automático/horário fixo em andamento: timer não sobrepõe fala.
+  const announcementInFlight = useRef(false);
+  // Falha de geração não consome horário: tenta de novo depois desta
+  // pausa curta, em vez de só no próximo intervalo inteiro.
+  const voiceRetryAt = useRef(new Map<string, number>());
+  const autoRetryAt = useRef(0);
 
   useEffect(() => {
     if (!configLoaded) return;
@@ -720,12 +792,13 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
 
   const presetKey = (preset: Preset) =>
     `${preset.id}|${preset.text.trim().toLowerCase().replace(/\s+/g, " ")}`;
-  const speakPreset = (preset: Preset) => {
-    lastSpokenKey.current = presetKey(preset);
-    try { localStorage.setItem("alt-gym-messages-last-spoken", lastSpokenKey.current); } catch { /* ignore */ }
-    const padrao = DEFAULTS.presets.find((d) => d.id === preset.id);
-    if (padrao && padrao.text === preset.text && speakRecordedVoice1(preset.id, config.volume)) return;
-    void speakGymMessage(preset.text, config.volume);
+  const speakPreset = async (preset: Preset): Promise<boolean> => {
+    const ok = await speakPresetVoice(preset.id, preset.text, configRef.current.volume);
+    if (ok) {
+      lastSpokenKey.current = presetKey(preset);
+      try { localStorage.setItem("alt-gym-messages-last-spoken", lastSpokenKey.current); } catch { /* ignore */ }
+    }
+    return ok;
   };
 
   // Executa um comando de voz NESTE aparelho (so o alto-falante designado
@@ -740,9 +813,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       const text = cmd.text ?? preset?.text ?? "";
       lastSpokenKey.current = `${cmd.presetId}|${text.trim().toLowerCase().replace(/\s+/g, " ")}`;
       try { localStorage.setItem("alt-gym-messages-last-spoken", lastSpokenKey.current); } catch { /* ignore */ }
-      const padrao = DEFAULTS.presets.find((d) => d.id === cmd.presetId);
-      if (padrao && padrao.text === text && speakRecordedVoice1(cmd.presetId, cmd.volume)) return;
-      void speakGymMessage(text, cmd.volume);
+      void speakPresetVoice(cmd.presetId, text, cmd.volume);
       return;
     }
     if (cmd.text) void speakGymMessage(cmd.text, cmd.volume);
@@ -948,13 +1019,16 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   }, []);
 
   // Anúncio automático por intervalo + horários fixos diários.
+  // REGRA: horário/contagem só é consumido depois que a voz realmente
+  // tocou. Geração falhando (texto editado, ex.: Natal sem o dia 21)
+  // antes consumia o horário, mostrava "não consegui gerar a voz" e
+  // nenhuma mensagem disparava. Agora: pronta editada cai para a
+  // gravação, horário fixo fica pendente e tenta de novo, repetição
+  // tenta de novo em 1 minuto e o automático tenta a próxima da fila.
   const audioLockedWarnedAt = useRef(0);
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (!speakerHereRef.current) return;
-      // Áudio ainda bloqueado pelo Chrome (nenhum clique nesta janela):
-      // não consome horário nem contagem; tenta de novo na próxima
-      // verificação e avisa uma vez para clicar na tela.
+    const tick = async () => {
+      if (!speakerHereRef.current || announcementInFlight.current) return;
       const audioPronto = () => {
         if (gymVoiceAudioReady()) return true;
         if (Date.now() - audioLockedWarnedAt.current > 5 * 60_000) {
@@ -965,37 +1039,68 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       };
       const now = new Date();
       const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-      // Relê os registros compartilhados a cada verificação: se outra aba
-      // ou janela do ALT já anunciou, esta não anuncia de novo.
       const sharedLastAuto = Number(localStorage.getItem("alt-gym-messages-last-auto") || 0);
       if (sharedLastAuto > lastAutoAt.current) lastAutoAt.current = sharedLastAuto;
       const sharedDailyKey = localStorage.getItem("alt-gym-messages-last-daily") || "";
       if (sharedDailyKey) lastDailyKey.current = sharedDailyKey;
       lastSpokenKey.current =
         localStorage.getItem("alt-gym-messages-last-spoken") || lastSpokenKey.current;
-      // Horário fixo olhando o calendário: o computador sabe o dia da
-      // semana de hoje (sábado é o dia 6) e cada mensagem só toca nos
-      // dias marcados nela. A chave guarda mensagem + dia + horário para
-      // não repetir na mesma hora nem bloquear outra mensagem do mesmo
-      // minuto em outro dia.
-      const due = config.presets.find((preset) => estaNaHora(preset, now));
-      const dailyKey = due ? `${due.id}|${now.toDateString()} ${hhmm}` : "";
-      if (due && lastDailyKey.current !== dailyKey) {
-        if (!audioPronto()) return;
-        lastDailyKey.current = dailyKey;
-        try { localStorage.setItem("alt-gym-messages-last-daily", dailyKey); } catch { /* ignore */ }
-        // O horário fixo conta como anúncio: o automático só volta depois
-        // do intervalo inteiro, sem falar outra frase logo em seguida.
-        lastAutoAt.current = Date.now();
-        try { localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); } catch { /* ignore */ }
-        speakPreset(due);
-        return;
+      const cfg = configRef.current;
+
+      // Horário fixo: ao chegar a hora, fica pendente (guardado) até a
+      // voz tocar de verdade, por até 15 minutos — falha de geração no
+      // minuto certo não perde mais o aviso do dia.
+      const dueNow = cfg.presets.find((preset) => estaNaHora(preset, now));
+      if (dueNow) {
+        const dailyKey = `${dueNow.id}|${now.toDateString()} ${hhmm}`;
+        if (lastDailyKey.current !== dailyKey) {
+          try {
+            localStorage.setItem(
+              "alt-gym-messages-pending-daily",
+              JSON.stringify({ presetId: dueNow.id, dailyKey, expiresAt: Date.now() + 15 * 60_000 }),
+            );
+          } catch { /* ignore */ }
+        }
       }
-      // Repetição própria (Natal a cada 20 minutos): separada do anúncio
-      // automático das outras mensagens. A contagem de cada uma fica no
-      // navegador da recepção; sem registro, começa a contar agora e a
-      // primeira fala sai depois do intervalo. Desmarcar na tela desliga.
-      for (const preset of config.presets) {
+      let pending: { presetId: string; dailyKey: string; expiresAt: number } | null = null;
+      try {
+        const raw = localStorage.getItem("alt-gym-messages-pending-daily");
+        pending = raw ? JSON.parse(raw) : null;
+      } catch { pending = null; }
+      if (pending && (pending.expiresAt < Date.now() || lastDailyKey.current === pending.dailyKey)) {
+        try { localStorage.removeItem("alt-gym-messages-pending-daily"); } catch { /* ignore */ }
+        pending = null;
+      }
+      if (pending) {
+        const preset = cfg.presets.find((x) => x.id === pending!.presetId);
+        if (!preset) {
+          try { localStorage.removeItem("alt-gym-messages-pending-daily"); } catch { /* ignore */ }
+        } else if (Date.now() >= (voiceRetryAt.current.get(pending.dailyKey) ?? 0)) {
+          if (!audioPronto()) return;
+          announcementInFlight.current = true;
+          try {
+            if (await speakPreset(preset)) {
+              lastDailyKey.current = pending.dailyKey;
+              try {
+                localStorage.setItem("alt-gym-messages-last-daily", pending.dailyKey);
+                localStorage.removeItem("alt-gym-messages-pending-daily");
+              } catch { /* ignore */ }
+              lastAutoAt.current = Date.now();
+              try { localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); } catch { /* ignore */ }
+            } else {
+              voiceRetryAt.current.set(pending.dailyKey, Date.now() + 60_000);
+            }
+          } finally { announcementInFlight.current = false; }
+          return;
+        } else {
+          return;
+        }
+      }
+
+      // Repetição própria (Natal a cada 20 minutos), separada do
+      // automático. Só marca a contagem depois que tocou; se falhar,
+      // tenta de novo em 1 minuto, não daqui a 20.
+      for (const preset of cfg.presets) {
         const minutos = Number(preset.repeatEveryMinutes) || 0;
         if (minutos <= 0 || !preset.text.trim()) continue;
         const chave = `alt-gym-messages-repeat-${preset.id}`;
@@ -1004,76 +1109,68 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
           try { localStorage.setItem(chave, String(Date.now())); } catch { /* ignore */ }
           continue;
         }
-        if (repeticaoDevida(preset, ultima, Date.now())) {
-          if (!audioPronto()) return;
-          try { localStorage.setItem(chave, String(Date.now())); } catch { /* ignore */ }
-          lastAutoAt.current = Date.now();
-          try { localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); } catch { /* ignore */ }
-          speakPreset(preset);
-          return;
-        }
+        if (!repeticaoDevida(preset, ultima, Date.now())) continue;
+        if (Date.now() < (voiceRetryAt.current.get(chave) ?? 0)) return;
+        if (!audioPronto()) return;
+        announcementInFlight.current = true;
+        try {
+          if (await speakPreset(preset)) {
+            try { localStorage.setItem(chave, String(Date.now())); } catch { /* ignore */ }
+            lastAutoAt.current = Date.now();
+            try { localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); } catch { /* ignore */ }
+          } else {
+            voiceRetryAt.current.set(chave, Date.now() + 60_000);
+          }
+        } finally { announcementInFlight.current = false; }
+        return;
       }
-      // Sem duplicadas: mesma mensagem cadastrada duas vezes (mesmo id ou
-      // mesmo texto) entra uma vez só no sorteio/ordem.
+
+      // Anúncio automático: sem duplicadas e nunca a mesma em seguida.
       const seen = new Set<string>();
-      const autoPresets = config.presets.filter((p) => {
-        if (!(p.auto ?? p.id !== "fechamento")) return false;
-        const textKey = p.text.trim().toLowerCase().replace(/\s+/g, " ");
-        if (!textKey || seen.has(p.id) || seen.has(textKey)) return false;
-        seen.add(p.id);
+      const autoPresets = cfg.presets.filter((preset) => {
+        if (!(preset.auto ?? preset.id !== "fechamento")) return false;
+        const textKey = preset.text.trim().toLowerCase().replace(/\s+/g, " ");
+        if (!textKey || seen.has(preset.id) || seen.has(textKey)) return false;
+        seen.add(preset.id);
         seen.add(textKey);
         return true;
       });
-      if (!config.autoEnabled || !autoPresets.length) return;
-      const intervalMs = Math.max(5, config.intervalMinutes) * 60_000;
+      if (!cfg.autoEnabled || !autoPresets.length) return;
+      const intervalMs = Math.max(5, cfg.intervalMinutes) * 60_000;
       if (Date.now() - lastAutoAt.current < intervalMs) return;
+      if (Date.now() < autoRetryAt.current) return;
       if (!audioPronto()) return;
-      lastAutoAt.current = Date.now();
-      localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current));
-      const isLastSpoken = (p: Preset) =>
-        presetKey(p) === lastSpokenKey.current ||
-        p.id === lastSpokenKey.current.split("|")[0];
-      let preset: Preset;
-      if (config.randomMode) {
-        // Aleatório sem repetir em seguida: sorteia todas as marcadas uma
-        // vez antes de recomeçar e, ao reembaralhar, a primeira da nova
-        // rodada nunca é a mesma que acabou de falar.
+      const lastSpokenId = lastSpokenKey.current.split("|")[0] || undefined;
+      let firstId: string | undefined;
+      if (cfg.randomMode) {
         autoBag.current = [...new Set(autoBag.current)].filter((id) =>
-          autoPresets.some((p) => p.id === id),
+          autoPresets.some((preset) => preset.id === id),
         );
         if (!autoBag.current.length) {
-          autoBag.current = autoPresets.map((p) => p.id).sort(() => Math.random() - 0.5);
+          autoBag.current = autoPresets.map((preset) => preset.id).sort(() => Math.random() - 0.5);
         }
-        let nextId = autoBag.current.pop();
-        preset = autoPresets.find((p) => p.id === nextId) ?? autoPresets[0]!;
-        if (autoPresets.length > 1 && isLastSpoken(preset)) {
-          if (autoBag.current.length) {
-            const altId = autoBag.current.pop();
-            autoBag.current.push(preset.id);
-            preset = autoPresets.find((p) => p.id === altId) ?? preset;
-          } else {
-            // Sobrou só a que acabou de falar: guarda ela para a próxima
-            // rodada e sorteia outra agora.
-            const deferredId = preset.id;
-            autoBag.current = autoPresets
-              .filter((p) => !isLastSpoken(p))
-              .map((p) => p.id)
-              .sort(() => Math.random() - 0.5);
-            nextId = autoBag.current.pop();
-            preset = autoPresets.find((p) => p.id === nextId) ?? preset;
-            autoBag.current.push(deferredId);
+        firstId = autoBag.current.pop();
+      } else {
+        firstId = autoPresets[autoIndex.current++ % autoPresets.length]?.id;
+      }
+      // Tenta a escolhida e, se a voz dela falhar, as próximas da fila:
+      // uma geração quebrada não trava todas as mensagens.
+      announcementInFlight.current = true;
+      try {
+        for (const preset of autoCandidateOrder(autoPresets, firstId, lastSpokenId)) {
+          if (await speakPreset(preset)) {
+            lastAutoAt.current = Date.now();
+            try { localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); } catch { /* ignore */ }
+            return;
           }
         }
-      } else {
-        preset = autoPresets[autoIndex.current++ % autoPresets.length]!;
-        // Na ordem também nunca repete a mesma em seguida (ex.: ao
-        // recarregar a página bem na vez da última falada).
-        for (let tries = 0; autoPresets.length > 1 && isLastSpoken(preset) && tries < autoPresets.length; tries++) {
-          preset = autoPresets[autoIndex.current++ % autoPresets.length]!;
-        }
-      }
-      speakPreset(preset);
-    }, 20_000);
+        // Nenhuma conseguiu falar: tenta de novo em 2 minutos, sem
+        // consumir o intervalo inteiro em silêncio.
+        autoRetryAt.current = Date.now() + 2 * 60_000;
+      } finally { announcementInFlight.current = false; }
+    };
+    const timer = window.setInterval(() => { void tick(); }, 20_000);
+    void tick();
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config]);
