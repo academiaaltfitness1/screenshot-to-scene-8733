@@ -11,7 +11,7 @@ import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversario
 import { CHAVE_RELOGIO_AUTOMATICO, DIAS_SEMANA, anuncioAutomaticoDevido, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
 import { canClaimSpeakerLock, isAutomaticSpeakerDevice, type SpeakerLock } from "@/lib/gym-speaker-lock";
-import { SerialVoiceGenerationQueue, autoCandidateOrder, presetVoicePlan, warmRetryDelayMs, type VoiceGenerationPriority } from "@/lib/gym-message-voice";
+import { SerialVoiceGenerationQueue, autoCandidateOrder, partitionReadyFirst, presetVoicePlan, warmRetryDelayMs, type VoiceGenerationPriority } from "@/lib/gym-message-voice";
 import { loadPersistedGeneratedVoice, savePersistedGeneratedVoice } from "@/lib/gym-generated-voice-cache";
 import {
   GYM_MESSAGES_CONFIG_TITLE,
@@ -208,8 +208,15 @@ function playRecordedVoice1(
       }
       resolve(started);
     };
-    audio.onended = finish;
+    let ended = false;
+    audio.onended = () => { ended = true; finish(); };
     audio.onerror = finish;
+    // Pausar (Parar voz ou outra fala assumindo) NÃO dispara ended/error:
+    // sem isto a promessa nunca resolvia, o motor ficava "em andamento"
+    // para sempre e nenhuma automática falava mais até reabrir.
+    audio.onpause = () => { if (!ended) { started = false; finish(); } };
+    // Rede de segurança: áudio travado sem terminar não segura o motor.
+    window.setTimeout(finish, 90_000);
     void audio.play().then(() => { started = true; }).catch(finish);
   });
 }
@@ -597,9 +604,14 @@ export async function speakGymMessage(
         currentAudio = audio;
         let played = false;
         let settled = false;
+        let ended = false;
         const done = () => { if (!settled) { settled = true; resolve(played); } };
-        audio.onended = done;
+        audio.onended = () => { ended = true; done(); };
         audio.onerror = done;
+        // Interrompida (Parar voz/outra fala) não dispara ended: sem
+        // resolver aqui, o anúncio automático travava "em andamento".
+        audio.onpause = () => { if (!ended) { played = false; done(); } };
+        window.setTimeout(done, 90_000);
         void audio.play().then(() => { played = true; }).catch(done);
       });
       if (!started) return finishFailure();
@@ -1275,9 +1287,13 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         if (Date.now() < (voiceRetryAt.current.get(chave) ?? 0)) continue;
         if (!audioPronto()) return;
         announcementInFlight.current = true;
+        const repeatStartedAt = Date.now();
         try {
           if (await speakPreset(preset)) {
-            try { localStorage.setItem(chave, String(Date.now())); } catch { /* ignore */ }
+            // Relógio conta do INÍCIO da fala, não do fim: contar do fim
+            // somava a duração da mensagem a cada intervalo (15 virava
+            // 15 + duração + tick, e parecia que demorava demais).
+            try { localStorage.setItem(chave, String(repeatStartedAt)); } catch { /* ignore */ }
             // Repetição própria (Natal) NÃO zera o relógio do
             // automático: de 15 em 15 ela empurrava o automático de
             // 25 para sempre e nenhuma outra mensagem saía.
@@ -1331,9 +1347,30 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       // uma geração quebrada não trava todas as mensagens.
       announcementInFlight.current = true;
       try {
-        for (const preset of autoCandidateOrder(autoPresets, firstId, lastSpokenId)) {
+        // Candidata com áudio pronto (gravação ou voz já gerada/guardada)
+        // fala primeiro: candidata editada sem áudio pronto gerando na
+        // hora segurava o motor por minutos (tentativas de até ~80s) e
+        // nenhuma outra mensagem saía. A sem áudio é pré-gerada em
+        // segundo plano para estar pronta na próxima vez.
+        const ordered = autoCandidateOrder(autoPresets, firstId, lastSpokenId);
+        const readyIds = new Set<string>();
+        for (const preset of ordered) {
+          const padrao = DEFAULTS.presets.find((d) => d.id === preset.id);
+          if (presetVoicePlan(preset.text, padrao?.text, Boolean(VOZ1_GRAVADA[preset.id])) === "recorded") {
+            readyIds.add(preset.id);
+          } else if (generatedVoiceCache.has(spokenGymText(preset.text))) {
+            readyIds.add(preset.id);
+          } else if (await loadPersistedGeneratedVoice(spokenGymText(preset.text))) {
+            readyIds.add(preset.id);
+          } else {
+            void warmGeneratedVoice(preset.text);
+          }
+        }
+        for (const preset of partitionReadyFirst(ordered, readyIds)) {
+          const autoStartedAt = Date.now();
           if (await speakPreset(preset)) {
-            lastAutoAt.current = Date.now();
+            // Intervalo conta do início da fala (ver repetição acima).
+            lastAutoAt.current = autoStartedAt;
             try { localStorage.setItem(CHAVE_RELOGIO_AUTOMATICO, String(lastAutoAt.current)); } catch { /* ignore */ }
             return;
           }
@@ -1343,9 +1380,22 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         autoRetryAt.current = Date.now() + 2 * 60_000;
       } finally { announcementInFlight.current = false; }
     };
-    const timer = window.setInterval(() => { void tick(); }, 20_000);
+    // Tick curto (5s) para disparar perto do horário; janela escondida
+    // o Chrome limita os timers a ~1x/minuto, então ao voltar para a
+    // janela (ou a internet voltar) confere na hora, sem esperar o
+    // próximo tick — anúncio devido fala ao reabrir a janela.
+    const timer = window.setInterval(() => { void tick(); }, 5_000);
+    const onWake = () => { if (!document.hidden) void tick(); };
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("focus", onWake);
+    window.addEventListener("online", onWake);
     void tick();
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("focus", onWake);
+      window.removeEventListener("online", onWake);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config, configLoaded, sharedConfigChecked]);
 

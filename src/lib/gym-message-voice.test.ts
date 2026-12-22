@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SerialVoiceGenerationQueue, autoCandidateOrder, presetVoicePlan, warmRetryDelayMs } from "./gym-message-voice";
+import { SerialVoiceGenerationQueue, autoCandidateOrder, partitionReadyFirst, presetVoicePlan, warmRetryDelayMs } from "./gym-message-voice";
 
 describe("voz da mensagem pronta", () => {
   it("texto padrão usa a gravação, sem gerar", () => {
@@ -75,5 +75,19 @@ describe("fila do anúncio automático", () => {
 
   it("última falada não abre a fila havendo outra", () => {
     expect(autoCandidateOrder(presets, "a", "a").map((p) => p.id)).toEqual(["b", "c", "a"]);
+  });
+});
+
+describe("automático sem demora de geração", () => {
+  const presets = [{ id: "editada" }, { id: "gravada" }, { id: "outra" }];
+
+  it("quem tem áudio pronto fala primeiro, sem esperar gerar a editada", () => {
+    expect(partitionReadyFirst(presets, new Set(["gravada", "outra"])).map((p) => p.id))
+      .toEqual(["gravada", "outra", "editada"]);
+  });
+
+  it("ninguém pronto: mantém a ordem e gera a escolhida", () => {
+    expect(partitionReadyFirst(presets, new Set()).map((p) => p.id))
+      .toEqual(["editada", "gravada", "outra"]);
   });
 });

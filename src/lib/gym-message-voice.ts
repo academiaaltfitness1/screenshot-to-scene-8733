@@ -105,3 +105,21 @@ export function autoCandidateOrder<T extends { id: string }>(
   }
   return ordered;
 }
+
+/**
+ * No anúncio automático, quem já tem áudio pronto (gravação da voz 1 ou
+ * voz gerada guardada) fala primeiro, mantendo a ordem entre elas; quem
+ * ainda precisa gerar vai para o fim. Gerar na hora pode levar dezenas
+ * de segundos por tentativa e, com o motor ocupado gerando, nenhuma
+ * outra programação (Natal, horário fixo, automático) falava — parecia
+ * que as automáticas estavam demorando demais. A sem áudio é pré-gerada
+ * em segundo plano e entra pronta na próxima vez.
+ */
+export function partitionReadyFirst<T extends { id: string }>(
+  candidates: T[],
+  readyIds: ReadonlySet<string>,
+): T[] {
+  const ready = candidates.filter((c) => readyIds.has(c.id));
+  const notReady = candidates.filter((c) => !readyIds.has(c.id));
+  return ready.length ? [...ready, ...notReady] : candidates;
+}
