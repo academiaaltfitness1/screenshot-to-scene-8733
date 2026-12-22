@@ -13,10 +13,14 @@ import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout"
 import { canClaimSpeakerLock, type SpeakerLock } from "@/lib/gym-speaker-lock";
 import {
   GYM_MESSAGES_CONFIG_TITLE,
+  canAnswerGymMessagesConfigRequest,
   canEditGymMessagesConfig,
+  canRepublishKnownManualConfig,
   gymMessagesConfigBody,
   latestGymMessagesConfig,
+  nextGymMessagesConfigRevision,
   shouldApplySharedConfig,
+  shouldPublishGymMessagesConfig,
 } from "@/lib/gym-messages-config-sync";
 
 let currentAudio: HTMLAudioElement | null = null;
@@ -335,6 +339,17 @@ const DEFAULTS: Config = {
 };
 
 const STORAGE_KEY = "alt-gym-messages-v1";
+const CONFIG_AT_KEY = "alt-gym-messages-config-at";
+
+function readConfigAt(): number {
+  try { return Number(localStorage.getItem(CONFIG_AT_KEY) || 0) || 0; } catch { return 0; }
+}
+function storeConfigAt(configAt: number) {
+  try { localStorage.setItem(CONFIG_AT_KEY, String(configAt)); } catch { /* ignore */ }
+}
+function hasStoredConfig(): boolean {
+  try { return localStorage.getItem(STORAGE_KEY) != null; } catch { return false; }
+}
 
 /**
  * Junta a configuração guardada com as mensagens padrão: mantém tudo que
@@ -413,7 +428,11 @@ export function applyGymVoiceVolumeCommand(command: {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, volume }));
   } catch { /* ignore */ }
   setGymVoiceVolume(volume);
-  try { window.dispatchEvent(new Event("alt-gym-messages-config")); } catch { /* ignore */ }
+  // Comando de voz do administrador é alteração manual: o painel publica
+  // como revisão nova. Sem essa marca, nenhuma rotina publica sozinha.
+  try {
+    window.dispatchEvent(new CustomEvent("alt-gym-messages-config", { detail: { manual: true } }));
+  } catch { /* ignore */ }
   return { volume, previous };
 }
 
@@ -528,8 +547,12 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   // Professor entra e o sistema já dispara com a programação pronta, mas
   // não altera horários, textos, volume nem liga/desliga: só administrador.
   const canEditConfig = canEditGymMessagesConfig(isAdmin);
+  // Só gesto manual do administrador nos controles da programação marca
+  // esta bandeira; é ela, e só ela, que autoriza publicar revisão nova.
+  const manualEditPendingRef = useRef(false);
   const setConfig = (updater: (c: Config) => Config) => {
     if (!canEditGymMessagesConfig(isAdminRef.current)) return;
+    manualEditPendingRef.current = true;
     setConfigState(updater);
   };
   // Este aparelho e o alto-falante da academia (recepcao)?
@@ -545,9 +568,14 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const lastSpeakerSeenRef = useRef(0);
   const configRef = useRef(config);
   configRef.current = config;
-  const configAtRef = useRef(Number(localStorage.getItem("alt-gym-messages-config-at") || 0));
-  const applyingRemoteConfigRef = useRef(false);
-  const configBroadcastArmedRef = useRef(false);
+  const configAtRef = useRef(readConfigAt());
+  // Maior revisão já vista (local, banco ou tempo real): a próxima
+  // alteração manual nasce acima dela, mesmo com relógio atrasado.
+  const highestSeenConfigAtRef = useRef(configAtRef.current);
+  // Este aparelho já tinha configuração guardada ao abrir? Se tinha e
+  // ainda não tem revisão registrada, ela é preservada: nenhum registro
+  // compartilhado a sobrescreve.
+  const hadStoredConfigRef = useRef(hasStoredConfig());
   const pendingAcksRef = useRef(new Map<string, () => void>());
   const seenCommandsRef = useRef<string[]>([]);
   const customText = config.customText ?? "";
@@ -555,8 +583,16 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   useEffect(() => {
     setConfigState(loadConfig());
     setConfigLoaded(true);
+    // Outra aba deste navegador alterou: só acompanha, quem alterou é
+    // quem publica. Nunca republica por aqui.
     const onStorage = (e: StorageEvent) => { if (e.key === STORAGE_KEY) setConfigState(loadConfig()); };
-    const onConfig = () => setConfigState(loadConfig());
+    const onConfig = (e: Event) => {
+      const manual = (e as CustomEvent<{ manual?: boolean }>).detail?.manual === true;
+      if (manual && canEditGymMessagesConfig(isAdminRef.current)) {
+        manualEditPendingRef.current = true;
+      }
+      setConfigState(loadConfig());
+    };
     window.addEventListener("storage", onStorage);
     window.addEventListener("alt-gym-messages-config", onConfig);
     return () => {
@@ -578,17 +614,32 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
 
   useEffect(() => {
     if (!configLoaded) return;
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch { /* ignore */ }
-    // Configuracao igual em todos os aparelhos do administrador: alterar
-    // no celular reflete na recepcao e vice-versa, sem recarregar.
-    if (applyingRemoteConfigRef.current) { applyingRemoteConfigRef.current = false; return; }
-    // A primeira passagem e so a abertura da tela: nao envia nada, para o
-    // celular recem-aberto nao sobrescrever a configuracao da recepcao.
-    if (!configBroadcastArmedRef.current) { configBroadcastArmedRef.current = true; return; }
-    if (!isAdminRef.current) return;
+    // Aparelho realmente novo não grava o padrão de fábrica como se fosse
+    // configuração dele: continua "novo" até receber a programada ou o
+    // administrador alterar manualmente aqui.
+    if (hadStoredConfigRef.current || manualEditPendingRef.current) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch { /* ignore */ }
+    }
+    // REGRA DURA (2026-12-22): só alteração manual do administrador nos
+    // controles da programação cria revisão nova e publica. Abrir o
+    // programa, aplicar configuração recebida, acompanhar outra aba,
+    // digitar mensagem avulsa ou qualquer rotina automática NUNCA
+    // publica — era qualquer mudança de estado carimbando hora nova e
+    // um aparelho com configuração velha desfazia a programação dele
+    // (automático desligado em 60, horário fixo desmarcado, Natal sem
+    // repetir). Sem a bandeira manual, este efeito só guarda local.
+    if (!shouldPublishGymMessagesConfig(isAdminRef.current, manualEditPendingRef.current)) return;
     const timer = window.setTimeout(() => {
-      configAtRef.current = Date.now();
-      try { localStorage.setItem("alt-gym-messages-config-at", String(configAtRef.current)); } catch { /* ignore */ }
+      if (!shouldPublishGymMessagesConfig(isAdminRef.current, manualEditPendingRef.current)) return;
+      manualEditPendingRef.current = false;
+      configAtRef.current = nextGymMessagesConfigRevision(
+        Date.now(),
+        configAtRef.current,
+        highestSeenConfigAtRef.current,
+      );
+      highestSeenConfigAtRef.current = configAtRef.current;
+      hadStoredConfigRef.current = true;
+      storeConfigAt(configAtRef.current);
       sendSyncEvent("config", { config: configRef.current, configAt: configAtRef.current, fromSpeaker: speakerHereRef.current });
       // Guarda também no banco: professor que entrar depois, com a conta
       // dele, já encontra esta programação valendo sem abrir o painel.
@@ -602,14 +653,16 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   }, [config, configLoaded]);
 
   // Ao entrar no programa — administrador ou professor, sem abrir o
-  // painel — busca a programação compartilhada no banco e aplica se for
-  // mais nova que a deste aparelho. Se ainda não houver nenhuma guardada,
-  // o administrador no alto-falante da recepção guarda a que já está
-  // valendo aqui, para as próximas contas entrarem com ela pronta.
+  // painel — busca a programação compartilhada no banco e aplica somente
+  // se for revisão manual mais nova que a deste aparelho (ou aparelho
+  // realmente novo, sem configuração guardada). Configuração local sem
+  // revisão registrada é preservada, nunca sobrescrita. Sem registro no
+  // banco, nada é semeado automaticamente: só republica, com a mesma
+  // revisão, configuração que já nasceu de alteração manual conhecida.
   const sharedConfigCheckedForRef = useRef("");
   useEffect(() => {
     if (!configLoaded || !staff) return;
-    const key = `${staff.userId}|${speakerHere ? "speaker" : "remote"}`;
+    const key = staff.userId;
     if (sharedConfigCheckedForRef.current === key) return;
     sharedConfigCheckedForRef.current = key;
     let cancelled = false;
@@ -624,31 +677,29 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         if (cancelled || error) return;
         const shared = latestGymMessagesConfig<Config>((data ?? []).map((row) => row.body));
         if (shared) {
-          if (shouldApplySharedConfig(shared.configAt, configAtRef.current)) {
-            configAtRef.current = Math.max(configAtRef.current, shared.configAt);
-            try { localStorage.setItem("alt-gym-messages-config-at", String(configAtRef.current)); } catch { /* ignore */ }
-            applyingRemoteConfigRef.current = true;
+          highestSeenConfigAtRef.current = Math.max(highestSeenConfigAtRef.current, shared.configAt);
+          if (
+            !manualEditPendingRef.current &&
+            shouldApplySharedConfig(shared.configAt, configAtRef.current, hadStoredConfigRef.current)
+          ) {
+            configAtRef.current = shared.configAt;
+            hadStoredConfigRef.current = true;
+            storeConfigAt(configAtRef.current);
             setConfigState(mergeConfig(shared.config));
             if (typeof shared.config.volume === "number") setGymVoiceVolume(shared.config.volume);
           }
           return;
         }
-        // Nada guardado ainda: só o administrador, e só a partir do
-        // alto-falante da recepção (onde a programação de verdade mora),
-        // guarda a atual. Celular ou conta de professor não semeia nada.
-        if (!isAdminRef.current || !speakerHereRef.current) return;
-        const configAt = configAtRef.current || Date.now();
-        configAtRef.current = configAt;
-        try { localStorage.setItem("alt-gym-messages-config-at", String(configAt)); } catch { /* ignore */ }
+        if (!canRepublishKnownManualConfig(isAdminRef.current, configAtRef.current)) return;
         await supabase.from("announcements").insert({
           title: GYM_MESSAGES_CONFIG_TITLE,
-          body: gymMessagesConfigBody(configRef.current, configAt),
+          body: gymMessagesConfigBody(configRef.current, configAtRef.current),
           created_by: staff.userId,
         });
       } catch { /* sem internet: vale a guardada neste aparelho */ }
     })();
     return () => { cancelled = true; };
-  }, [configLoaded, staff, speakerHere]);
+  }, [configLoaded, staff]);
 
   const { data: birthdays = [] } = useQuery({
     queryKey: ["gym-birthdays-today"],
@@ -843,23 +894,32 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     });
     const applyRemoteConfig = (payload: Record<string, unknown>) => {
       // Qualquer conta da equipe recebe a programação pronta; alterar é
-      // que continua sendo só do administrador.
+      // que continua sendo só do administrador. Revisão velha, igual ou
+      // sem revisão nunca sobrescreve a deste aparelho, e alteração
+      // manual em andamento aqui não é desfeita por aviso que chegou no
+      // meio dela.
       if (!staffRef.current) return;
       const incoming = payload["config"] as Config | undefined;
       if (!incoming || !Array.isArray(incoming.presets)) return;
       const incomingAt = Number(payload["configAt"] || 0);
-      const fromSpeaker = payload["fromSpeaker"] === true;
-      if (!(incomingAt > configAtRef.current || (configAtRef.current === 0 && fromSpeaker))) return;
-      configAtRef.current = Math.max(configAtRef.current, incomingAt || Date.now());
-      try { localStorage.setItem("alt-gym-messages-config-at", String(configAtRef.current)); } catch { /* ignore */ }
-      applyingRemoteConfigRef.current = true;
+      if (incomingAt > 0) {
+        highestSeenConfigAtRef.current = Math.max(highestSeenConfigAtRef.current, incomingAt);
+      }
+      if (manualEditPendingRef.current) return;
+      if (!shouldApplySharedConfig(incomingAt, configAtRef.current, hadStoredConfigRef.current)) return;
+      configAtRef.current = incomingAt;
+      hadStoredConfigRef.current = true;
+      storeConfigAt(configAtRef.current);
       setConfigState(mergeConfig(incoming));
       if (typeof incoming.volume === "number") setGymVoiceVolume(incoming.volume);
     };
     const offConfig = onSyncEvent("config", applyRemoteConfig);
     const offConfigRequest = onSyncEvent("config-request", () => {
       if (speakerHereRef.current) sendSyncEvent("speaker-heartbeat", {});
-      if (!isAdminRef.current && !speakerHereRef.current) return;
+      // Só administrador com revisão manual conhecida responde.
+      // Professor ou aparelho sem revisão não oferece configuração
+      // velha/padrão para os outros aplicarem.
+      if (!canAnswerGymMessagesConfigRequest(isAdminRef.current, configAtRef.current)) return;
       sendSyncEvent("config", {
         config: configRef.current,
         configAt: configAtRef.current,
@@ -1110,7 +1170,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
               <input type="checkbox" disabled={!canEditConfig} checked={config.autoEnabled} onChange={(e) => { lastAutoAt.current = Date.now(); localStorage.setItem("alt-gym-messages-last-auto", String(lastAutoAt.current)); setConfig((c) => ({ ...c, autoEnabled: e.target.checked })); }} />
               Ligado, a cada
             </label>
-            <Input type="number" disabled={!canEditConfig} min={5} step={5} className="h-8 w-20" value={config.intervalMinutes} onChange={(e) => setConfig((c) => ({ ...c, intervalMinutes: Number(e.target.value) || 60 }))} />
+            <Input type="number" disabled={!canEditConfig} min={5} step={5} className="h-8 w-20" value={config.intervalMinutes} onChange={(e) => { const minutos = Number(e.target.value); if (Number.isFinite(minutos) && minutos >= 1) setConfig((c) => ({ ...c, intervalMinutes: minutos })); }} />
             <span>minutos</span>
             <label className="flex items-center gap-1 font-semibold">
               <input type="checkbox" disabled={!canEditConfig} checked={config.randomMode} onChange={(e) => setConfig((c) => ({ ...c, randomMode: e.target.checked }))} />
@@ -1316,7 +1376,8 @@ export function GymVoiceMiniControl({ hidden = false }: { hidden?: boolean }) {
     try {
       const config = loadConfig();
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, volume: next }));
-      window.dispatchEvent(new Event("alt-gym-messages-config"));
+      // Ajuste manual do administrador: painel publica como revisão nova.
+      window.dispatchEvent(new CustomEvent("alt-gym-messages-config", { detail: { manual: true } }));
     } catch { /* ignore */ }
   };
   return (

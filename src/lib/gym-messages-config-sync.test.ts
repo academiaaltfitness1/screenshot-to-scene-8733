@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  canAnswerGymMessagesConfigRequest,
   canEditGymMessagesConfig,
+  canRepublishKnownManualConfig,
   gymMessagesConfigBody,
   latestGymMessagesConfig,
+  nextGymMessagesConfigRevision,
   parseGymMessagesConfig,
   shouldApplySharedConfig,
+  shouldPublishGymMessagesConfig,
 } from "./gym-messages-config-sync";
 
 const config = { volume: 370, autoEnabled: true, intervalMinutes: 15, presets: [{ id: "natal-2026" }] };
@@ -29,11 +33,41 @@ describe("configuração compartilhada das Mensagens", () => {
     expect(latestGymMessagesConfig([nova, antiga])?.config).toEqual(config);
   });
 
-  it("conta nova sem configuração local entra já com a programada", () => {
-    expect(shouldApplySharedConfig(200, 0)).toBe(true);
+  it("aparelho novo sem configuração guardada entra já com a programada", () => {
+    expect(shouldApplySharedConfig(200, 0, false)).toBe(true);
     expect(shouldApplySharedConfig(200, 100)).toBe(true);
     expect(shouldApplySharedConfig(100, 200)).toBe(false);
-    expect(shouldApplySharedConfig(0, 0)).toBe(false);
+    expect(shouldApplySharedConfig(200, 200)).toBe(false);
+    expect(shouldApplySharedConfig(0, 0, false)).toBe(false);
+  });
+
+  it("configuração local sem revisão registrada nunca é sobrescrita", () => {
+    // Recepção com a programação ajustada manualmente antes da trava de
+    // revisão (configAt 0): registro compartilhado, por mais novo que
+    // pareça, não desfaz automático de 15, horário fixo nem Natal.
+    expect(shouldApplySharedConfig(999_999, 0, true)).toBe(false);
+    expect(shouldApplySharedConfig(999_999, 0)).toBe(false);
+  });
+
+  it("revisão manual é monotônica mesmo com relógio atrasado", () => {
+    expect(nextGymMessagesConfigRevision(1_000, 500, 800)).toBe(1_000);
+    expect(nextGymMessagesConfigRevision(100, 500, 800)).toBe(801);
+    expect(nextGymMessagesConfigRevision(100, 900, 800)).toBe(901);
+  });
+
+  it("só alteração manual do administrador publica", () => {
+    expect(shouldPublishGymMessagesConfig(true, true)).toBe(true);
+    expect(shouldPublishGymMessagesConfig(true, false)).toBe(false);
+    expect(shouldPublishGymMessagesConfig(false, true)).toBe(false);
+  });
+
+  it("sem seed de configuração velha ou padrão", () => {
+    expect(canRepublishKnownManualConfig(true, 123)).toBe(true);
+    expect(canRepublishKnownManualConfig(true, 0)).toBe(false);
+    expect(canRepublishKnownManualConfig(false, 123)).toBe(false);
+    expect(canAnswerGymMessagesConfigRequest(true, 123)).toBe(true);
+    expect(canAnswerGymMessagesConfigRequest(true, 0)).toBe(false);
+    expect(canAnswerGymMessagesConfigRequest(false, 123)).toBe(false);
   });
 
   it("só administrador altera; professor só usa", () => {

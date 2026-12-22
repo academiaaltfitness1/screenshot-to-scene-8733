@@ -48,11 +48,58 @@ export function latestGymMessagesConfig<TConfig>(
   return latest;
 }
 
-/** Aplica a compartilhada quando ela é mais nova que a deste aparelho, ou
- *  quando este aparelho nunca guardou configuração própria (configAt 0):
- *  conta de professor recém-criada entra já com a programação valendo. */
-export function shouldApplySharedConfig(sharedAt: number, localAt: number): boolean {
-  return sharedAt > localAt || (localAt === 0 && sharedAt > 0);
+/** Aplica a compartilhada somente quando ela é uma revisão manual mais
+ *  nova que a deste aparelho. Aparelho que já tinha configuração guardada
+ *  mas ainda não tinha revisão registrada (configAt 0, de antes desta
+ *  trava) NUNCA é sobrescrito por registro compartilhado: aquela
+ *  configuração local pode ser justamente a que Ademar acabou de ajustar
+ *  manualmente, e um registro velho/semeado de outro aparelho não pode
+ *  desfazer o ajuste dele. Só aparelho realmente novo, sem nenhuma
+ *  configuração guardada, entra com a compartilhada já valendo. */
+export function shouldApplySharedConfig(
+  sharedAt: number,
+  localAt: number,
+  hasLocalConfig = true,
+): boolean {
+  if (!(sharedAt > 0)) return false;
+  if (localAt === 0) return !hasLocalConfig;
+  return sharedAt > localAt;
+}
+
+/** Revisão de uma alteração manual: sempre maior que a revisão local e
+ *  que qualquer revisão já vista (banco ou tempo real), mesmo se o
+ *  relógio deste aparelho estiver atrasado. Aparelho velho, com revisão
+ *  menor, nunca sobrescreve a mais nova. */
+export function nextGymMessagesConfigRevision(
+  now: number,
+  localAt: number,
+  highestSeenAt: number,
+): number {
+  return Math.max(now, localAt + 1, highestSeenAt + 1);
+}
+
+/** Só alteração manual do administrador cria revisão nova e publica.
+ *  Abrir o programa, aplicar configuração recebida, digitar mensagem
+ *  avulsa ou qualquer rotina automática nunca publica nada. */
+export function shouldPublishGymMessagesConfig(isAdmin: boolean, manualEdit: boolean): boolean {
+  return isAdmin && manualEdit;
+}
+
+/** Sem registro no banco, só republica — com a MESMA revisão, sem
+ *  carimbar hora nova — configuração que já nasceu de alteração manual
+ *  conhecida (configAt > 0). Configuração sem revisão conhecida, padrão
+ *  de fábrica ou de aparelho recém-aberto nunca é semeada: era assim que
+ *  um aparelho com configuração velha virava "a mais nova" e desfazia a
+ *  programação da recepção. */
+export function canRepublishKnownManualConfig(isAdmin: boolean, configAt: number): boolean {
+  return isAdmin && configAt > 0;
+}
+
+/** Quem responde pedido de configuração: só administrador com revisão
+ *  manual conhecida. Professor e aparelho sem revisão não respondem com
+ *  configuração velha/padrão para os outros aplicarem. */
+export function canAnswerGymMessagesConfigRequest(isAdmin: boolean, configAt: number): boolean {
+  return isAdmin && configAt > 0;
 }
 
 /** Só o administrador altera a programação; professor usa o sistema já
