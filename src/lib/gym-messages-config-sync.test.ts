@@ -11,6 +11,7 @@ import {
   parseGymMessagesConfig,
   shouldApplySharedConfig,
   shouldPublishGymMessagesConfig,
+  validPresets,
 } from "./gym-messages-config-sync";
 
 const config = { volume: 370, autoEnabled: true, intervalMinutes: 15, presets: [{ id: "natal-2026" }] };
@@ -90,5 +91,21 @@ describe("configuração compartilhada das Mensagens", () => {
   it("só administrador altera; professor só usa", () => {
     expect(canEditGymMessagesConfig(true)).toBe(true);
     expect(canEditGymMessagesConfig(false)).toBe(false);
+  });
+});
+
+describe("configuração malformada não derruba a abertura", () => {
+  it("item quebrado é ignorado e o resto continua valendo", () => {
+    const presets = validPresets([
+      { id: "natal-2026", text: "Natal 22 e 23" },
+      null,
+      "quebrado",
+      { id: 7, text: "sem id válido" },
+      { id: "sem-texto" },
+      { id: "organizacao", text: "Guardem os pesos" },
+    ]);
+    expect(presets.map((p) => p.id)).toEqual(["natal-2026", "organizacao"]);
+    expect(validPresets(null)).toEqual([]);
+    expect(validPresets("quebrado")).toEqual([]);
   });
 });

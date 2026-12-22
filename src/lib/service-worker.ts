@@ -14,9 +14,44 @@ export function shouldShowUpdateNotice(hasController: boolean, state: string | n
   return hasController && state === "installed";
 }
 
-function showUpdateNotice(app: AppId): void {
+/** Versão da atualização esperando, pelo nome da cópia guardada que ela
+ *  criou (alt-principal-v86): é o que distingue uma versão da outra,
+ *  porque o endereço do service worker é sempre o mesmo. */
+export function updateNoticeVersion(cacheNames: readonly string[], app: AppId): string | null {
+  let best: string | null = null;
+  let bestNumber = -1;
+  for (const name of cacheNames) {
+    const match = new RegExp(`^alt-${app}-v(\\d+)$`).exec(name);
+    if (match && Number(match[1]) > bestNumber) {
+      bestNumber = Number(match[1]);
+      best = name;
+    }
+  }
+  return best;
+}
+
+/** Fechou no X, não repete para a mesma versão. Versão seguinte avisa. */
+export function shouldShowUpdateNoticeForVersion(
+  dismissedVersion: string | null,
+  version: string | null,
+): boolean {
+  return !version || dismissedVersion !== version;
+}
+
+async function showUpdateNotice(app: AppId): Promise<void> {
   try {
     const id = `alt-update-notice-${app}`;
+    if (document.getElementById(id)) return;
+    // A conferência de atualização roda ao voltar para a janela e de
+    // 30 em 30 minutos: sem guardar o fechamento, o aviso voltava toda
+    // hora mesmo depois do X. Guarda a versão fechada neste aparelho.
+    let version: string | null = null;
+    try {
+      version = updateNoticeVersion(await caches.keys(), app);
+    } catch { /* sem cópias legíveis: avisa como antes */ }
+    let dismissed: string | null = null;
+    try { dismissed = localStorage.getItem(`alt-update-notice-dismissed-${app}`); } catch { /* ignore */ }
+    if (!shouldShowUpdateNoticeForVersion(dismissed, version)) return;
     if (document.getElementById(id)) return;
     const notice = document.createElement("div");
     notice.id = id;
@@ -28,7 +63,12 @@ function showUpdateNotice(app: AppId): void {
     close.setAttribute("aria-label", "Fechar aviso de atualização");
     close.textContent = "×";
     close.style.cssText = "position:absolute;right:6px;top:4px;border:0;background:transparent;color:#facc15;font-size:20px;line-height:1;cursor:pointer;padding:4px";
-    close.addEventListener("click", () => notice.remove());
+    close.addEventListener("click", () => {
+      try {
+        if (version) localStorage.setItem(`alt-update-notice-dismissed-${app}`, version);
+      } catch { /* ignore */ }
+      notice.remove();
+    });
     notice.appendChild(close);
     document.body.appendChild(notice);
   } catch { /* aviso é opcional; atualização continua esperando */ }
@@ -109,12 +149,12 @@ export function registerAppServiceWorker(app: AppId): void {
     const check = () => { void registration.update().catch(() => undefined); };
     const watchWorker = (worker: ServiceWorker | null) => {
       if (!worker) return;
-      if (shouldShowUpdateNotice(hadController, worker.state)) showUpdateNotice(app);
+      if (shouldShowUpdateNotice(hadController, worker.state)) void showUpdateNotice(app);
       worker.addEventListener("statechange", () => {
-        if (shouldShowUpdateNotice(hadController, worker.state)) showUpdateNotice(app);
+        if (shouldShowUpdateNotice(hadController, worker.state)) void showUpdateNotice(app);
       });
     };
-    if (registration.waiting && hadController) showUpdateNotice(app);
+    if (registration.waiting && hadController) void showUpdateNotice(app);
     registration.addEventListener("updatefound", () => watchWorker(registration.installing));
     check();
     document.addEventListener("visibilitychange", () => {

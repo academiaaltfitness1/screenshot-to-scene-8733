@@ -8,7 +8,7 @@ import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio, encerramentoSemanaAudio, encerramentoSabadoAudio, natalAudio } from "@/assets/vozes";
-import { CHAVE_RELOGIO_AUTOMATICO, DIAS_SEMANA, anuncioAutomaticoDevido, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
+import { CHAVE_RELOGIO_AUTOMATICO, DIAS_SEMANA, anuncioAutomaticoDevido, enqueuePendingDaily, estaNaHora, horariosDoPreset, prunePendingDaily, repeticaoDevida, rotuloDias, tocaNoDia, type PendingDaily } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
 import { canClaimSpeakerLock, isAutomaticSpeakerDevice, type SpeakerLock } from "@/lib/gym-speaker-lock";
 import { SerialVoiceGenerationQueue, autoCandidateOrder, partitionReadyFirst, presetVoicePlan, warmRetryDelayMs, type VoiceGenerationPriority } from "@/lib/gym-message-voice";
@@ -25,6 +25,7 @@ import {
   nextGymMessagesConfigRevision,
   shouldApplySharedConfig,
   shouldPublishGymMessagesConfig,
+  validPresets,
 } from "@/lib/gym-messages-config-sync";
 
 let currentAudio: HTMLAudioElement | null = null;
@@ -368,6 +369,9 @@ const DEFAULTS: Config = {
 };
 
 const STORAGE_KEY = "alt-gym-messages-v1";
+function readLocal(key: string): string {
+  try { return localStorage.getItem(key) || ""; } catch { return ""; }
+}
 const CONFIG_AT_KEY = "alt-gym-messages-config-at";
 
 function readConfigAt(): number {
@@ -394,7 +398,7 @@ function mergeConfig(parsed: Partial<Config> | null | undefined): Config {
     ? parsed.removedPresetIds.filter((id) => typeof id === "string")
     : [];
   const presets = dedupePresetsById(
-    parsed.presets.filter((preset) => !removedPresetIds.includes(preset.id)),
+    validPresets<Preset>(parsed.presets).filter((preset) => !removedPresetIds.includes(preset.id)),
   ).map((preset) => {
     // Fechamento que já estava salvo ganha as repetições de 5 em 5
     // minutos sem perder texto, horário, dias nem marcações. Se Ademar
@@ -737,7 +741,12 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   // compartilhado a sobrescreve.
   const hadStoredConfigRef = useRef(hasStoredConfig());
   const pendingAcksRef = useRef(new Map<string, () => void>());
-  const seenCommandsRef = useRef<string[]>([]);
+  const seenCommandsRef = useRef<string[]>((() => {
+    try {
+      const parsed = JSON.parse(readLocal("alt-gym-voice-seen-commands") || "[]");
+      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string").slice(-20) : [];
+    } catch { return []; }
+  })());
   const customText = config.customText ?? "";
   const setCustomText = (text: string) => setConfigState((c) => ({ ...c, customText: text }));
   useEffect(() => {
@@ -765,16 +774,14 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   // falas do Natal/horário fixo e empurrava o automático para sempre.
   // Sem registro na chave nova, ele está devido já na abertura
   // (respeitado o respiro de 1 minuto depois de qualquer fala).
-  const lastAutoAt = useRef<number>(
-    Number(localStorage.getItem(CHAVE_RELOGIO_AUTOMATICO) || 0),
-  );
+  const lastAutoAt = useRef<number>(Number(readLocal(CHAVE_RELOGIO_AUTOMATICO) || 0));
   const lastDailyKey = useRef("");
   const autoIndex = useRef(0);
   const autoBag = useRef<string[]>([]);
   // Última mensagem falada (automática, horário fixo ou manual), guardada
   // no navegador: o anúncio automático nunca repete a mesma em seguida,
   // nem ao reembaralhar o sorteio, nem ao recarregar a página.
-  const lastSpokenKey = useRef(localStorage.getItem("alt-gym-messages-last-spoken") || "");
+  const lastSpokenKey = useRef(readLocal("alt-gym-messages-last-spoken"));
   // Anúncio automático/horário fixo em andamento: timer não sobrepõe fala.
   const announcementInFlight = useRef(false);
   // Falha de geração não consome horário: tenta de novo depois desta
@@ -813,11 +820,19 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       sendSyncEvent("config", { config: configRef.current, configAt: configAtRef.current, fromSpeaker: speakerHereRef.current });
       // Guarda também no banco: professor que entrar depois, com a conta
       // dele, já encontra esta programação valendo sem abrir o painel.
-      void supabase.from("announcements").insert({
-        title: GYM_MESSAGES_CONFIG_TITLE,
-        body: gymMessagesConfigBody(configRef.current, configAtRef.current),
-        created_by: staffRef.current?.userId ?? null,
-      });
+      const body = gymMessagesConfigBody(configRef.current, configAtRef.current);
+      void (async () => {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const { error } = await supabase.from("announcements").insert({
+            title: GYM_MESSAGES_CONFIG_TITLE,
+            body,
+            created_by: staffRef.current?.userId ?? null,
+          });
+          if (!error) return;
+          await new Promise((resolve) => window.setTimeout(resolve, 2_000 * (attempt + 1)));
+        }
+        toast.warning("Programação guardada neste aparelho, mas ainda não sincronizou para as outras contas. Confira a internet.", { duration: 8000 });
+      })();
     }, 700);
     return () => window.clearTimeout(timer);
   }, [config, configLoaded]);
@@ -889,6 +904,9 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     const key = staff.userId;
     if (sharedConfigCheckedForRef.current === key) return;
     sharedConfigCheckedForRef.current = key;
+    // Entrou outra conta: segura os anúncios até conferir a
+    // compartilhada dela, em vez de disparar com o que estava antes.
+    setSharedConfigChecked(false);
     let cancelled = false;
     // Rede lenta não pode segurar os anúncios para sempre: depois deste
     // prazo vale a configuração guardada, e a compartilhada, se chegar
@@ -1122,6 +1140,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       void sendSyncEventAsync("voice-ack", { commandId: cmd.commandId });
       if (seenCommandsRef.current.includes(cmd.commandId)) return;
       seenCommandsRef.current = [...seenCommandsRef.current.slice(-19), cmd.commandId];
+      try { localStorage.setItem("alt-gym-voice-seen-commands", JSON.stringify(seenCommandsRef.current)); } catch { /* ignore */ }
       try { executeRef.current(cmd); } catch { /* a confirmação já foi enviada */ }
     });
     const offAck = onSyncEvent("voice-ack", (payload) => {
@@ -1219,54 +1238,80 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
         localStorage.getItem("alt-gym-messages-last-spoken") || lastSpokenKey.current;
       const cfg = configRef.current;
 
-      // Horário fixo: ao chegar a hora, fica pendente (guardado) até a
-      // voz tocar de verdade, por até 15 minutos — falha de geração no
-      // minuto certo não perde mais o aviso do dia.
-      const dueNow = cfg.presets.find((preset) => estaNaHora(preset, now));
-      if (dueNow) {
-        const dailyKey = `${dueNow.id}|${now.toDateString()} ${hhmm}`;
-        if (lastDailyKey.current !== dailyKey) {
-          try {
-            localStorage.setItem(
-              "alt-gym-messages-pending-daily",
-              JSON.stringify({ presetId: dueNow.id, dailyKey, expiresAt: Date.now() + 15 * 60_000 }),
-            );
-          } catch { /* ignore */ }
-        }
-      }
-      let pending: { presetId: string; dailyKey: string; expiresAt: number } | null = null;
+      // Horário fixo: ao chegar a hora, entra na fila de pendentes
+      // (guardada) até a voz tocar de verdade, por até 15 minutos —
+      // falha de geração no minuto certo não perde o aviso do dia, e
+      // duas mensagens no mesmo minuto falam as duas, uma depois da
+      // outra (antes a segunda sobrescrevia a primeira).
+      const spokenDailyKeys = ((): string[] => {
+        try {
+          const parsed = JSON.parse(localStorage.getItem("alt-gym-messages-spoken-daily") || "[]");
+          const list = Array.isArray(parsed) ? parsed.filter((k) => typeof k === "string") : [];
+          const legacy = localStorage.getItem("alt-gym-messages-last-daily") || "";
+          return legacy && !list.includes(legacy) ? [...list, legacy] : list;
+        } catch { return []; }
+      })();
+      let pendingQueue: PendingDaily[] = [];
       try {
         const raw = localStorage.getItem("alt-gym-messages-pending-daily");
-        pending = raw ? JSON.parse(raw) : null;
-      } catch { pending = null; }
-      if (pending && (pending.expiresAt < Date.now() || lastDailyKey.current === pending.dailyKey)) {
-        try { localStorage.removeItem("alt-gym-messages-pending-daily"); } catch { /* ignore */ }
-        pending = null;
+        const parsed = raw ? JSON.parse(raw) : [];
+        // Formato antigo era um pendente só; continua valendo.
+        pendingQueue = prunePendingDaily(
+          Array.isArray(parsed) ? parsed : [parsed],
+          Date.now(),
+          spokenDailyKeys,
+        );
+      } catch { pendingQueue = []; }
+      for (const preset of cfg.presets) {
+        if (!estaNaHora(preset, now)) continue;
+        pendingQueue = enqueuePendingDaily(
+          pendingQueue,
+          {
+            presetId: preset.id,
+            dailyKey: `${preset.id}|${now.toDateString()} ${hhmm}`,
+            expiresAt: Date.now() + 15 * 60_000,
+          },
+          spokenDailyKeys,
+        );
       }
-      if (pending) {
-        const preset = cfg.presets.find((x) => x.id === pending!.presetId);
+      const savePendingQueue = (queue: PendingDaily[]) => {
+        try {
+          if (queue.length) localStorage.setItem("alt-gym-messages-pending-daily", JSON.stringify(queue));
+          else localStorage.removeItem("alt-gym-messages-pending-daily");
+        } catch { /* ignore */ }
+      };
+      savePendingQueue(pendingQueue);
+      for (const pending of pendingQueue) {
+        const preset = cfg.presets.find((x) => x.id === pending.presetId);
         if (!preset) {
-          try { localStorage.removeItem("alt-gym-messages-pending-daily"); } catch { /* ignore */ }
-        } else if (Date.now() >= (voiceRetryAt.current.get(pending.dailyKey) ?? 0)) {
-          if (!audioPronto()) return;
-          announcementInFlight.current = true;
-          try {
-            if (await speakPreset(preset)) {
-              lastDailyKey.current = pending.dailyKey;
-              try {
-                localStorage.setItem("alt-gym-messages-last-daily", pending.dailyKey);
-                localStorage.removeItem("alt-gym-messages-pending-daily");
-              } catch { /* ignore */ }
-              // Horário fixo NÃO zera o relógio do automático: cada
-              // programação tem o seu, todas respeitadas.
-            } else {
-              voiceRetryAt.current.set(pending.dailyKey, Date.now() + 60_000);
-            }
-          } finally { announcementInFlight.current = false; }
-          return;
+          pendingQueue = pendingQueue.filter((x) => x.dailyKey !== pending.dailyKey);
+          savePendingQueue(pendingQueue);
+          continue;
         }
         // Pendente esperando nova tentativa não trava as outras
         // programações: repetição e automático seguem neste tick.
+        if (Date.now() < (voiceRetryAt.current.get(pending.dailyKey) ?? 0)) continue;
+        if (!audioPronto()) return;
+        announcementInFlight.current = true;
+        try {
+          if (await speakPreset(preset)) {
+            lastDailyKey.current = pending.dailyKey;
+            try {
+              localStorage.setItem("alt-gym-messages-last-daily", pending.dailyKey);
+              localStorage.setItem(
+                "alt-gym-messages-spoken-daily",
+                JSON.stringify([...spokenDailyKeys, pending.dailyKey].slice(-20)),
+              );
+            } catch { /* ignore */ }
+            pendingQueue = pendingQueue.filter((x) => x.dailyKey !== pending.dailyKey);
+            savePendingQueue(pendingQueue);
+            // Horário fixo NÃO zera o relógio do automático: cada
+            // programação tem o seu, todas respeitadas.
+          } else {
+            voiceRetryAt.current.set(pending.dailyKey, Date.now() + 60_000);
+          }
+        } finally { announcementInFlight.current = false; }
+        return;
       }
 
       // Repetição própria (Natal a cada 20 minutos), separada do

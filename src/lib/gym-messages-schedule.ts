@@ -103,6 +103,10 @@ export function rotuloDias(preset: ScheduledPreset): string {
 export function repeticaoDevida(preset: ScheduledPreset, ultimaVezMs: number, agoraMs: number): boolean {
   const minutos = Number(preset.repeatEveryMinutes) || 0;
   if (minutos <= 0 || !ultimaVezMs) return false;
+  // Registro no futuro (relógio do computador acertado para trás) não
+  // pode travar a repetição até esse futuro chegar: está devida e o
+  // relógio dela é regravado no início da fala.
+  if (ultimaVezMs > agoraMs) return true;
   return agoraMs - ultimaVezMs >= Math.max(1, minutos) * 60_000;
 }
 
@@ -130,9 +134,13 @@ export function anuncioAutomaticoDevido(opcoes: {
 }): boolean {
   if (!opcoes.ligado) return false;
   const intervaloMs = Math.max(5, opcoes.intervaloMinutos) * 60_000;
-  if (opcoes.agoraMs - opcoes.ultimoAutomaticoMs < intervaloMs) return false;
-  if (opcoes.ultimoAnuncioMs > opcoes.ultimoAutomaticoMs) {
-    if (opcoes.agoraMs - opcoes.ultimoAnuncioMs < 60_000) return false;
+  // Registro no futuro (relógio acertado para trás) não trava o
+  // automático: ignora o registro impossível e ele fica devido.
+  const ultimoAutomaticoMs = opcoes.ultimoAutomaticoMs > opcoes.agoraMs ? 0 : opcoes.ultimoAutomaticoMs;
+  const ultimoAnuncioMs = opcoes.ultimoAnuncioMs > opcoes.agoraMs ? 0 : opcoes.ultimoAnuncioMs;
+  if (opcoes.agoraMs - ultimoAutomaticoMs < intervaloMs) return false;
+  if (ultimoAnuncioMs > ultimoAutomaticoMs) {
+    if (opcoes.agoraMs - ultimoAnuncioMs < 60_000) return false;
   }
   return true;
 }
@@ -151,3 +159,41 @@ export function anuncioAutomaticoDevido(opcoes: {
  * o relógio passa a ser só dele.
  */
 export const CHAVE_RELOGIO_AUTOMATICO = "alt-gym-messages-last-auto-v2";
+
+/** Horário fixo pendente: fica guardado até a voz tocar de verdade. */
+export type PendingDaily = { presetId: string; dailyKey: string; expiresAt: number };
+
+/**
+ * Fila de horários fixos pendentes. Antes era um espaço só: duas
+ * mensagens no mesmo minuto (ou uma esperando nova tentativa quando
+ * outra vencia) — a segunda sobrescrevia a primeira e ela nunca
+ * falava. Agora cada uma entra na fila, sem duplicar a mesma.
+ */
+export function enqueuePendingDaily(
+  fila: PendingDaily[],
+  item: PendingDaily,
+  jaFalou: readonly string[] = [],
+): PendingDaily[] {
+  if (jaFalou.includes(item.dailyKey)) return fila;
+  if (fila.some((p) => p.dailyKey === item.dailyKey)) return fila;
+  return [...fila, item];
+}
+
+/** Tira da fila o vencido, o já falado e o registro malformado. */
+export function prunePendingDaily(
+  fila: unknown,
+  agoraMs: number,
+  jaFalou: readonly string[] = [],
+): PendingDaily[] {
+  if (!Array.isArray(fila)) return [];
+  const vistos = new Set<string>();
+  return fila.filter((p): p is PendingDaily => {
+    if (!p || typeof p !== "object") return false;
+    const item = p as Partial<PendingDaily>;
+    if (typeof item.presetId !== "string" || typeof item.dailyKey !== "string") return false;
+    if (typeof item.expiresAt !== "number" || item.expiresAt < agoraMs) return false;
+    if (jaFalou.includes(item.dailyKey) || vistos.has(item.dailyKey)) return false;
+    vistos.add(item.dailyKey);
+    return true;
+  });
+}

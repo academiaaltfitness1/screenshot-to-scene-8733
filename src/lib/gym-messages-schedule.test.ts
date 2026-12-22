@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHAVE_RELOGIO_AUTOMATICO, anuncioAutomaticoDevido, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
+import { CHAVE_RELOGIO_AUTOMATICO, anuncioAutomaticoDevido, enqueuePendingDaily, estaNaHora, horariosDoPreset, prunePendingDaily, repeticaoDevida, rotuloDias, tocaNoDia } from "./gym-messages-schedule";
 
 // 19/12/2026 é sábado, 20/12 domingo, 21/12 segunda (conferido no calendário).
 const bomDiaSemana = { daily: true, time: "06:30", days: [1, 2, 3, 4, 5] };
@@ -111,5 +111,24 @@ describe("mensagens por dia da semana", () => {
     expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: t0, agoraMs: t0 + 20_000 })).toBe(false);
     expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: t0, agoraMs: t0 + 60_000 })).toBe(true);
     expect(anuncioAutomaticoDevido({ ...base, ultimoAnuncioMs: 0, agoraMs: t0 })).toBe(true);
+  });
+
+  test("registro no futuro não trava repetição nem automático", () => {
+    const t0 = new Date(2026, 11, 22, 12, 0).getTime();
+    const natal = { daily: false, time: "", repeatEveryMinutes: 15 };
+    expect(repeticaoDevida(natal, t0 + 60 * 60_000, t0)).toBe(true);
+    expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: t0 + 60 * 60_000, ultimoAnuncioMs: t0 + 60 * 60_000, agoraMs: t0 })).toBe(true);
+  });
+
+  test("duas mensagens no mesmo minuto entram as duas na fila", () => {
+    const t0 = new Date(2026, 11, 22, 12, 0).getTime();
+    let fila = enqueuePendingDaily([], { presetId: "a", dailyKey: "a|hoje 12:00", expiresAt: t0 + 900_000 });
+    fila = enqueuePendingDaily(fila, { presetId: "b", dailyKey: "b|hoje 12:00", expiresAt: t0 + 900_000 });
+    fila = enqueuePendingDaily(fila, { presetId: "a", dailyKey: "a|hoje 12:00", expiresAt: t0 + 900_000 });
+    expect(fila.map((p) => p.presetId)).toEqual(["a", "b"]);
+    // Já falada não volta; vencida e malformada saem da fila.
+    expect(enqueuePendingDaily(fila, { presetId: "c", dailyKey: "c|hoje 12:00", expiresAt: t0 + 900_000 }, ["c|hoje 12:00"])).toEqual(fila);
+    expect(prunePendingDaily([...fila, null, { presetId: "x" }, { presetId: "y", dailyKey: "y|ontem", expiresAt: t0 - 1 }], t0, ["a|hoje 12:00"]).map((p) => p.presetId)).toEqual(["b"]);
+    expect(prunePendingDaily("quebrado", t0)).toEqual([]);
   });
 });

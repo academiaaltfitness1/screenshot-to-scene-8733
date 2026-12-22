@@ -133,3 +133,16 @@ export function dedupePresetsById<T extends { id: string }>(presets: T[]): T[] {
     return true;
   });
 }
+
+/** Só prontas bem-formadas entram: registro guardado/compartilhado com
+ *  item quebrado (nulo, sem id/texto) derrubava a abertura das
+ *  Mensagens ao montar a configuração. Item quebrado é ignorado e o
+ *  resto da programação continua valendo. */
+export function validPresets<T extends { id: string; text: string }>(presets: unknown): T[] {
+  if (!Array.isArray(presets)) return [];
+  return presets.filter((preset): preset is T => {
+    if (!preset || typeof preset !== "object") return false;
+    const item = preset as Partial<T>;
+    return typeof item.id === "string" && item.id.length > 0 && typeof item.text === "string";
+  });
+}
