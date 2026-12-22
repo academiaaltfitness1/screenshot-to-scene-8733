@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { canClaimSpeakerLock } from "./gym-speaker-lock";
+import { canClaimSpeakerLock, isAutomaticSpeakerDevice } from "./gym-speaker-lock";
 
 const agora = 1_000_000;
 
@@ -25,5 +25,17 @@ describe("trava do alto-falante entre janelas da recepção", () => {
   test("janela escondida não rouba a trava de ninguém", () => {
     expect(canClaimSpeakerLock({ id: "aba", at: agora, visible: false }, "programa", agora, false)).toBe(false);
     expect(canClaimSpeakerLock({ id: "aba", at: agora, visible: true }, "programa", agora, false)).toBe(false);
+  });
+});
+
+describe("alto-falante automático, sem quadradinho manual", () => {
+  test("computador da recepção já abre como alto-falante", () => {
+    expect(isAutomaticSpeakerDevice({ phoneLike: false, studentScreen: false })).toBe(true);
+  });
+  test("celular nunca é o alto-falante da academia", () => {
+    expect(isAutomaticSpeakerDevice({ phoneLike: true, studentScreen: false })).toBe(false);
+  });
+  test("tela do aluno (monitor 2) nunca fala", () => {
+    expect(isAutomaticSpeakerDevice({ phoneLike: false, studentScreen: true })).toBe(false);
   });
 });

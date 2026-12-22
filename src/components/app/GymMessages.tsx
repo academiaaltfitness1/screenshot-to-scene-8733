@@ -10,7 +10,7 @@ import { isPhoneLike } from "@/lib/device";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio, encerramentoSemanaAudio, encerramentoSabadoAudio, natalAudio } from "@/assets/vozes";
 import { DIAS_SEMANA, estaNaHora, horariosDoPreset, repeticaoDevida, rotuloDias, tocaNoDia } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
-import { canClaimSpeakerLock, type SpeakerLock } from "@/lib/gym-speaker-lock";
+import { canClaimSpeakerLock, isAutomaticSpeakerDevice, type SpeakerLock } from "@/lib/gym-speaker-lock";
 import { autoCandidateOrder, presetVoicePlan } from "@/lib/gym-message-voice";
 import {
   GYM_MESSAGES_CONFIG_TITLE,
@@ -552,13 +552,15 @@ async function speakPresetVoice(
 }
 
 
-// Alto-falante designado da academia: só UM aparelho fala as mensagens
-// (o computador da recepção). Ele é reconhecido porque o Agente Local
-// responde nele (127.0.0.1:3001) ou porque foi marcado manualmente no
-// painel. A tela do aluno (monitor 2) nunca fala, e entre abas do mesmo
-// computador só uma assume, para nunca sair a voz duplicada.
+// Alto-falante da academia AUTOMÁTICO: abriu o programa num computador
+// (recepção), já é o alto-falante e as mensagens disparam sozinhas —
+// sem quadradinho manual para marcar (ele confundia e, desmarcado com
+// o agente sem responder, as mensagens ficavam mudas). Celular nunca é
+// o alto-falante: nele "Ouvir antes" toca só no aparelho e "Falar
+// agora" manda para a academia. A tela do aluno (monitor 2) nunca
+// fala, e entre abas do mesmo computador só uma assume a trava, para
+// nunca sair a voz duplicada.
 const SPEAKER_LOCK_KEY = "alt-speaker-lock";
-const SPEAKER_MANUAL_KEY = "alt-speaker-manual";
 function isStudentScreen() {
   try { return sessionStorage.getItem("alt-monitor-aluno") === "1"; } catch { return false; }
 }
@@ -576,15 +578,6 @@ function claimSpeakerLock(): boolean {
     );
     return true;
   } catch { return true; }
-}
-async function agentRespondsHere(): Promise<boolean> {
-  try {
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 1500);
-    const response = await fetch("http://127.0.0.1:3001/status", { cache: "no-store", signal: controller.signal });
-    window.clearTimeout(timeout);
-    return response.ok;
-  } catch { return false; }
 }
 const ESTILO_GRUPO: Record<GrupoMensagem, { caixa: string; selo: string; icone: typeof Sun }> = {
   abertura: { caixa: "border-amber-400/50 bg-amber-400/5", selo: "bg-amber-400 text-black", icone: Sun },
@@ -624,11 +617,6 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   // Este aparelho e o alto-falante da academia (recepcao)?
   const [speakerHere, setSpeakerHere] = useState(false);
   const speakerHereRef = useRef(false);
-  const [manualSpeaker, setManualSpeaker] = useState(() => {
-    try { return localStorage.getItem(SPEAKER_MANUAL_KEY) === "1"; } catch { return false; }
-  });
-  const manualSpeakerRef = useRef(manualSpeaker);
-  manualSpeakerRef.current = manualSpeaker;
   // Ultimo sinal de vida do alto-falante (outro aparelho).
   const [speakerOnline, setSpeakerOnline] = useState(false);
   const lastSpeakerSeenRef = useRef(0);
@@ -821,13 +809,13 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const executeRef = useRef(executeVoiceCommand);
   executeRef.current = executeVoiceCommand;
 
-  // Falar: no alto-falante da academia fala aqui mesmo, como sempre. Em
-  // outro aparelho do administrador (celular), manda para a recepcao
-  // tocar no alto-falante da academia; se a recepcao nao confirmar em
-  // 3 segundos, fala neste aparelho e avisa. Funcionario fora da recepcao
-  // continua falando no proprio aparelho, como antes.
+  // "Falar agora" é sempre na academia: no computador da recepção fala
+  // aqui mesmo; no celular (administrador ou professor) manda para a
+  // recepção tocar no alto-falante. "Ouvir antes" é o único que toca
+  // só neste aparelho. Se a recepção não confirmar, avisa e só então
+  // toca neste aparelho para a mensagem não se perder.
   const speakRouted = (cmd: Omit<VoiceCommand, "commandId" | "volume">, volume = configRef.current.volume) => {
-    if (speakerHereRef.current || !isAdminRef.current) {
+    if (speakerHereRef.current) {
       executeRef.current({ ...cmd, commandId: "local", volume });
       return;
     }
@@ -887,7 +875,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const previewText = (text: string) =>
     void speakGymMessage(text, previewVolume, { preview: true });
   const stopRouted = () => {
-    if (!speakerHereRef.current && isAdminRef.current) void sendSyncEventAsync("voice-stop", {});
+    if (!speakerHereRef.current) void sendSyncEventAsync("voice-stop", {});
     stopGymVoice();
   };
 
@@ -897,16 +885,15 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     startAdminSync();
     let cancelled = false;
     const evaluateSpeaker = async () => {
-      // Celular nunca é o alto-falante da academia, nem com a marcação
-      // manual salva de uma versão antiga: mensagem clicada aqui sempre
-      // vai para a recepção tocar.
-      if (isPhoneLike() || isStudentScreen()) {
+      // Automático: computador já abre como alto-falante da academia.
+      // Celular nunca é, e a tela do aluno (monitor 2) também não:
+      // mensagem clicada no celular sempre vai para a recepção tocar.
+      if (!isAutomaticSpeakerDevice({ phoneLike: isPhoneLike(), studentScreen: isStudentScreen() })) {
         speakerHereRef.current = false;
         if (!cancelled) setSpeakerHere(false);
         return;
       }
-      const here = manualSpeakerRef.current || (await agentRespondsHere());
-      const mine = here && claimSpeakerLock();
+      const mine = claimSpeakerLock();
       speakerHereRef.current = mine;
       if (!cancelled) setSpeakerHere(mine);
       if (mine) sendSyncEvent("speaker-heartbeat", {});
@@ -922,8 +909,8 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     const onGesture = () => unlockGymVoiceAudio();
     window.addEventListener("pointerdown", onGesture);
     window.addEventListener("keydown", onGesture);
-    // Sem alto-falante localizado, avisar em vez de ficar mudo: agente
-    // fechado e marcação manual desligada paravam tudo sem explicação.
+    // Sem alto-falante nesta janela (outra janela do computador com a
+    // trava), avisar em vez de ficar mudo sem explicação.
     const noSpeakerTimer = window.setTimeout(() => {
       if (cancelled || speakerHereRef.current) return;
       if (isPhoneLike() || isStudentScreen()) return;
@@ -931,7 +918,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       const cfg = configRef.current;
       if (!cfg.autoEnabled && !cfg.presets.some((preset) => (Number(preset.repeatEveryMinutes) || 0) > 0)) return;
       toast.warning(
-        "Mensagens automáticas paradas: este aparelho não foi reconhecido como alto-falante da academia. Confira o Agente Local aberto ou abra Mensagens e marque “Este aparelho é o alto-falante da academia”.",
+        "Outra janela do ALT neste computador está com o alto-falante da academia. Feche as outras janelas e deixe só esta aberta para as mensagens falarem aqui.",
         { duration: 10_000 },
       );
     }, 20_000);
@@ -1213,32 +1200,15 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             <div className="grid content-start gap-1 rounded-lg border border-primary/40 bg-primary/5 p-2.5 text-sm">
               <p className="font-bold">
                 {speakerHere
-                  ? "🔊 Este aparelho é o alto-falante da academia (recepção)."
-                  : speakerOnline
-                    ? "🔊 Recepção conectada: mensagem clicada aqui toca no alto-falante da academia."
-                    : "🔊 Recepção não localizada: confira o ALT aberto no computador da recepção."}
+                  ? "🔊 Alto-falante da academia ligado automaticamente neste computador (recepção). Não precisa marcar nada: abriu o programa, as mensagens já disparam aqui."
+                  : isPhoneLike()
+                    ? "📱 Neste celular as mensagens não tocam sozinhas: “Ouvir antes” toca só aqui e “Falar agora” toca no alto-falante da academia."
+                    : speakerOnline
+                      ? "🔊 Recepção conectada: mensagem clicada aqui toca no alto-falante da academia."
+                      : "🔊 Outra janela deste computador está com o alto-falante. Feche as outras janelas do ALT e deixe só esta."}
               </p>
               {!canEditConfig && <p className="text-xs font-semibold text-muted-foreground">Programação já valendo neste aparelho. Horários, textos e volume são alterados só pelo administrador; você pode ouvir antes, falar agora e parar a voz.</p>}
-              <p className="text-xs text-muted-foreground">“Ouvir antes” toca só neste aparelho. “Falar agora” envia para a academia. Clicar fora desta janela fecha, com tudo salvo.</p>
-              {!isPhoneLike() && (
-              <label className="flex items-center gap-1 text-xs font-semibold">
-                <input
-                  type="checkbox"
-                  checked={manualSpeaker}
-                  onChange={(e) => {
-                    const value = e.target.checked;
-                    setManualSpeaker(value);
-                    manualSpeakerRef.current = value;
-                    try { localStorage.setItem(SPEAKER_MANUAL_KEY, value ? "1" : "0"); } catch { /* ignore */ }
-                    if (!value) {
-                      speakerHereRef.current = false;
-                      setSpeakerHere(false);
-                    }
-                  }}
-                />
-                Este aparelho é o alto-falante da academia (recepção)
-              </label>
-              )}
+              <p className="text-xs text-muted-foreground"><strong>Ouvir antes</strong> = toca só neste aparelho (no celular, só no celular), para conferir antes. <strong>Falar agora</strong> = toca no alto-falante da academia, para todos ouvirem. Clicar fora desta janela fecha, com tudo salvo.</p>
             </div>
             <div className="grid content-start gap-2 rounded-lg border border-yellow-400/50 bg-yellow-400/5 p-2.5 text-sm">
               <div className="flex flex-wrap items-center gap-2">
@@ -1248,7 +1218,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="outline" onClick={() => speakRecordedVoice1("teste", previewVolume, { preview: true })}>
-                  <Headphones /> Ouvir teste no celular
+                  <Headphones /> Ouvir teste neste aparelho
                 </Button>
                 <Button size="sm" variant="accent" onClick={() => speakRouted({ kind: "recorded", recordedKey: "teste" })}>
                   <Play /> Testar volume na academia
@@ -1292,8 +1262,8 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
                   {preset.daily && preset.time && <span className="rounded-full bg-sky-500/15 px-2 py-1 text-xs font-bold text-sky-400"><Clock3 className="mr-1 inline h-3.5 w-3.5" />{rotuloDias(preset)} · {horariosDoPreset(preset).join(" · ")}</span>}
                   {(preset.auto ?? preset.id !== "fechamento") && <span className="rounded-full bg-violet-500/15 px-2 py-1 text-xs font-bold text-violet-400">Anúncio automático</span>}
                   {(Number(preset.repeatEveryMinutes) || 0) > 0 && <span className="rounded-full bg-emerald-500/15 px-2 py-1 text-xs font-bold text-emerald-400">Repete sozinha · {preset.repeatEveryMinutes} min</span>}
-                  <Button size="sm" variant="outline" disabled={!preset.text.trim()} onClick={() => previewPreset(preset)}><Headphones /> Ouvir antes</Button>
-                  <Button size="sm" variant="accent" onClick={() => speakPresetRouted(preset)}><Play /> Falar agora</Button>
+                  <Button size="sm" variant="outline" disabled={!preset.text.trim()} onClick={() => previewPreset(preset)}><Headphones /> Ouvir antes neste aparelho</Button>
+                  <Button size="sm" variant="accent" onClick={() => speakPresetRouted(preset)}><Play /> Falar agora na academia</Button>
                   <Button size="sm" variant="ghost" disabled={!canEditConfig} className="text-destructive" onClick={() => setConfig((c) => ({
                       ...c,
                       presets: c.presets.filter((p) => p.id !== preset.id),
@@ -1404,7 +1374,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             <textarea className="min-h-14 rounded border border-border bg-background p-2 text-sm" value={customText} onChange={(e) => setCustomText(e.target.value)} placeholder="Escreva o aviso que a voz vai falar para todos..." />
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" disabled={!customText.trim()} onClick={() => previewText(customText)}>
-                <Headphones /> Ouvir antes no celular
+                <Headphones /> Ouvir antes neste aparelho
               </Button>
               <Button size="sm" variant="accent" disabled={!customText.trim()} onClick={() => speakRouted({ kind: "text", text: customText })}>
                 <Play /> Falar mensagem avulsa na academia
@@ -1430,7 +1400,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
             <p className="text-xs text-muted-foreground">Use {"{nome}"} onde a voz deve falar o nome. Prévia: {birthdayMessage}</p>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" onClick={() => { if (config.birthdayText === DEFAULTS.birthdayText) { speakRecordedVoice1("aniversario", previewVolume, { preview: true }); return; } previewText(birthdayMessage); }}>
-                <Headphones /> Ouvir antes no celular
+                <Headphones /> Ouvir antes neste aparelho
               </Button>
               <Button size="sm" variant="accent" onClick={() => { if (config.birthdayText === DEFAULTS.birthdayText) { speakRouted({ kind: "recorded", recordedKey: "aniversario" }); return; } speakRouted({ kind: "text", text: birthdayMessage }); }}>
                 <Play /> Falar feliz aniversário na academia

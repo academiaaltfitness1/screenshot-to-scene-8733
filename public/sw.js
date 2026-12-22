@@ -10,7 +10,7 @@
 // a cópia guardada deste aplicativo e atualiza por trás. Arquivo com
 // nome versionado (/assets/) vem da cópia guardada na hora.
 const APP = new URL(self.location.href).searchParams.get("app") || "principal";
-const VERSION = "v74";
+const VERSION = "v75";
 const CACHE = `alt-${APP}-${VERSION}`;
 const SHELL = APP === "principal" ? "/" : `/${APP}`;
 const NAV_NETWORK_WAIT_MS = 1800;

@@ -19,6 +19,21 @@ export type SpeakerLock = {
 
 export const SPEAKER_LOCK_TTL_MS = 15_000;
 
+/**
+ * Quem é o alto-falante da academia, sem quadradinho manual: abriu o
+ * programa num computador (recepção), já é o alto-falante e as mensagens
+ * disparam sozinhas. Celular nunca é — nele, "Ouvir antes" toca só no
+ * aparelho e "Falar agora" manda para a academia. A tela do aluno
+ * (monitor 2) também nunca fala. Entre janelas do mesmo computador, a
+ * trava acima escolhe uma só para nunca sair a voz duplicada.
+ */
+export function isAutomaticSpeakerDevice(opts: {
+  phoneLike: boolean;
+  studentScreen: boolean;
+}): boolean {
+  return !opts.phoneLike && !opts.studentScreen;
+}
+
 export function canClaimSpeakerLock(
   lock: SpeakerLock | null,
   myId: string,
