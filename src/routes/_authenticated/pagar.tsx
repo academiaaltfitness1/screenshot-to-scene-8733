@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, AlertTriangle, Check, ChevronDown, Printer, FileText, Info, CheckCircle2 } from "lucide-react";
 import { supabase } from "@/lib/supabase-app";
@@ -72,28 +72,8 @@ function withPaidAmount(notes: string, paid: number | null): string | null {
   return `[[pago:${paid.toFixed(2)}]]${rest ? ` ${rest}` : ""}`;
 }
 
-/** Contas de dezembro/2026 lançadas a pedido do Ademar (referência do SCA).
- *  Entram uma única vez por computador e só as que ainda não existirem. */
-const SEED_KEY = "alt-pagar-seed-2026-12-v1";
-const SEED: Array<Partial<Payable> & { description: string; due_date: string; amount: number }> = [
-  { description: "CONTA DE LUZ", category: "Energia", due_date: "2026-12-03", amount: 385, paid_at: "2026-12-03T12:00:00", notes: "[[pago:499.00]]" },
-  { description: "PAGAMENTO DE FUNCIONÁRIO (ADEMAR PEDRO DE ALMEIDA)", category: "Salários", due_date: "2026-12-05", amount: 2500 },
-  { description: "CONTA DE ÁGUA", category: "Água", due_date: "2026-12-07", amount: 163, paid_at: "2026-12-07T12:00:00", notes: "[[pago:184.00]]" },
-  { description: "ÁGUA/ ITENS DE NATAL PARA FUNCIONARIOS", category: "Despesas gerais", due_date: "2026-12-10", amount: 190 },
-  { description: "INSS", category: "Impostos", due_date: "2026-12-12", amount: 178, paid_at: "2026-12-11T12:00:00", notes: "[[pago:155.00]]" },
-  { description: "PAGAMENTO DE FUNCIONÁRIO (CARLOS ROBERTO SOUZA ROLL)", category: "Salários", due_date: "2026-12-15", amount: 633, paid_at: "2026-12-15T12:00:00", notes: "[[pago:575.00]]" },
-  { description: "ALUGUEL", category: "Aluguel", due_date: "2026-12-18", amount: 4600 },
-  { description: "CARTAO CREDITO", category: "Cartão de crédito", due_date: "2026-12-20", amount: 1760 },
-  { description: "INTERNET", category: "Internet", due_date: "2026-12-26", amount: 120 },
-  { description: "SISTEMA SCA", category: "Sistema", due_date: "2026-12-27", amount: 126 },
-  { description: "CONTABILIDADE", category: "Contabilidade", due_date: "2026-12-30", amount: 300 },
-  { description: "PRODUTOS HIGIENE / LIMPEZA", category: "Higiene / Limpeza", due_date: "2026-12-30", amount: 400 },
-  { description: "PAGAMENTO DE FUNCIONÁRIO (ROSEMEIRE ANDRADE DA SILVA BALBINO)", category: "Salários", due_date: "2026-12-30", amount: 450 },
-  { description: "PAGAMENTO DE FUNCIONÁRIO (ANA BEATRIZ ACÁCIO DA SILVA)", category: "Salários", due_date: "2026-12-30", amount: 390 },
-  { description: "PAGAMENTO DE FUNCIONÁRIO (HENRIQUE ZANCHETTA)", category: "Salários", due_date: "2026-12-30", amount: 815 },
-  { description: "PAGAMENTO DE FUNCIONÁRIO (CARLOS ROBERTO SOUZA ROLL)", category: "Salários", due_date: "2026-12-30", amount: 575 },
-  { description: "PAGAMENTO DE FUNCIONÁRIO (GILMAR (MUAY THAI))", category: "Salários", due_date: "2026-12-30", amount: 300 },
-];
+/** Contas a Pagar: o banco é a única fonte. Nenhuma conta é lançada
+ *  automaticamente ao abrir a tela — excluída não volta e paga não desfaz. */
 
 function PagarPage() {
   const qc = useQueryClient();
@@ -115,7 +95,6 @@ function PagarPage() {
   const [details, setDetails] = useState<Payable | null>(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const soonLimit = addDaysISO(today, settings?.bill_alert_days ?? 3);
-  const seeded = useRef(false);
 
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["payables"],
@@ -125,40 +104,6 @@ function PagarPage() {
       return data;
     },
   });
-
-  // Lança as contas de dezembro/2026 uma única vez neste computador,
-  // sem duplicar as que já existirem. Excluir depois não traz de volta.
-  useEffect(() => {
-    if (seeded.current || isLoading) return;
-    seeded.current = true;
-    try {
-      if (localStorage.getItem(SEED_KEY)) return;
-    } catch {
-      return;
-    }
-    const missing = SEED.filter(
-      (s) => !rows.some((r) => r.description === s.description && r.due_date === s.due_date && Number(r.amount) === s.amount),
-    );
-    const finish = () => {
-      try {
-        localStorage.setItem(SEED_KEY, "1");
-      } catch {
-        /* sem armazenamento local, a conferência por descrição evita duplicar */
-      }
-    };
-    if (missing.length === 0) {
-      finish();
-      return;
-    }
-    void supabase
-      .from("payables")
-      .insert(missing)
-      .then(({ error }) => {
-        if (error) return; // tenta de novo na próxima abertura
-        finish();
-        qc.invalidateQueries({ queryKey: ["payables"] });
-      });
-  }, [isLoading, rows, qc]);
 
   const categories = useMemo(
     () => Array.from(new Set([...CATEGORIES, ...rows.map((r) => r.category)])).sort((a, b) => a.localeCompare(b)),
