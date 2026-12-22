@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { edgeTtsUrl } from "@/lib/tts-token";
 
 /** Voz das mensagens faladas: a mesma voz 1 das mensagens prontas —
  *  feminina, calma, suave e acolhedora. As prontas são gravações dessa
@@ -12,7 +13,6 @@ import { z } from "zod";
  *  nunca. */
 
 const VOZ1_NEURAL = "pt-BR-FranciscaNeural";
-const EDGE_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
 
 function escapeXml(text: string) {
   return text
@@ -21,20 +21,6 @@ function escapeXml(text: string) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
-}
-
-async function sha256Hex(text: string) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
-}
-
-async function edgeUrl() {
-  // Token de cliente do leitor em voz alta do Edge (mesmo cálculo do
-  // navegador): relógio do Windows arredondado para 5 minutos + token.
-  let ticks = (Date.now() / 1000 + 11644473600) * 1e7;
-  ticks -= ticks % (300 * 1e7);
-  const gec = await sha256Hex(`${ticks.toFixed(0)}${EDGE_TOKEN}`);
-  return `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${EDGE_TOKEN}&Sec-MS-GEC=${gec}&Sec-MS-GEC-Version=1-143.0.3650.75&ConnectionId=${crypto.randomUUID().replace(/-/g, "")}`;
 }
 
 interface VoiceSocket {
@@ -85,7 +71,7 @@ async function openVoiceSocket(url: string): Promise<VoiceSocket> {
 }
 
 async function synthesizeVoz1(text: string): Promise<string> {
-  const socket = await openVoiceSocket(await edgeUrl());
+  const socket = await openVoiceSocket(await edgeTtsUrl());
   const chunks: Uint8Array[] = [];
   try {
     const done = new Promise<void>((resolve, reject) => {
