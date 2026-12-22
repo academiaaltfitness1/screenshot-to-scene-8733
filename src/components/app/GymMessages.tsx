@@ -18,6 +18,8 @@ import {
   canAnswerGymMessagesConfigRequest,
   canEditGymMessagesConfig,
   canRepublishKnownManualConfig,
+  canRunGymAnnouncements,
+  dedupePresetsById,
   gymMessagesConfigBody,
   latestGymMessagesConfig,
   nextGymMessagesConfigRevision,
@@ -384,7 +386,9 @@ function mergeConfig(parsed: Partial<Config> | null | undefined): Config {
   const removedPresetIds = Array.isArray(parsed.removedPresetIds)
     ? parsed.removedPresetIds.filter((id) => typeof id === "string")
     : [];
-  const presets = parsed.presets.filter((preset) => !removedPresetIds.includes(preset.id)).map((preset) => {
+  const presets = dedupePresetsById(
+    parsed.presets.filter((preset) => !removedPresetIds.includes(preset.id)),
+  ).map((preset) => {
     // Fechamento que já estava salvo ganha as repetições de 5 em 5
     // minutos sem perder texto, horário, dias nem marcações. Se Ademar
     // desmarcar a caixinha, fica [] guardado e não volta sozinho.
@@ -682,7 +686,12 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const [open, setOpen] = useState(defaultOpen);
   const [config, setConfigState] = useState<Config>(DEFAULTS);
   const [configLoaded, setConfigLoaded] = useState(false);
-  const { staff } = useStaff();
+  // Anúncio automático só depois de carregar a configuração guardada e
+  // conferir a compartilhada: o primeiro tick com os padrões de fábrica
+  // fazia o Natal padrão (dia 21) tocar a gravação antiga ao reabrir,
+  // mesmo com o texto editado certo na tela.
+  const [sharedConfigChecked, setSharedConfigChecked] = useState(false);
+  const { staff, isLoading: staffLoading } = useStaff();
   const isAdmin = !!staff?.isAdmin;
   const isAdminRef = useRef(false);
   isAdminRef.current = isAdmin;
@@ -855,11 +864,22 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   // revisão, configuração que já nasceu de alteração manual conhecida.
   const sharedConfigCheckedForRef = useRef("");
   useEffect(() => {
-    if (!configLoaded || !staff) return;
+    if (!configLoaded) return;
+    if (!staff) {
+      // Sem conta da equipe (já conferido): vale a guardada neste aparelho.
+      if (!staffLoading) setSharedConfigChecked(true);
+      return;
+    }
     const key = staff.userId;
     if (sharedConfigCheckedForRef.current === key) return;
     sharedConfigCheckedForRef.current = key;
     let cancelled = false;
+    // Rede lenta não pode segurar os anúncios para sempre: depois deste
+    // prazo vale a configuração guardada, e a compartilhada, se chegar
+    // depois e for mais nova, ainda é aplicada pela revisão.
+    const readyTimer = window.setTimeout(() => {
+      if (!cancelled) setSharedConfigChecked(true);
+    }, 6_000);
     void (async () => {
       try {
         const { data, error } = await supabase
@@ -891,9 +911,13 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
           created_by: staff.userId,
         });
       } catch { /* sem internet: vale a guardada neste aparelho */ }
+      finally {
+        window.clearTimeout(readyTimer);
+        if (!cancelled) setSharedConfigChecked(true);
+      }
     })();
-    return () => { cancelled = true; };
-  }, [configLoaded, staff]);
+    return () => { cancelled = true; window.clearTimeout(readyTimer); };
+  }, [configLoaded, staff, staffLoading]);
 
   const { data: birthdays = [] } = useQuery({
     queryKey: ["gym-birthdays-today"],
@@ -1148,6 +1172,10 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const audioLockedWarnedAt = useRef(0);
   useEffect(() => {
     const tick = async () => {
+      // Nunca disparar com os padrões de fábrica nem antes de conferir
+      // a configuração compartilhada: era o Natal com o dia 21 falando
+      // ao reabrir, com o texto editado (22 e 23) certo na tela.
+      if (!canRunGymAnnouncements(configLoaded, sharedConfigChecked)) return;
       if (!speakerHereRef.current || announcementInFlight.current) return;
       const audioPronto = () => {
         if (gymVoiceAudioReady()) return true;
@@ -1248,6 +1276,9 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       // Anúncio automático: sem duplicadas e nunca a mesma em seguida.
       const seen = new Set<string>();
       const autoPresets = cfg.presets.filter((preset) => {
+        // Quem repete sozinha (Natal) é separada do automático geral:
+        // marcada nos dois, falaria em dobro e fora da contagem dela.
+        if ((Number(preset.repeatEveryMinutes) || 0) > 0) return false;
         if (!(preset.auto ?? preset.id !== "fechamento")) return false;
         const textKey = preset.text.trim().toLowerCase().replace(/\s+/g, " ");
         if (!textKey || seen.has(preset.id) || seen.has(textKey)) return false;
@@ -1293,7 +1324,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
     void tick();
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config]);
+  }, [config, configLoaded, sharedConfigChecked]);
 
   const birthdayMessage = useMemo(
     () => config.birthdayText.replaceAll("{nome}", birthdayName.trim() || "aluno"),
@@ -1551,7 +1582,7 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
 // o painel de Mensagens minimizado/fechado: parar e volume sem atrapalhar o
 // trabalho. Nao aparece na tela do aluno (monitor 2).
 export function GymVoiceMiniControl({ hidden = false }: { hidden?: boolean }) {
-  const { staff } = useStaff();
+  const { staff, isLoading: staffLoading } = useStaff();
   const speaking = useGymVoiceSpeaking();
   const [volume, setVolume] = useState(400);
   const [studentScreen, setStudentScreen] = useState(false);

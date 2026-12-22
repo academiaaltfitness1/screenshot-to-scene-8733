@@ -3,6 +3,8 @@ import {
   canAnswerGymMessagesConfigRequest,
   canEditGymMessagesConfig,
   canRepublishKnownManualConfig,
+  canRunGymAnnouncements,
+  dedupePresetsById,
   gymMessagesConfigBody,
   latestGymMessagesConfig,
   nextGymMessagesConfigRevision,
@@ -68,6 +70,21 @@ describe("configuração compartilhada das Mensagens", () => {
     expect(canAnswerGymMessagesConfigRequest(true, 123)).toBe(true);
     expect(canAnswerGymMessagesConfigRequest(true, 0)).toBe(false);
     expect(canAnswerGymMessagesConfigRequest(false, 123)).toBe(false);
+  });
+
+  it("anúncio não dispara com padrão de fábrica nem antes de conferir a compartilhada", () => {
+    // Reabrir o programa: texto do Natal já editado (22 e 23) guardado,
+    // mas o motor rodava antes de carregar e tocava o padrão (dia 21).
+    expect(canRunGymAnnouncements(false, false)).toBe(false);
+    expect(canRunGymAnnouncements(true, false)).toBe(false);
+    expect(canRunGymAnnouncements(false, true)).toBe(false);
+    expect(canRunGymAnnouncements(true, true)).toBe(true);
+  });
+
+  it("pronta duplicada do mesmo id nunca fala por cima da editada", () => {
+    const editado = { id: "natal-2026", text: "dias 22 e 23" };
+    const padrao = { id: "natal-2026", text: "dias 21, 22 e 23" };
+    expect(dedupePresetsById([editado, padrao])).toEqual([editado]);
   });
 
   it("só administrador altera; professor só usa", () => {

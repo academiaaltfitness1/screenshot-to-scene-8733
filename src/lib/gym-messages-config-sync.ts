@@ -108,3 +108,28 @@ export function canAnswerGymMessagesConfigRequest(isAdmin: boolean, configAt: nu
 export function canEditGymMessagesConfig(isAdmin: boolean): boolean {
   return isAdmin;
 }
+
+/** O motor de anúncios só pode disparar depois que a configuração
+ *  guardada neste aparelho carregou E a compartilhada foi conferida.
+ *  Antes, o primeiro tick ao abrir rodava com os padrões de fábrica
+ *  (estado inicial da tela): o Natal padrão, com o dia 21, repetia
+ *  sozinho e tocava a gravação antiga mesmo com o texto editado para
+ *  22 e 23 já guardado e aparecendo certo na tela. */
+export function canRunGymAnnouncements(
+  configLoaded: boolean,
+  sharedConfigChecked: boolean,
+): boolean {
+  return configLoaded && sharedConfigChecked;
+}
+
+/** Uma pronta por id: se a configuração guardada/compartilhada trouxer
+ *  o mesmo id duas vezes (ex.: Natal editado e Natal padrão), vale a
+ *  primeira e a duplicada nunca fala por cima. */
+export function dedupePresetsById<T extends { id: string }>(presets: T[]): T[] {
+  const seen = new Set<string>();
+  return presets.filter((preset) => {
+    if (seen.has(preset.id)) return false;
+    seen.add(preset.id);
+    return true;
+  });
+}
