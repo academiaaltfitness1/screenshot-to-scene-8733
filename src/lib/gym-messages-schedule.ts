@@ -99,7 +99,8 @@ export function rotuloDias(preset: ScheduledPreset): string {
 /** Repetição própria da mensagem (ex.: Natal a cada 20 minutos, separado
  *  do anúncio automático de 15 em 15 das outras): devida quando já passou
  *  o intervalo desde a última vez que ela falou. Sem registro anterior,
- *  não fala na abertura — a contagem começa quando o ALT abre. */
+ *  quem decide é a reconciliação de abertura (no máximo uma devida
+ *  fala logo; as outras voltam para os seus intervalos). */
 export function repeticaoDevida(preset: ScheduledPreset, ultimaVezMs: number, agoraMs: number): boolean {
   const minutos = Number(preset.repeatEveryMinutes) || 0;
   if (minutos <= 0 || !ultimaVezMs) return false;
@@ -134,12 +135,12 @@ export function anuncioAutomaticoDevido(opcoes: {
 }): boolean {
   if (!opcoes.ligado) return false;
   const intervaloMs = Math.max(5, opcoes.intervaloMinutos) * 60_000;
-  // Relógio vazio NÃO é devido: a contagem nasce na abertura e o
-  // automático só fala depois do intervalo configurado (era uma das
-  // falas da rajada ao reabrir em 22/12). Ligar o automático na mão
-  // grava o relógio já vencido, então continua falando na hora.
-  // Registro no futuro também não dispara fora de hora: o motor
-  // regrava o relógio para agora.
+  // Relógio vazio, sozinho, não é devido aqui: na abertura o motor
+  // reconcilia os relógios e no máximo uma programação devida fala
+  // logo (reconciliarRelogioNaAbertura) — todas vencidas falando era
+  // a rajada de 22/12, todas voltando para "agora" era o silêncio de
+  // 23/12. Ligar o automático na mão grava o relógio já vencido,
+  // então continua falando na hora.
   if (!opcoes.ultimoAutomaticoMs || opcoes.ultimoAutomaticoMs > opcoes.agoraMs) return false;
   if (opcoes.agoraMs - opcoes.ultimoAutomaticoMs < intervaloMs) return false;
   return respiroRespeitado(opcoes.ultimoAnuncioMs, opcoes.agoraMs);
@@ -153,9 +154,8 @@ export function anuncioAutomaticoDevido(opcoes: {
  * horário fixo gravava nela como se o automático tivesse falado.
  * Mesmo depois de separar os relógios, o valor guardado continuava
  * empurrando o automático de 25 minutos para frente — o Natal falava
- * certinho e nenhuma outra mensagem saía. A chave nova nasce vazia:
- * sem registro, o automático está devido (respeitado o respiro de
- * 1 minuto depois de qualquer fala) e a partir da primeira fala dele
+ * certinho e nenhuma outra mensagem saía. A chave nova nasce vazia e
+ * a reconciliação de abertura decide a primeira fala; a partir dela
  * o relógio passa a ser só dele.
  */
 export const CHAVE_RELOGIO_AUTOMATICO = "alt-gym-messages-last-auto-v2";
@@ -211,11 +211,44 @@ export function respiroRespeitado(ultimoAnuncioMs: number, agoraMs: number): boo
 }
 
 /** Vencido há pelo menos dois intervalos inteiros: o programa ficou
- *  fechado e perdeu ciclos. Não fala fora de hora ao reabrir — o
- *  relógio volta para agora e a próxima sai no intervalo configurado.
- *  Vencido há menos de dois intervalos (tick atrasado, janela atrás)
- *  continua devido normalmente. */
+ *  fechado e perdeu ciclos. Vencido há menos de dois intervalos
+ *  (tick atrasado, janela atrás) continua devido normalmente. */
 export function vencidoDemais(ultimaVezMs: number, intervaloMinutos: number, agoraMs: number): boolean {
   if (!ultimaVezMs || ultimaVezMs > agoraMs) return false;
   return agoraMs - ultimaVezMs >= 2 * Math.max(1, intervaloMinutos) * 60_000;
+}
+
+/**
+ * Reconcilia UM relógio de intervalo na abertura do programa.
+ *
+ * O combinado é "entrou no programa, já funciona": se o programa ficou
+ * fechado de ontem para hoje, os relógios estão vencidos há muitas
+ * horas. Voltar todos para "agora" (correção anti-rajada de 22/12)
+ * fazia a primeira fala só sair depois do intervalo inteiro — 5
+ * minutos de silêncio na abertura de 23/12, com Natal de 15 e
+ * automático de 25. Deixar todos vencidos fazia a rajada.
+ *
+ * Meio-termo: no máximo UMA programação devida fala logo na abertura
+ * (`podeFalarLogo`, decidido pelo motor na ordem horário fixo →
+ * repetição → automático). As outras devidas voltam para "agora" e a
+ * próxima sai no intervalo configurado delas. Relógio ainda dentro do
+ * intervalo não é mexido: fala na hora dele, como sempre.
+ */
+export function reconciliarRelogioNaAbertura(opcoes: {
+  ultimaVezMs: number;
+  intervaloMinutos: number;
+  agoraMs: number;
+  podeFalarLogo: boolean;
+}): { ultimaVezMs: number; devidaLogo: boolean } {
+  const intervaloMs = Math.max(1, opcoes.intervaloMinutos) * 60_000;
+  const ultima = opcoes.ultimaVezMs;
+  // Dentro do intervalo: relógio intacto, nada devido agora.
+  if (ultima && ultima <= opcoes.agoraMs && opcoes.agoraMs - ultima < intervaloMs) {
+    return { ultimaVezMs: ultima, devidaLogo: false };
+  }
+  // Vencido, vazio ou no futuro: uma fala logo, ou volta ao relógio.
+  if (opcoes.podeFalarLogo) {
+    return { ultimaVezMs: opcoes.agoraMs - intervaloMs, devidaLogo: true };
+  }
+  return { ultimaVezMs: opcoes.agoraMs, devidaLogo: false };
 }

@@ -8,7 +8,7 @@ import { useStaff } from "@/hooks/use-staff";
 import { onSyncEvent, sendSyncEvent, sendSyncEventAsync, startAdminSync, syncDeviceId } from "@/lib/admin-sync";
 import { isPhoneLike } from "@/lib/device";
 import { organizacaoAudio, toalhaAudio, fechamentoAudio, testeAudio, aniversarioAudio, trajesAudio, bomDiaSemanaAudio, bomDiaSabadoAudio, fechamentoSabadoAudio, criancasAudio, encerramentoSemanaAudio, encerramentoSabadoAudio, natalAudio } from "@/assets/vozes";
-import { CHAVE_RELOGIO_AUTOMATICO, DIAS_SEMANA, anuncioAutomaticoDevido, enqueuePendingDaily, estaNaHora, horariosDoPreset, prunePendingDaily, repeticaoDevida, respiroRespeitado, rotuloDias, tocaNoDia, vencidoDemais, type PendingDaily } from "@/lib/gym-messages-schedule";
+import { CHAVE_RELOGIO_AUTOMATICO, DIAS_SEMANA, anuncioAutomaticoDevido, enqueuePendingDaily, estaNaHora, horariosDoPreset, prunePendingDaily, repeticaoDevida, reconciliarRelogioNaAbertura, respiroRespeitado, rotuloDias, tocaNoDia, type PendingDaily } from "@/lib/gym-messages-schedule";
 import { agruparMensagens, type GrupoMensagem } from "@/lib/gym-messages-layout";
 import { canClaimSpeakerLock, isAutomaticSpeakerDevice, type SpeakerLock } from "@/lib/gym-speaker-lock";
 import { SerialVoiceGenerationQueue, audioPauseIsNaturalEnd, autoCandidateOrder, partitionReadyFirst, presetVoicePlan, warmRetryDelayMs, type VoiceGenerationPriority } from "@/lib/gym-message-voice";
@@ -44,6 +44,11 @@ let currentTrim = 1;
 // continuar trabalhando enquanto a mensagem fala, com um controle pequeno
 // flutuante (parar + volume) fora do painel.
 let voiceSpeaking = false;
+// Último tick do motor de anúncios (nesta página): abertura do
+// programa ou acordar depois de escondido/suspenso por mais de
+// 2 minutos reconcilia os relógios vencidos — no máximo uma devida
+// fala logo, as outras voltam para os seus intervalos.
+let ultimoTickAnunciosMs = 0;
 let voiceGeneration = 0;
 const voiceListeners = new Set<() => void>();
 function setVoiceSpeaking(value: boolean) {
@@ -819,9 +824,8 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
   const [birthdayName, setBirthdayName] = useState("");
   // Relógio do automático na chave nova: a antiga foi gravada pelas
   // falas do Natal/horário fixo e empurrava o automático para sempre.
-  // Sem registro na chave nova, a contagem nasce na abertura e ele só
-  // fala depois do intervalo configurado (relógio vazio devido na
-  // abertura virava rajada ao reabrir).
+  // Na abertura, a reconciliação decide a primeira fala (no máximo
+  // uma devida logo, sem rajada e sem silêncio do intervalo inteiro).
   const lastAutoAt = useRef<number>(Number(readLocal(CHAVE_RELOGIO_AUTOMATICO) || 0));
   const lastDailyKey = useRef("");
   const autoIndex = useRef(0);
@@ -1150,7 +1154,12 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       const mine = claimSpeakerLock();
       speakerHereRef.current = mine;
       if (!cancelled) setSpeakerHere(mine);
-      if (mine) sendSyncEvent("speaker-heartbeat", {});
+      if (mine) {
+        sendSyncEvent("speaker-heartbeat", {});
+        // Programa instalado costuma poder tocar sem clique: tenta
+        // destravar já na abertura, sem esperar gesto nem abrir painel.
+        unlockGymVoiceAudio();
+      }
     };
     void evaluateSpeaker();
     const speakerTimer = window.setInterval(() => { void evaluateSpeaker(); }, 5_000);
@@ -1273,8 +1282,13 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       // a configuração compartilhada: era o Natal com o dia 21 falando
       // ao reabrir, com o texto editado (22 e 23) certo na tela.
       if (!canRunGymAnnouncements(configLoaded, sharedConfigChecked)) return;
-      if (!speakerHereRef.current || announcementInFlight.current) return;
+      if (!speakerHereRef.current) return;
+      const tickAgoraMs = Date.now();
+      const abertura = !ultimoTickAnunciosMs || tickAgoraMs - ultimoTickAnunciosMs > 120_000;
+      ultimoTickAnunciosMs = tickAgoraMs;
+      if (announcementInFlight.current) return;
       const audioPronto = () => {
+        unlockGymVoiceAudio();
         if (gymVoiceAudioReady()) return true;
         if (Date.now() - audioLockedWarnedAt.current > 5 * 60_000) {
           audioLockedWarnedAt.current = Date.now();
@@ -1336,32 +1350,58 @@ export function GymMessages({ defaultOpen = false, onClose }: { defaultOpen?: bo
       };
       savePendingQueue(pendingQueue);
 
-      // Reconciliação dos relógios ANTES de qualquer fala (rajada ao
-      // reabrir, 22/12): relógio vazio nasce agora e conta o intervalo
-      // configurado; registro no futuro e vencido há dois intervalos
-      // ou mais (programa ficou fechado) voltam para agora em vez de
-      // falar fora de hora. Quem já tentou nesta sessão e está
-      // esperando nova tentativa NÃO é zerado: falha de geração não
-      // consome horário nem contagem.
+      // Reconciliação dos relógios na ABERTURA (ou ao acordar depois
+      // de escondido/suspenso), antes de qualquer fala. Programa
+      // fechado de ontem para hoje: relógios vencidos há muitas horas.
+      // Todas falando era a rajada de 22/12; todas voltando para
+      // "agora" era o silêncio de 23/12 (primeira fala só depois de
+      // 15/25 minutos, contra o combinado "entrou, já funciona").
+      // Agora no máximo UMA devida fala logo — horário fixo pendente
+      // primeiro, depois repetição própria, depois automático — e as
+      // outras voltam para os seus intervalos. Fora da abertura,
+      // relógio vencido fala normalmente no tick seguinte.
       const agoraMs = Date.now();
+      let podeFalarLogo = abertura && !pendingQueue.some((p) => cfg.presets.some((x) => x.id === p.presetId));
       const repeticoesDevidas: { preset: Preset; chave: string }[] = [];
       for (const preset of cfg.presets) {
         const minutos = Number(preset.repeatEveryMinutes) || 0;
         if (minutos <= 0 || !preset.text.trim()) continue;
         const chave = `alt-gym-messages-repeat-${preset.id}`;
-        const ultima = Number(localStorage.getItem(chave) || 0);
-        if (!ultima || ultima > agoraMs || (vencidoDemais(ultima, minutos, agoraMs) && !voiceRetryAt.current.has(chave))) {
-          try { localStorage.setItem(chave, String(agoraMs)); } catch { /* ignore */ }
-          continue;
+        let ultima = Number(localStorage.getItem(chave) || 0);
+        if (abertura) {
+          const rec = reconciliarRelogioNaAbertura({
+            ultimaVezMs: ultima,
+            intervaloMinutos: minutos,
+            agoraMs,
+            podeFalarLogo,
+          });
+          if (rec.devidaLogo) podeFalarLogo = false;
+          if (rec.ultimaVezMs !== ultima) {
+            ultima = rec.ultimaVezMs;
+            try { localStorage.setItem(chave, String(ultima)); } catch { /* ignore */ }
+          }
+        } else if (ultima > agoraMs) {
+          // Relógio do computador acertado para trás no meio do dia:
+          // registro no futuro não trava a repetição até lá.
+          ultima = agoraMs;
+          try { localStorage.setItem(chave, String(ultima)); } catch { /* ignore */ }
         }
         if (repeticaoDevida(preset, ultima, agoraMs)) repeticoesDevidas.push({ preset, chave });
       }
-      if (cfg.autoEnabled) {
-        const intervalo = Math.max(5, cfg.intervalMinutes);
-        if (!lastAutoAt.current || lastAutoAt.current > agoraMs || (vencidoDemais(lastAutoAt.current, intervalo, agoraMs) && !autoRetryAt.current)) {
-          lastAutoAt.current = agoraMs;
-          try { localStorage.setItem(CHAVE_RELOGIO_AUTOMATICO, String(agoraMs)); } catch { /* ignore */ }
+      if (cfg.autoEnabled && abertura) {
+        const rec = reconciliarRelogioNaAbertura({
+          ultimaVezMs: lastAutoAt.current,
+          intervaloMinutos: Math.max(5, cfg.intervalMinutes),
+          agoraMs,
+          podeFalarLogo,
+        });
+        if (rec.ultimaVezMs !== lastAutoAt.current) {
+          lastAutoAt.current = rec.ultimaVezMs;
+          try { localStorage.setItem(CHAVE_RELOGIO_AUTOMATICO, String(lastAutoAt.current)); } catch { /* ignore */ }
         }
+      } else if (cfg.autoEnabled && lastAutoAt.current > agoraMs) {
+        lastAutoAt.current = agoraMs;
+        try { localStorage.setItem(CHAVE_RELOGIO_AUTOMATICO, String(agoraMs)); } catch { /* ignore */ }
       }
       // Respiro guardado entre QUAISQUER anúncios automáticos: no
       // máximo uma fala automática por minuto, mesmo com pendente,

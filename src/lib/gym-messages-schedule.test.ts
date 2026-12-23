@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHAVE_RELOGIO_AUTOMATICO, anuncioAutomaticoDevido, enqueuePendingDaily, estaNaHora, horariosDoPreset, prunePendingDaily, repeticaoDevida, respiroRespeitado, rotuloDias, tocaNoDia, vencidoDemais } from "./gym-messages-schedule";
+import { CHAVE_RELOGIO_AUTOMATICO, anuncioAutomaticoDevido, enqueuePendingDaily, estaNaHora, horariosDoPreset, prunePendingDaily, reconciliarRelogioNaAbertura, repeticaoDevida, respiroRespeitado, rotuloDias, tocaNoDia, vencidoDemais } from "./gym-messages-schedule";
 
 // 19/12/2026 é sábado, 20/12 domingo, 21/12 segunda (conferido no calendário).
 const bomDiaSemana = { daily: true, time: "06:30", days: [1, 2, 3, 4, 5] };
@@ -101,18 +101,18 @@ describe("mensagens por dia da semana", () => {
     expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 1, ultimoAutomaticoMs: t0, ultimoAnuncioMs: 0, agoraMs: t0 + 5 * 60_000 })).toBe(true);
   });
 
-  test("relógio vazio do automático conta o intervalo, não dispara na abertura", () => {
+  test("relógio vazio do automático, sozinho, não é devido sem reconciliar", () => {
     // A chave antiga era gravada por cada fala do Natal; a nova nasce
-    // vazia. Relógio vazio devido na abertura virava rajada ao reabrir
-    // (22/12): a contagem nasce na abertura e só fala depois dos 25.
-    // Ligar na mão grava o relógio já vencido e fala na hora.
+    // vazia. Quem decide a primeira fala é a reconciliação de
+    // abertura (teste abaixo). Ligar na mão grava o relógio já
+    // vencido e fala na hora.
     expect(CHAVE_RELOGIO_AUTOMATICO).not.toBe("alt-gym-messages-last-auto");
     const t0 = new Date(2026, 11, 22, 13, 9).getTime();
     expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: 0, ultimoAnuncioMs: 0, agoraMs: t0 })).toBe(false);
     expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: t0 - 25 * 60_000, ultimoAnuncioMs: 0, agoraMs: t0 })).toBe(true);
   });
 
-  test("rajada ao reabrir: respiro entre qualquer automática e vencido volta ao relógio", () => {
+  test("rajada ao reabrir: respiro entre qualquer automática", () => {
     // Caso real de 22/12 13:09: fechou tudo, reabriu e disparou uma
     // atrás da outra. Respiro de 1 minuto vale para pendente,
     // repetição e automático; vencido há dois intervalos ou mais
@@ -130,6 +130,44 @@ describe("mensagens por dia da semana", () => {
     expect(vencidoDemais(t0 - 50 * 60_000, 25, t0)).toBe(true);
     expect(vencidoDemais(0, 25, t0)).toBe(false);
     expect(vencidoDemais(t0 + 60_000, 25, t0)).toBe(false);
+  });
+
+  test("abertura depois de fechado: uma devida fala logo, a outra espera o intervalo", () => {
+    // Caso real de 23/12: programa fechado de ontem para hoje, Natal
+    // de 15 e automático de 25 vencidos há muitas horas. Voltar os
+    // dois para "agora" = 5 minutos de silêncio na abertura (primeira
+    // fala só aos 15). Deixar os dois vencidos = rajada de 22/12.
+    const abertura = new Date(2026, 11, 23, 9, 3).getTime();
+    const ontem = new Date(2026, 11, 22, 22, 40).getTime();
+    // Natal tem a vez de falar logo: relógio fica exatamente vencido.
+    const natal = reconciliarRelogioNaAbertura({
+      ultimaVezMs: ontem, intervaloMinutos: 15, agoraMs: abertura, podeFalarLogo: true,
+    });
+    expect(natal.devidaLogo).toBe(true);
+    expect(repeticaoDevida({ daily: false, time: "", repeatEveryMinutes: 15 }, natal.ultimaVezMs, abertura)).toBe(true);
+    // Automático volta para o relógio dele: próxima só depois dos 25.
+    const auto = reconciliarRelogioNaAbertura({
+      ultimaVezMs: ontem, intervaloMinutos: 25, agoraMs: abertura, podeFalarLogo: false,
+    });
+    expect(auto).toEqual({ ultimaVezMs: abertura, devidaLogo: false });
+    expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: auto.ultimaVezMs, ultimoAnuncioMs: abertura, agoraMs: abertura + 24 * 60_000 })).toBe(false);
+    expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: auto.ultimaVezMs, ultimoAnuncioMs: abertura, agoraMs: abertura + 25 * 60_000 })).toBe(true);
+    // Sem repetição marcada, o automático é quem fala logo.
+    const autoLogo = reconciliarRelogioNaAbertura({
+      ultimaVezMs: 0, intervaloMinutos: 25, agoraMs: abertura, podeFalarLogo: true,
+    });
+    expect(autoLogo.devidaLogo).toBe(true);
+    expect(anuncioAutomaticoDevido({ ligado: true, intervaloMinutos: 25, ultimoAutomaticoMs: autoLogo.ultimaVezMs, ultimoAnuncioMs: 0, agoraMs: abertura })).toBe(true);
+    // Relógio dentro do intervalo não é mexido: reabrir 2 minutos
+    // depois de falar não repete nada fora de hora.
+    const dentro = reconciliarRelogioNaAbertura({
+      ultimaVezMs: abertura - 2 * 60_000, intervaloMinutos: 15, agoraMs: abertura, podeFalarLogo: true,
+    });
+    expect(dentro).toEqual({ ultimaVezMs: abertura - 2 * 60_000, devidaLogo: false });
+    // Registro no futuro também reconcilia sem travar nem disparar duas.
+    expect(reconciliarRelogioNaAbertura({
+      ultimaVezMs: abertura + 3_600_000, intervaloMinutos: 15, agoraMs: abertura, podeFalarLogo: false,
+    })).toEqual({ ultimaVezMs: abertura, devidaLogo: false });
   });
 
   test("registro no futuro não dispara fora de hora", () => {
