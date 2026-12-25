@@ -14,6 +14,7 @@ import { staffSignIn } from "@/lib/staff.functions";
 import { cn } from "@/lib/utils";
 import { lockDesktopSession, unlockDesktopSession } from "@/lib/desktop-session";
 import { activateAppSession, rememberAppSession } from "@/lib/app-session";
+import { queryWithTimeout } from "@/lib/query-timeout";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -40,21 +41,35 @@ function AuthPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const { data: setupNeeded } = useQuery({
+  // Prazo e erro visível: sem isso a abertura ficava em "Carregando
+  // equipe…" para sempre quando a consulta não voltava (25/12/2026).
+  const {
+    data: setupNeeded,
+    isError: setupError,
+    refetch: refetchSetup,
+  } = useQuery({
     queryKey: ["setup-needed"],
-    queryFn: async () => {
-      const { data } = await supabase.rpc("setup_needed");
-      return !!data;
-    },
+    retry: 1,
+    queryFn: async () =>
+      !!(await queryWithTimeout((signal) => supabase.rpc("setup_needed").abortSignal(signal))),
   });
-  const { data: team = [] } = useQuery({
+  const {
+    data: team = [],
+    isLoading: teamLoading,
+    isError: teamError,
+    refetch: refetchTeam,
+  } = useQuery({
     queryKey: ["login-team"],
     enabled: setupNeeded === false,
-    queryFn: async () => {
-      const { data } = await supabase.rpc("login_staff_list");
-      return data ?? [];
-    },
+    retry: 1,
+    queryFn: async () =>
+      (await queryWithTimeout((signal) => supabase.rpc("login_staff_list").abortSignal(signal))) ?? [],
   });
+  const openingError = setupError || teamError;
+  const retryOpening = () => {
+    if (setupError) void refetchSetup();
+    else void refetchTeam();
+  };
 
   // Se já existe sessão válida neste navegador, entra direto sem pedir
   // a senha de novo (expandir/recarregar a tela não desloga).
@@ -204,7 +219,27 @@ function AuthPage() {
                       </span>
                     </button>
                   ))}
-                  {team.length === 0 && <p className="text-sm text-muted-foreground">Carregando equipe…</p>}
+                  {team.length === 0 && openingError && (
+                    <div className="space-y-3">
+                      <p className="text-sm text-muted-foreground">
+                        Não foi possível carregar a equipe. Confira a internet e tente de novo, ou entre com e-mail aqui embaixo.
+                      </p>
+                      <Button type="button" variant="hero" onClick={retryOpening}>
+                        Tentar novamente
+                      </Button>
+                    </div>
+                  )}
+                  {team.length === 0 && !openingError && (teamLoading || setupNeeded === undefined) && (
+                    <p className="text-sm text-muted-foreground">Carregando equipe…</p>
+                  )}
+                  {team.length === 0 && !openingError && !teamLoading && setupNeeded === false && (
+                    <div className="space-y-3">
+                      <p className="text-sm text-muted-foreground">Nenhum nome da equipe apareceu. Tente de novo ou entre com e-mail aqui embaixo.</p>
+                      <Button type="button" variant="hero" onClick={retryOpening}>
+                        Tentar novamente
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </>
             ) : (

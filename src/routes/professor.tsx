@@ -25,6 +25,7 @@ import { TECHNIQUE_COUNT, TECHNIQUE_DESCRIPTIONS, parseTechnique, withTechnique 
 import { GymMusicRemote } from "@/components/app/GymMusic";
 import { GymMessages } from "@/components/app/GymMessages";
 import { activateAppSession, rememberAppSession, signOutApp } from "@/lib/app-session";
+import { queryWithTimeout } from "@/lib/query-timeout";
 import { registerAppServiceWorker } from "@/lib/service-worker";
 import { BODYMOVE_SKINFOLDS, ageFromBirthDate, bodyComposition, bodyFatParameter, bodyMoveMarker, idealWeightRange, parseBodyMoveNote, parseNeckCm, parsePollockNote, pollock7, pollockFromMedians, skinfoldMedians, waistHipLabel, waistHipRatio, type PollockSex, type SkinfoldMeasures } from "@/lib/pollock";
 import { AssessmentVoiceButton, BodyCompositionPanel, BodyMoveFields, handleAssessmentEnter } from "@/components/app/BodyMoveFields";
@@ -71,26 +72,41 @@ function ProfessorApp() {
   useEffect(() => { registerAppServiceWorker("professor"); }, []);
   const [me, setMe] = useState<{ id: string; name: string; cargo: string; isAdmin: boolean } | null>(null);
   const [checking, setChecking] = useState(true);
+  const [checkError, setCheckError] = useState(false);
 
   async function loadMe() {
-    const { data } = await supabase.auth.getUser();
-    const user = data.user;
-    if (!user || user.app_metadata?.["kind"] === "student") { setMe(null); setChecking(false); return; }
-    const [profile, roles] = await Promise.all([
-      supabase.from("profiles").select("full_name,cargo,active").eq("id", user.id).maybeSingle(),
-      supabase.from("user_roles").select("role").eq("user_id", user.id),
-    ]);
-    const roleList = (roles.data ?? []).map((r) => r.role);
-    if (!profile.data || profile.data.active !== true || (!roleList.includes("admin") && !roleList.includes("staff"))) {
-      setMe(null); setChecking(false); return;
+    setChecking(true);
+    setCheckError(false);
+    try {
+      const { data } = await supabase.auth.getUser();
+      const user = data.user;
+      if (!user || user.app_metadata?.["kind"] === "student") { setMe(null); return; }
+      // Prazo nas consultas da abertura: sem ele, rede lenta prendia o
+      // professor no giro eterno, sem erro e sem saída.
+      const [profile, roles] = await Promise.all([
+        queryWithTimeout((signal) =>
+          supabase.from("profiles").select("full_name,cargo,active").eq("id", user.id).abortSignal(signal).maybeSingle(),
+        ),
+        queryWithTimeout((signal) =>
+          supabase.from("user_roles").select("role").eq("user_id", user.id).abortSignal(signal),
+        ),
+      ]);
+      const roleList = (roles ?? []).map((r) => r.role);
+      if (!profile || profile.active !== true || (!roleList.includes("admin") && !roleList.includes("staff"))) {
+        setMe(null); return;
+      }
+      setMe({
+        id: user.id,
+        name: profile.full_name || "Professor",
+        cargo: profile.cargo ?? "",
+        isAdmin: roleList.includes("admin"),
+      });
+    } catch {
+      // Falha de rede não é "sem acesso": mostra erro com saída.
+      setCheckError(true);
+    } finally {
+      setChecking(false);
     }
-    setMe({
-      id: user.id,
-      name: profile.data.full_name || "Professor",
-      cargo: profile.data.cargo ?? "",
-      isAdmin: roleList.includes("admin"),
-    });
-    setChecking(false);
   }
   // Sessão própria do ALT Professor: abrir aqui não derruba o ALT Aluno
   // nem o ALT principal neste aparelho, e vice-versa.
@@ -99,6 +115,18 @@ function ProfessorApp() {
   if (checking) return (
     <main className="flex min-h-screen items-center justify-center bg-[#080808] text-white">
       <Loader2 className="animate-spin text-[#facc15]" size={36} />
+    </main>
+  );
+  if (checkError && !me) return (
+    <main className="flex min-h-screen items-center justify-center bg-[#080808] px-6 text-center text-white">
+      <div>
+        <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-24 w-24 object-contain" />
+        <p className="mt-3 font-bold text-zinc-300">Não foi possível conferir seu acesso. Confira a internet e tente de novo.</p>
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          <button onClick={() => void loadMe()} className="rounded-lg bg-[#facc15] px-4 py-2 font-black text-black">Tentar novamente</button>
+          <button onClick={() => setCheckError(false)} className="rounded-lg border border-white/30 px-4 py-2 font-black text-white">Entrar com nome e senha</button>
+        </div>
+      </div>
     </main>
   );
   if (!me) return <ProfessorLogin onSignedIn={() => void loadMe()} />;
@@ -110,10 +138,11 @@ function ProfessorLogin({ onSignedIn }: { onSignedIn: () => void }) {
   const [selected, setSelected] = useState<{ id: string; full_name: string; cargo: string } | null>(null);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const { data: team = [] } = useQuery({
+  const { data: team = [], isLoading: teamLoading, isError: teamError, refetch: refetchTeam } = useQuery({
     queryKey: ["professor-login-team"],
+    retry: 1,
     queryFn: async () => {
-      const { data } = await supabase.rpc("login_staff_list");
+      const data = await queryWithTimeout((signal) => supabase.rpc("login_staff_list").abortSignal(signal));
       return (data ?? []).filter((t) => /professor|instrutor|admin/i.test(t.cargo ?? ""));
     },
   });
@@ -157,7 +186,19 @@ function ProfessorLogin({ onSignedIn }: { onSignedIn: () => void }) {
                 <UserRound className="ml-auto shrink-0 text-[#facc15]" />
               </button>
             ))}
-            {team.length === 0 && <p className="text-center text-sm text-zinc-400">Carregando professores…</p>}
+            {team.length === 0 && teamError && (
+              <div className="space-y-3 text-center">
+                <p className="text-sm text-zinc-400">Não foi possível carregar os professores. Confira a internet e tente de novo.</p>
+                <button onClick={() => void refetchTeam()} className="rounded-lg bg-[#facc15] px-4 py-2 font-black text-black">Tentar novamente</button>
+              </div>
+            )}
+            {team.length === 0 && !teamError && teamLoading && <p className="text-center text-sm text-zinc-400">Carregando professores…</p>}
+            {team.length === 0 && !teamError && !teamLoading && (
+              <div className="space-y-3 text-center">
+                <p className="text-sm text-zinc-400">Nenhum professor apareceu. Tente de novo.</p>
+                <button onClick={() => void refetchTeam()} className="rounded-lg bg-[#facc15] px-4 py-2 font-black text-black">Tentar novamente</button>
+              </div>
+            )}
           </div>
         ) : (
           <form onSubmit={login} className="mt-6 space-y-3 rounded-xl border border-white/10 bg-[#151515] p-4">
@@ -718,8 +759,9 @@ function HojeTab({ me, todayClasses, classes, nowStudents, changeRequests, unrea
   const { data: team = [] } = useQuery({
     queryKey: ["professor-login-team"],
     enabled: canForwardWorkoutChangeRequest(me) && changeRequests.length > 0,
+    retry: 1,
     queryFn: async () => {
-      const { data } = await supabase.rpc("login_staff_list");
+      const data = await queryWithTimeout((signal) => supabase.rpc("login_staff_list").abortSignal(signal));
       return (data ?? []).filter((t) => /professor|instrutor|admin/i.test(t.cargo ?? ""));
     },
   });
