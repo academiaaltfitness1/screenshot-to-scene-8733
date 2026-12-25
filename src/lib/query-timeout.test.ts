@@ -38,6 +38,11 @@ describe("consultas de abertura com prazo", () => {
     expect(auth).not.toMatch(/const \{ data \} = await supabase\.rpc\("setup_needed"\)/);
     // Entrar com e-mail continua sempre disponível no principal.
     expect(auth).toContain("Entrar com e-mail");
+    // Backend fora do ar não é culpa da internet de quem está entrando.
+    for (const source of [auth, professor]) {
+      expect(source).toContain("O servidor da academia não respondeu");
+      expect(source).not.toContain("Confira a internet");
+    }
   });
 
   it("abertura do aluno mantém prazo e saídas (auditoria, sem mexer)", () => {
@@ -45,5 +50,7 @@ describe("consultas de abertura com prazo", () => {
     expect(aluno).toContain('supabase.rpc("aluno_me").abortSignal(AbortSignal.timeout(12000))');
     expect(aluno).toContain("Tentar novamente");
     expect(aluno).toContain("Entrar com matrícula e senha");
+    expect(aluno).toContain("O servidor da academia não respondeu");
+    expect(aluno).not.toContain("Confira a internet");
   });
 });

@@ -222,7 +222,7 @@ function AuthPage() {
                   {team.length === 0 && openingError && (
                     <div className="space-y-3">
                       <p className="text-sm text-muted-foreground">
-                        Não foi possível carregar a equipe. Confira a internet e tente de novo, ou entre com e-mail aqui embaixo.
+                        Não foi possível carregar a equipe. O servidor da academia não respondeu. Tente novamente em alguns minutos.
                       </p>
                       <Button type="button" variant="hero" onClick={retryOpening}>
                         Tentar novamente

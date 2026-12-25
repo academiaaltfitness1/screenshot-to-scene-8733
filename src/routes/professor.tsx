@@ -121,7 +121,7 @@ function ProfessorApp() {
     <main className="flex min-h-screen items-center justify-center bg-[#080808] px-6 text-center text-white">
       <div>
         <img src={shark} alt="Mascote ALT FITNESS" className="mx-auto h-24 w-24 object-contain" />
-        <p className="mt-3 font-bold text-zinc-300">Não foi possível conferir seu acesso. Confira a internet e tente de novo.</p>
+        <p className="mt-3 font-bold text-zinc-300">Não foi possível conferir seu acesso. O servidor da academia não respondeu. Tente novamente em alguns minutos.</p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <button onClick={() => void loadMe()} className="rounded-lg bg-[#facc15] px-4 py-2 font-black text-black">Tentar novamente</button>
           <button onClick={() => setCheckError(false)} className="rounded-lg border border-white/30 px-4 py-2 font-black text-white">Entrar com nome e senha</button>
@@ -188,7 +188,7 @@ function ProfessorLogin({ onSignedIn }: { onSignedIn: () => void }) {
             ))}
             {team.length === 0 && teamError && (
               <div className="space-y-3 text-center">
-                <p className="text-sm text-zinc-400">Não foi possível carregar os professores. Confira a internet e tente de novo.</p>
+                <p className="text-sm text-zinc-400">Não foi possível carregar os professores. O servidor da academia não respondeu. Tente novamente em alguns minutos.</p>
                 <button onClick={() => void refetchTeam()} className="rounded-lg bg-[#facc15] px-4 py-2 font-black text-black">Tentar novamente</button>
               </div>
             )}
